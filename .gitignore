@@ -1,0 +1,25 @@
+# Python virtual environment & bytecode
+backend/.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Next.js & Node
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.turbo/
+.npm
+data/
+
+# Project-isolated models and temporary caches
+backend/.cache/*
+!backend/.cache/.gitkeep
+backend/.models/*
+!backend/.models/.gitkeep
+.trash_*
+
+# OS metadata
+.DS_Store
+*.swp
+*.part
