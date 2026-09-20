@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from app.domain.models import ProcessingStage
+from app.encode.encoder import EncodedRendition
+from app.encode.planner import EncodingPlan, VideoRenditionSpec
+from app.encode.quality_search import QualitySearchResult
+from app.encode.scene_rate import SceneRateAllocation, serialize_scene_rates
+from app.encode.vmaf import VmafResult
+from app.worker.vmaf_handlers import VmafProductionHandlers
+
+
+def test_quality_search_uses_real_sample_encode_and_vmaf(monkeypatch, tmp_path: Path) -> None:
+    handler = VmafProductionHandlers()
+    row = SimpleNamespace(
+        id="rendition-1",
+        codec="h264",
+        width=1280,
+        height=720,
+        bitrate_bps=1_200_000,
+    )
+    version = SimpleNamespace(id="version-1")
+    context = SimpleNamespace(
+        session=SimpleNamespace(commit=lambda: None),
+        is_cancel_requested=lambda: False,
+        storage=SimpleNamespace(),
+    )
+    handler._records = lambda _context: (SimpleNamespace(id="asset-1"), version, SimpleNamespace())  # type: ignore[method-assign]
+    handler._probe = lambda _context: SimpleNamespace()  # type: ignore[method-assign]
+    handler._version_dir = lambda _context: tmp_path  # type: ignore[method-assign]
+    source = tmp_path / "source.mov"
+    source.write_bytes(b"source")
+    handler._source = lambda _context: source  # type: ignore[method-assign]
+
+    scalar_calls = 0
+
+    def fake_scalars(_query):
+        nonlocal scalar_calls
+        scalar_calls += 1
+        return iter([row] if scalar_calls == 1 else [])
+
+    context.session.scalars = fake_scalars
+
+    spec = VideoRenditionSpec(
+        width=1280,
+        height=720,
+        codec="h264",
+        quality_target=94.0,
+        max_bitrate_bps=1_200_000,
+    )
+    monkeypatch.setattr(
+        "app.worker.vmaf_handlers.build_plan",
+        lambda _probe: EncodingPlan((spec,), (), False, False),
+    )
+    monkeypatch.setattr(
+        "app.worker.vmaf_handlers.QualitySearchPolicy",
+        lambda **_kwargs: SimpleNamespace(
+            minimum_bitrate_bps=300_000,
+            maximum_bitrate_bps=1_200_000,
+        ),
+    )
+
+    sample_calls: list[tuple[Path, int, float]] = []
+
+    def fake_encode_sample(
+        _source_path: Path,
+        sample_spec: VideoRenditionSpec,
+        output_path: Path,
+        duration_seconds: float,
+        **_: object,
+    ) -> Path:
+        sample_calls.append(
+            (output_path, sample_spec.max_bitrate_bps, duration_seconds)
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(b"sample")
+        return output_path
+
+    handler.encoder.encode_video_sample = fake_encode_sample  # type: ignore[method-assign]
+
+    vmaf_calls: list[tuple[Path, Path, int, int, float]] = []
+
+    def fake_vmaf(reference: Path, distorted: Path, **kwargs: object) -> VmafResult:
+        vmaf_calls.append(
+            (
+                reference,
+                distorted,
+                int(kwargs["width"]),
+                int(kwargs["height"]),
+                float(kwargs["duration_seconds"]),
+            )
+        )
+        return VmafResult(95.5, 120)
+
+    monkeypatch.setattr("app.worker.vmaf_handlers.run_vmaf", fake_vmaf)
+
+    def fake_search(scenes, metric, policy):
+        assert scenes == ()
+        score = metric(900_000, 1.0)
+        assert score == 95.5
+        return QualitySearchResult(900_000, score, 1.0)
+
+    monkeypatch.setattr("app.worker.vmaf_handlers.search_bitrate", fake_search)
+
+    outputs = handler.quality_search(context)
+
+    assert row.bitrate_bps == 900_000
+    assert len(sample_calls) == 1
+    assert sample_calls[0][1:] == (900_000, 8.0)
+    assert len(vmaf_calls) == 1
+    assert vmaf_calls[0][2:] == (1280, 720, 8.0)
+    assert outputs == (
+        "QUALITY_SEARCH:h264:1280x720:900000:95.500:120",
+        "SCENE_RATES:rendition-1:[]",
+    )
+    assert not (tmp_path / "quality-search").exists()
+
+
+def test_scene_rates_from_quality_search_are_applied_to_final_video(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    handler = VmafProductionHandlers()
+    version = SimpleNamespace(id="version-1")
+    row = SimpleNamespace(
+        id="rendition-1",
+        codec="h264",
+        width=1280,
+        height=720,
+        bitrate_bps=900_000,
+        path=str(tmp_path / "video" / "rendition-1" / "video.mp4"),
+        ready=False,
+    )
+    source = tmp_path / "source.mov"
+    source.write_bytes(b"source")
+    scene_allocations = (
+        SceneRateAllocation(0, 0.0, 4.0, 700_000, 0.1),
+        SceneRateAllocation(1, 4.0, 8.0, 1_100_000, 0.9),
+    )
+    quality_outputs = (
+        f"SCENE_RATES:{row.id}:{serialize_scene_rates(scene_allocations)}",
+    )
+    context = SimpleNamespace(
+        session=SimpleNamespace(
+            commit=lambda: None,
+            scalars=lambda _query: iter([row]),
+        ),
+        is_cancel_requested=lambda: False,
+        previous_outputs={ProcessingStage.QUALITY_SEARCH: quality_outputs},
+    )
+    handler._records = lambda _context: (SimpleNamespace(id="asset-1"), version, SimpleNamespace())  # type: ignore[method-assign]
+    handler._probe = lambda _context: SimpleNamespace()  # type: ignore[method-assign]
+    handler._source = lambda _context: source  # type: ignore[method-assign]
+    plan_spec = VideoRenditionSpec(
+        width=1280,
+        height=720,
+        codec="h264",
+        quality_target=94.0,
+        max_bitrate_bps=1_200_000,
+    )
+    monkeypatch.setattr(
+        "app.worker.vmaf_handlers.build_plan",
+        lambda _probe: EncodingPlan((plan_spec,), (), False, False),
+    )
+
+    captured: list[tuple[VideoRenditionSpec, tuple[SceneRateAllocation, ...]]] = []
+
+    def fake_scene_aware(
+        _source_path: Path,
+        spec: VideoRenditionSpec,
+        output_dir: Path,
+        allocations: tuple[SceneRateAllocation, ...],
+        **_: object,
+    ) -> EncodedRendition:
+        captured.append((spec, allocations))
+        target = output_dir / "h264-1280x720.mp4"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"encoded")
+        return EncodedRendition(target, spec.width, spec.height, spec.codec, spec.max_bitrate_bps)
+
+    handler.encoder.encode_video_scene_aware = fake_scene_aware  # type: ignore[method-assign]
+    outputs = handler.video(context)
+
+    assert row.ready is True
+    assert outputs == ("VIDEO_RENDITIONS_READY", "SCENE_AWARE_RATES_APPLIED")
+    assert len(captured) == 1
+    assert captured[0][0].max_bitrate_bps == 900_000
+    assert captured[0][1] == scene_allocations
+
+
+def test_pipeline_uses_vmaf_production_handler_factory() -> None:
+    from app.worker.pipeline import OfflinePipeline
+
+    handlers = OfflinePipeline().handlers
+    quality_handler = handlers[ProcessingStage.QUALITY_SEARCH]
+    assert isinstance(getattr(quality_handler, "__self__", None), VmafProductionHandlers)

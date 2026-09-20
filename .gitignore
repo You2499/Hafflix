@@ -1,25 +1,85 @@
-# Python virtual environment & bytecode
-backend/.venv/
+# ============================================================================
+# Hafflix Cinema Platform — GitHub-safe ignores
+# Rule: machines ship CODE. Media, databases, secrets, models, and all
+# generated/cached artifacts stay local and are NEVER committed.
+# ============================================================================
+
+# --- Secrets & local environment (NEVER commit real keys) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*token*.json
+
+# --- Python: virtualenvs, bytecode, test/coverage artifacts ---
+.venv/
+venv/
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
 
-# Next.js & Node
-frontend/node_modules/
-frontend/.next/
-frontend/out/
-frontend/.turbo/
-.npm
-data/
+# --- Node / Next.js: dependencies and build output ---
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+.npm/
+*.tsbuildinfo
 
-# Project-isolated models and temporary caches
-backend/.cache/*
-!backend/.cache/.gitkeep
+# --- Cinema runtime data: the library, databases, journals (HUGE, local) ---
+# The published movie library (tens of GB per title), SQLite database +
+# WAL/SHM journals, and any database backups live here.
+cinema/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite3
+*.dump
+
+# --- Raw inputs & fixtures (multi-GB sources, local only) ---
+# Contents ignored, but the folder README ships so clones self-document.
+data/*
+!data/README.md
+*.mkv
+
+# --- ML models, weights, compiler caches (GBs, re-downloadable) ---
+.models/
 backend/.models/*
 !backend/.models/.gitkeep
+moviev3/backend/.models/*
+!moviev3/backend/.models/.gitkeep
+backend/.cache/*
+!backend/.cache/.gitkeep
+moviev3/backend/.cache/*
+!moviev3/backend/.cache/.gitkeep
+.cache/
+numba_cache/
+__numba_cache__/
+
+# --- Pipeline / worker runtime state ---
+*.pid
+*.pid.lock
+pipeline_state.json
 .trash_*
 
-# OS metadata
+# --- Logs & crash dumps ---
+*.log
+logs/
+
+# --- OS / editor metadata ---
 .DS_Store
+Thumbs.db
 *.swp
+*.swo
 *.part
+.vscode/
+.idea/

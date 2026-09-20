@@ -13,6 +13,11 @@ import { DebugDiagnosticsModal } from "./DebugDiagnosticsModal";
 import { AudioStemMatrix } from "@/lib/audio-matrix";
 import { useCinemaKeyboard } from "@/hooks/useCinemaKeyboard";
 import { useCinemaViewport } from "@/hooks/useCinemaViewport";
+import {
+  formatResumeLabel,
+  readDebugModalFromUrl,
+  writeDebugModalToUrl,
+} from "@/lib/cinema-persistence";
 import { AmbientPoint, CaptionLine, MediaMetadata, SceneCue } from "@/types/cinema";
 import { DialoguePresetId } from "@/types/audio-presets";
 import { Play } from "lucide-react";
@@ -56,10 +61,12 @@ const CinemaPlayerInner: React.FC<{ media: MediaMetadata }> = ({ media }) => {
     currentPlayingLevelIndex,
     isAutoLevel,
     currentBitrate,
+    resumeTime,
+    clearResumeNotice,
     togglePlay,
     seek,
     setQualityLevel,
-  } = useHlsPlayer({ src: masterUrl, autoPlay: false });
+  } = useHlsPlayer({ src: masterUrl, autoPlay: false, mediaId: media.id });
 
   // 2.39:1 Anamorphic Scope Zoom & Viewport Geometry hook
   const {
@@ -88,8 +95,25 @@ const CinemaPlayerInner: React.FC<{ media: MediaMetadata }> = ({ media }) => {
   const [showCaptions, setShowCaptions] = useState(true);
   const [showAmbient, setShowAmbient] = useState(true);
   const [showControls, setShowControls] = useState(true);
-  const [isDebugOpen, setIsDebugOpen] = useState(false);
+  // Debug modal persists across refresh via `?debug=1` URL trick.
+  const [isDebugOpen, setIsDebugOpen] = useState<boolean>(() => readDebugModalFromUrl());
   const [subtitleOffsetMs, setSubtitleOffsetMs] = useState(0);
+
+  // Mirror modal state into the URL (replaceState: no navigation/history spam).
+  useEffect(() => {
+    writeDebugModalToUrl(isDebugOpen);
+  }, [isDebugOpen]);
+
+  // Keep modal in sync with back/forward navigation.
+  useEffect(() => {
+    const handlePopState = () => {
+      setIsDebugOpen(readDebugModalFromUrl());
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
 
   // Inactivity timer for controls auto-hide (3s)
   const inactivityTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -276,6 +300,60 @@ const CinemaPlayerInner: React.FC<{ media: MediaMetadata }> = ({ media }) => {
       });
     },
   });
+
+  // Resume UX: toast the restored point and re-align dual audio stems.
+  // The video clock itself is restored inside useHlsPlayer; stems load
+  // separately so they must be explicitly seeked to the same timestamp.
+  const resumeToastShownRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (resumeTime == null || !isReady) return;
+    if (resumeToastShownRef.current === resumeTime) return;
+    resumeToastShownRef.current = resumeTime;
+
+    const video = videoRef.current;
+    const target = video && Number.isFinite(video.currentTime) ? video.currentTime : resumeTime;
+
+    const syncStemsToTarget = () => {
+      const dAudio = dialogueAudioRef.current;
+      const aAudio = atmosphereAudioRef.current;
+      if (dAudio) {
+        try {
+          if (Math.abs(dAudio.currentTime - target) > 0.3) dAudio.currentTime = target;
+        } catch {
+          // Stem media not seekable yet; canplay handler below retries.
+        }
+      }
+      if (aAudio) {
+        try {
+          if (Math.abs(aAudio.currentTime - target) > 0.3) aAudio.currentTime = target;
+        } catch {
+          // Retry on canplay.
+        }
+      }
+      if (audioMatrixRef.current) {
+        audioMatrixRef.current.prepareForPlay(target, 1500);
+      }
+    };
+
+    syncStemsToTarget();
+
+    const dAudio = dialogueAudioRef.current;
+    const aAudio = atmosphereAudioRef.current;
+    dAudio?.addEventListener("canplay", syncStemsToTarget);
+    aAudio?.addEventListener("canplay", syncStemsToTarget);
+
+    triggerOSD("Resumed", `From ${formatResumeLabel(target)}`, 2500);
+
+    const dismissTimer = setTimeout(() => {
+      clearResumeNotice();
+    }, 3000);
+
+    return () => {
+      dAudio?.removeEventListener("canplay", syncStemsToTarget);
+      aAudio?.removeEventListener("canplay", syncStemsToTarget);
+      clearTimeout(dismissTimer);
+    };
+  }, [resumeTime, isReady, videoRef, triggerOSD, clearResumeNotice]);
 
   // Direct Quality Selector change handler
   const handleQualityChange = useCallback((levelIndex: number) => {

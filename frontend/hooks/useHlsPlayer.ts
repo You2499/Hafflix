@@ -4,10 +4,17 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import Hls from "hls.js";
 import { QualityOption, formatResolutionLabel } from "@/types/quality";
+import {
+  clampRestoreTime,
+  clearSavedPosition,
+  readSavedPosition,
+  savePosition,
+} from "@/lib/cinema-persistence";
 
 interface UseHlsPlayerOptions {
   src: string;
   autoPlay?: boolean;
+  mediaId?: string;
 }
 
 interface ParsedVariant {
@@ -123,7 +130,7 @@ function isAppleSafariOrNativeHls(video: HTMLVideoElement): boolean {
   return Boolean(isApple && isSafari && canPlayNativeHls);
 }
 
-export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
+export function useHlsPlayer({ src, autoPlay = false, mediaId }: UseHlsPlayerOptions) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
 
@@ -154,12 +161,54 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
   const maxNon4KLevelIndexRef = useRef<number>(-1);
   masterSrcRef.current = src;
 
+  // Playback-resume refs/state: restore once per src, persist throttled.
+  const restoredForSrcRef = useRef<string | null>(null);
+  const lastSavedAtRef = useRef<number>(0);
+  const mediaIdRef = useRef<string | undefined>(mediaId);
+  mediaIdRef.current = mediaId;
+  const [resumeTime, setResumeTime] = useState<number | null>(null);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !src) return;
 
     const abortController = new AbortController();
     const prefersNativeSafari = isAppleSafariOrNativeHls(video);
+
+    // Reset per-source resume tracking. Read the saved position once so both
+    // native and MSE engines restore the same point after refresh.
+    const restoreKey = `${mediaId || "default"}|${src}`;
+    if (restoredForSrcRef.current !== null && restoredForSrcRef.current !== restoreKey) {
+      setResumeTime(null);
+    }
+    lastSavedAtRef.current = 0;
+
+    const tryRestore = (): boolean => {
+      if (restoredForSrcRef.current === restoreKey) return true;
+      const saved = readSavedPosition(mediaIdRef.current);
+      const target = clampRestoreTime(saved, video.duration || NaN);
+      if (target <= 0) {
+        // Stale save near the end (or nothing saved): drop it so the
+        // title restarts cleanly instead of resuming into credits.
+        if (saved > 0 && Number.isFinite(video.duration) && video.duration > 0) {
+          clearSavedPosition(mediaIdRef.current);
+        }
+        return false;
+      }
+      try {
+        video.currentTime = target;
+        restoredForSrcRef.current = restoreKey;
+        setResumeTime(target);
+        setCurrentTime(target);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // MSE-path restore listener (assigned in the HLS branch, cleaned up below).
+    let onHlsLoadedMetadata: (() => void) | null = null;
+    let onNativeLoadedMetadata: (() => void) | null = null;
 
     if (prefersNativeSafari || !Hls.isSupported()) {
       // ===================================================================
@@ -216,11 +265,14 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
         });
 
       const onLoadedMetadata = () => {
+        // Restore saved position before playback starts so refresh resumes.
+        tryRestore();
         setIsReady(true);
         if (autoPlay) {
           video.play().catch(() => {});
         }
       };
+      onNativeLoadedMetadata = onLoadedMetadata;
 
       video.addEventListener("loadedmetadata", onLoadedMetadata);
     } else {
@@ -252,6 +304,11 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         setIsReady(true);
+        // If metadata is already available, restore immediately; otherwise
+        // the loadedmetadata listener below handles it.
+        if (video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0) {
+          tryRestore();
+        }
 
         if (data && data.levels && data.levels.length > 0) {
           // ABR Capping: Find highest non-4K level index in Hls.js's sorted array
@@ -341,17 +398,37 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
           }
         }
       });
+
+      // MSE path has no dedicated loadedmetadata handler above; restore here.
+      onHlsLoadedMetadata = () => {
+        tryRestore();
+      };
+      video.addEventListener("loadedmetadata", onHlsLoadedMetadata);
     }
+
+    const persistCurrentTime = (force: boolean = false) => {
+      const t = video.currentTime;
+      if (!Number.isFinite(t) || t < 1 || video.ended) return;
+      const now = Date.now();
+      if (!force && now - lastSavedAtRef.current < 2000) return;
+      lastSavedAtRef.current = now;
+      savePosition(mediaIdRef.current, t);
+    };
 
     const onTimeUpdate = () => {
       setCurrentTime(video.currentTime);
       if (video.buffered.length > 0) {
         setBufferedEnd(video.buffered.end(video.buffered.length - 1));
       }
+      persistCurrentTime(false);
     };
 
     const onDurationChange = () => {
       setDuration(video.duration || 0);
+      // Duration became known after metadata: retry a pending restore once.
+      if (restoredForSrcRef.current !== restoreKey) {
+        tryRestore();
+      }
     };
 
     const onPlay = () => {
@@ -361,9 +438,17 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
     const onPause = () => {
       setIsPlaying(false);
       setIsBuffering(false);
+      persistCurrentTime(true);
     };
     const onWaiting = () => setIsBuffering(true);
     const onPlaying = () => setIsBuffering(false);
+    const onEnded = () => {
+      clearSavedPosition(mediaIdRef.current);
+      setResumeTime(null);
+    };
+    const onPageHide = () => {
+      persistCurrentTime(true);
+    };
 
     const onDimensionsUpdate = () => {
       if (video.videoWidth && video.videoHeight) {
@@ -390,10 +475,22 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
     video.addEventListener("pause", onPause);
     video.addEventListener("waiting", onWaiting);
     video.addEventListener("playing", onPlaying);
+    video.addEventListener("ended", onEnded);
     video.addEventListener("loadedmetadata", onDimensionsUpdate);
     video.addEventListener("resize", onDimensionsUpdate);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
 
     return () => {
+      // Flush the latest position so a refresh mid-playback resumes.
+      try {
+        const t = video.currentTime;
+        if (Number.isFinite(t) && t >= 1 && !video.ended) {
+          savePosition(mediaIdRef.current, t);
+        }
+      } catch {
+        // Ignore flush failures on unmount.
+      }
       abortController.abort();
       if (video.textTracks) {
         video.textTracks.removeEventListener("addtrack", disableNativeTextTracks);
@@ -404,15 +501,24 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
       video.removeEventListener("pause", onPause);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("ended", onEnded);
       video.removeEventListener("loadedmetadata", onDimensionsUpdate);
+      if (onHlsLoadedMetadata) {
+        video.removeEventListener("loadedmetadata", onHlsLoadedMetadata);
+      }
+      if (onNativeLoadedMetadata) {
+        video.removeEventListener("loadedmetadata", onNativeLoadedMetadata);
+      }
       video.removeEventListener("resize", onDimensionsUpdate);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
 
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
     };
-  }, [src, autoPlay]);
+  }, [src, autoPlay, mediaId]);
 
   // Dynamic Quality Switcher: Auto (-1) or Manual (0..N)
   const setQualityLevel = useCallback((levelIndex: number) => {
@@ -515,7 +621,17 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
   const seek = useCallback((timeSec: number) => {
     const v = videoRef.current;
     if (!v) return;
-    v.currentTime = Math.max(0, Math.min(v.duration || Infinity, timeSec));
+    const target = Math.max(0, Math.min(v.duration || Infinity, timeSec));
+    v.currentTime = target;
+    // Persist seeks immediately so a refresh right after scrubbing resumes.
+    if (Number.isFinite(target) && target >= 1) {
+      lastSavedAtRef.current = Date.now();
+      savePosition(mediaIdRef.current, target);
+    }
+  }, []);
+
+  const clearResumeNotice = useCallback(() => {
+    setResumeTime(null);
   }, []);
 
   return {
@@ -534,6 +650,8 @@ export function useHlsPlayer({ src, autoPlay = false }: UseHlsPlayerOptions) {
     currentPlayingLevelIndex,
     isAutoLevel,
     currentBitrate,
+    resumeTime,
+    clearResumeNotice,
     togglePlay,
     seek,
     setQualityLevel,

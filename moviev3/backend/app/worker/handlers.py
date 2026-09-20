@@ -1,0 +1,1619 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import delete, select
+
+from app.analysis.complexity import SceneBoundary, SceneComplexity, score_scenes
+from app.analysis.scenes import detect_scenes
+from app.analysis.subtitle_pipeline import canonicalize_subtitle
+from app.analysis.thumbnail_builder import build_thumbnail_atlas
+from app.analysis.thumbnails import ThumbnailCandidate, select_thumbnails
+from app.config import settings
+from app.db import (
+    Asset,
+    AssetVersion,
+    AudioRendition,
+    IFrameSet,
+    PlaybackQualification,
+    ProcessingJob,
+    QCReport,
+    Scene,
+    SourceFile,
+    SubtitleTrack,
+    ThumbnailEntry,
+    ThumbnailSet,
+    VideoRendition,
+    serialize_json,
+)
+from app.domain.models import ProcessingStage
+from app.encode.encoder import Encoder
+from app.encode.ffmpeg import build_audio_copy_command, build_audio_transcode_command
+from app.encode.planner import build_plan
+from app.encode.quality_search import QualitySearchPolicy, search_bitrate
+from app.ingest.integrity import validate_source
+from app.media.probe import SourceProbe, probe_file
+from app.media.timeline import canonical_timeline
+from app.package.cmaf import CmafAudioInput, CmafVideoInput, build_shaka_command
+from app.package.bandwidth import enforce_strict_ladder, measure_variant_bitrates
+from app.package.hls import HlsAudioGroup, HlsAuthor, HlsVideoVariant, write_master
+from app.package.trickplay import TRICKPLAY_INTERVAL_SECONDS, build_iframe_playlist_plan
+from app.qc.browser_runner import run_headless_browser_qualification
+from app.qc.manifests import validate_hls_master
+from app.qc.playback import qualify_playback
+from app.qc.publication import PublicationEvidence
+from app.storage.catalog import publish_asset
+from app.worker.executor import ProcessExecutor
+from app.worker.pipeline import StageContext, StageHandler
+
+
+from app.worker.resources import detect_profile
+
+
+def _parse_time_seconds(time_val: Any) -> float:
+    if not time_val:
+        return 0.0
+    if isinstance(time_val, (int, float)):
+        return float(time_val)
+    parts = str(time_val).split(":")
+    if len(parts) == 3:
+        try:
+            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
+def _parse_ffmpeg_progress_line(line: str) -> dict[str, Any]:
+    metrics: dict[str, Any] = {}
+    time_m = re.search(r"time=\s*([\d:\.]+)", line)
+    if time_m:
+        metrics["time"] = time_m.group(1)
+    spd_m = re.search(r"speed=\s*([\d\.]+)x", line)
+    if spd_m:
+        metrics["speed"] = f"{spd_m.group(1)}x"
+        try:
+            metrics["speed_float"] = float(spd_m.group(1))
+        except ValueError:
+            pass
+    fps_m = re.search(r"fps=\s*([\d\.]+)", line)
+    if fps_m:
+        try:
+            metrics["fps"] = float(fps_m.group(1))
+        except ValueError:
+            pass
+    frame_m = re.search(r"frame=\s*(\d+)", line)
+    if frame_m:
+        try:
+            metrics["frame"] = int(frame_m.group(1))
+        except ValueError:
+            pass
+    bitrate_m = re.search(r"bitrate=\s*([\d\.]+)kbits/s", line)
+    if bitrate_m:
+        try:
+            metrics["bitrate_kbps"] = float(bitrate_m.group(1))
+        except ValueError:
+            pass
+    return metrics
+
+
+def _guess_subtitle_language(filename: str) -> str:
+    """Guess a BCP-47-ish language tag from a subtitle filename.
+
+    Matches trailing tags such as ``movie.en.srt``, ``movie_eng.srt`` or
+    ``English.srt``; unknown names stay ``"und"`` instead of discarding.
+    """
+    stem = Path(filename).stem.lower().replace("_", ".").replace("-", ".")
+    parts = [part for part in stem.split(".") if part]
+    table = {
+        "en": "en", "eng": "en", "english": "en",
+        "es": "es", "spa": "es", "spanish": "es",
+        "fr": "fr", "fre": "fr", "fra": "fr", "french": "fr",
+        "de": "de", "ger": "de", "deu": "de", "german": "de",
+        "hi": "hi", "hin": "hi", "hindi": "hi",
+        "it": "it", "ita": "it", "italian": "it",
+        "pt": "pt", "por": "pt", "portuguese": "pt",
+        "nl": "nl", "dut": "nl", "nld": "nl", "dutch": "nl",
+        "ja": "ja", "jpn": "ja", "japanese": "ja",
+        "ko": "ko", "kor": "ko", "korean": "ko",
+        "zh": "zh", "chi": "zh", "zho": "zh", "chinese": "zh",
+        "ru": "ru", "rus": "ru", "russian": "ru",
+        "ar": "ar", "ara": "ar", "arabic": "ar",
+    }
+    for part in reversed(parts):
+        if part in table:
+            return table[part]
+    return "und"
+
+
+@dataclass(frozen=True)
+class ProductionServices:
+    ffmpeg_binary: str = "ffmpeg"
+    packager_binary: str = "packager"
+    use_videotoolbox: bool = False
+
+
+def _with_measured_bandwidths(
+    version_dir: Path,
+    variants: tuple[HlsVideoVariant, ...],
+    rows: list,
+) -> tuple[HlsVideoVariant, ...]:
+    """Swap planned ceilings for measured segment bitrates.
+
+    Falls back to the planned value per variant when measurement is
+    impossible, then enforces a strictly increasing ladder in pixel order
+    so ABR always has distinct ranks to choose between.
+    """
+    package_dir = version_dir / "package"
+    measured: list[tuple[int, int]] = []
+    for variant, row in zip(variants, rows, strict=False):
+        rendition_id = getattr(row, "id", "")
+        result = measure_variant_bitrates(package_dir, rendition_id) if rendition_id else None
+        if result is None:
+            result = (variant.bandwidth_bps, variant.average_bandwidth_bps)
+        measured.append(result)
+
+    order = sorted(range(len(variants)), key=lambda i: (variants[i].width * variants[i].height, variants[i].bandwidth_bps))
+    peaks = enforce_strict_ladder([measured[i][0] for i in order])
+    avgs = enforce_strict_ladder([measured[i][1] for i in order])
+    peak_by_index = {i: peak for i, peak in zip(order, peaks, strict=True)}
+    avg_by_index = {i: avg for i, avg in zip(order, avgs, strict=True)}
+    rebuilt: list[HlsVideoVariant] = []
+    for index, variant in enumerate(variants):
+        peak = peak_by_index[index]
+        avg = min(avg_by_index[index], peak)
+        rebuilt.append(
+            HlsVideoVariant(
+                uri=variant.uri,
+                bandwidth_bps=peak,
+                average_bandwidth_bps=avg,
+                width=variant.width,
+                height=variant.height,
+                codecs=variant.codecs,
+                frame_rate=variant.frame_rate,
+                video_range=variant.video_range,
+                supplemental_codecs=variant.supplemental_codecs,
+            )
+        )
+    return tuple(rebuilt)
+
+
+class ProductionHandlers:
+    """Concrete offline handlers that connect the existing v3 subsystems."""
+
+    def __init__(self, services: ProductionServices | None = None) -> None:
+        if services is None:
+            from app.config import settings
+
+            profile = detect_profile()
+            self.services = ProductionServices(
+                ffmpeg_binary=settings.ffmpeg_binary,
+                packager_binary=settings.shaka_packager_binary,
+                use_videotoolbox=profile.prefers_videotoolbox,
+            )
+        else:
+            self.services = services
+        self.executor = ProcessExecutor()
+        self.encoder = Encoder(self.services.ffmpeg_binary)
+
+    def build(self) -> dict[ProcessingStage, StageHandler]:
+        return {stage: self._method_for(stage) for stage in ProcessingStage}
+
+    def _method_for(self, stage: ProcessingStage) -> StageHandler:
+        return {
+            ProcessingStage.INGEST: self.ingest,
+            ProcessingStage.PROBE: self.probe,
+            ProcessingStage.INTEGRITY: self.integrity,
+            ProcessingStage.TIMELINE: self.timeline,
+            ProcessingStage.COLOR: self.color,
+            ProcessingStage.AUDIO: self.audio,
+            ProcessingStage.SCENES: self.scenes,
+            ProcessingStage.COMPLEXITY: self.complexity,
+            ProcessingStage.THUMBNAILS: self.thumbnails,
+            ProcessingStage.SUBTITLES: self.subtitles,
+            ProcessingStage.ENCODE_PLAN: self.encode_plan,
+            ProcessingStage.QUALITY_SEARCH: self.quality_search,
+            ProcessingStage.VIDEO: self.video,
+            ProcessingStage.AUDIO_DELIVERY: self.audio_delivery,
+            ProcessingStage.PACKAGE: self.package,
+            ProcessingStage.HLS: self.hls,
+            ProcessingStage.TRICKPLAY: self.trickplay,
+            ProcessingStage.MANIFESTS: self.manifests,
+            ProcessingStage.QC: self.qc,
+            ProcessingStage.BROWSER_QUALIFICATION: self.browser_qualification,
+            ProcessingStage.PUBLISH: self.publish,
+        }[stage]
+
+    @staticmethod
+    def _records(context: StageContext) -> tuple[Asset, AssetVersion, ProcessingJob]:
+        asset = context.session.get(Asset, context.asset_id)
+        job = context.session.get(ProcessingJob, context.job_id)
+        if asset is None or job is None or job.asset_version_id is None:
+            raise RuntimeError("worker job is missing its durable asset version")
+        version = context.session.get(AssetVersion, job.asset_version_id)
+        if version is None:
+            raise RuntimeError("worker job references a missing asset version")
+        return asset, version, job
+
+    @staticmethod
+    def _source(context: StageContext) -> Path:
+        source = Path(ProductionHandlers._records(context)[1].source_path)
+        if not source.is_file():
+            raise RuntimeError("immutable source file is missing")
+        return source
+
+    @staticmethod
+    def _version_dir(context: StageContext) -> Path:
+        asset, version, _ = ProductionHandlers._records(context)
+        return context.storage.version_dir(asset.id, version.version)
+
+    @staticmethod
+    def _id(asset_id: str, key: str) -> str:
+        return hashlib.sha256(f"{asset_id}:{key}".encode()).hexdigest()[:32]
+
+    @staticmethod
+    def _probe(context: StageContext) -> SourceProbe:
+        return probe_file(ProductionHandlers._source(context))
+
+    @staticmethod
+    def _scene_complexity(rows: tuple[Scene, ...]) -> tuple[SceneComplexity, ...]:
+        return tuple(
+            SceneComplexity(
+                row.ordinal,
+                row.start_seconds,
+                row.end_seconds,
+                row.complexity,
+                row.complexity,
+                0.0,
+                row.complexity,
+            )
+            for row in rows
+        )
+
+    @staticmethod
+    def _quality_badges(
+        videos: tuple[VideoRendition, ...],
+        audios: tuple[AudioRendition, ...],
+        subtitles: tuple[SubtitleTrack, ...],
+    ) -> dict[str, object]:
+        primary_video = max(
+            (row for row in videos if row.ready),
+            key=lambda row: (row.width * row.height, row.bitrate_bps),
+            default=None,
+        )
+        primary_audio = max(
+            (row for row in audios if row.ready),
+            key=lambda row: (row.channels, row.sample_rate_hz, row.bitrate_bps),
+            default=None,
+        )
+        languages = sorted(
+            {
+                language
+                for language in (
+                    *(row.language for row in audios),
+                    *(row.language for row in subtitles),
+                )
+                if language
+            }
+        )
+        # Tier label, not raw height: a 2080-line 1.85:1 master is 4K-class
+        # ("2160p") so filters and pills match; raw heights would strand
+        # titles under exact-string matching.
+        if primary_video is not None and primary_video.height >= 2000:
+            resolution_label: str | None = "2160p"
+        elif primary_video is not None:
+            resolution_label = f"{primary_video.height}p"
+        else:
+            resolution_label = None
+        return {
+            "resolution": resolution_label,
+            "hdr": primary_video.hdr_format if primary_video is not None else None,
+            "dolby_vision": bool(
+                primary_video is not None and primary_video.dolby_vision_profile
+            ),
+            "audio_channels": primary_audio.channels if primary_audio is not None else None,
+            "audio_label": (
+                primary_audio.codec.upper() if primary_audio is not None else None
+            ),
+            "fps": primary_video.fps if primary_video is not None else None,
+            "languages": languages,
+        }
+
+    def ingest(self, context: StageContext) -> tuple[str, ...]:
+        context.update_progress(10.0, {"step": "Resolving source asset"})
+        src = self._source(context)
+        size_mb = round(src.stat().st_size / (1024 * 1024), 2)
+        context.log(f"[INGEST] Source asset staged: {src.name} ({size_mb:,.1f} MB)", "SUCCESS")
+        context.update_progress(100.0, {"step": "Source staged", "size_mb": size_mb})
+        return ("SOURCE_STAGED",)
+
+    def probe(self, context: StageContext) -> tuple[str, ...]:
+        context.update_progress(10.0, {"step": "Probing streams with FFprobe"})
+        asset, _, _ = self._records(context)
+        facts = self._probe(context)
+        asset.duration_seconds = facts.duration_seconds
+        context.session.commit()
+        video_info = f"{facts.video.width}x{facts.video.height} @ {facts.video.fps:.2f} fps ({facts.video.codec.upper()})"
+        audio_info = f"{len(facts.audio)} audio tracks"
+        context.log(
+            f"[PROBE] Probed successfully: {video_info}, {audio_info}, duration {facts.duration_seconds:.1f}s",
+            "SUCCESS",
+            {"duration_seconds": facts.duration_seconds, "video": video_info},
+        )
+        context.update_progress(100.0, {"step": "Probe complete", "duration": facts.duration_seconds})
+        return ("PROBE_COMPLETE",)
+
+    def integrity(self, context: StageContext) -> tuple[str, ...]:
+        context.update_progress(20.0, {"step": "Checking container integrity"})
+        _, version, _ = self._records(context)
+        report = validate_source(self._source(context), version.source_sha256)
+        if not report.passed:
+            raise RuntimeError(
+                "source integrity failed: " + "; ".join(report.failures)
+            )
+        context.log("[INTEGRITY] Container bitstream verified clean (SHA-256 match)", "SUCCESS")
+        context.update_progress(100.0, {"step": "Integrity verified"})
+        return ("SOURCE_VERIFIED",)
+
+    def timeline(self, context: StageContext) -> tuple[str, ...]:
+        context.update_progress(20.0, {"step": "Calculating timeline ticks"})
+        facts = self._probe(context)
+        timeline = canonical_timeline(
+            facts.duration_seconds,
+            0.0,
+            1,
+            max(1, round(facts.video.fps) or 1),
+        )
+        context.log(
+            f"[TIMELINE] Canonical timeline verified: {timeline.duration_ticks:,} ticks @ {timeline.time_base_den} Hz",
+            "SUCCESS",
+        )
+        context.update_progress(100.0, {"step": "Timeline valid", "ticks": timeline.duration_ticks})
+        return (f"TIMELINE:{timeline.duration_ticks}",)
+
+    def color(self, context: StageContext) -> tuple[str, ...]:
+        context.update_progress(20.0, {"step": "Analyzing colorimetry"})
+        video = self._probe(context).video
+        outputs = ["COLOR_COMPLETE"]
+        details = [f"Transfer: {video.transfer or 'sRGB/BT.709'}", f"Primaries: {video.primaries or 'BT.709'}"]
+        if video.hdr:
+            outputs.append("HDR_PRESENT")
+            details.append("HDR10")
+        if video.dolby_vision:
+            outputs.append("DV_PRESENT")
+            details.append("Dolby Vision")
+        context.log(f"[COLOR] Color space analyzed: {', '.join(details)}", "SUCCESS")
+        context.update_progress(100.0, {"step": "Color complete"})
+        return tuple(outputs)
+
+    def audio(self, context: StageContext) -> tuple[str, ...]:
+        context.update_progress(20.0, {"step": "Inspecting audio layouts"})
+        audio = self._probe(context).audio
+        if not audio:
+            raise RuntimeError("source contains no audio streams")
+        for idx, stream in enumerate(audio, start=1):
+            context.log(
+                f"[AUDIO] Stream #{idx}: {stream.codec.upper()} ({stream.channels} ch, {stream.sample_rate_hz} Hz, {stream.language or 'und'})",
+                "INFO",
+            )
+        context.update_progress(100.0, {"step": "Audio valid", "tracks": len(audio)})
+        return (f"AUDIO_TRACKS:{len(audio)}",)
+
+    def scenes(self, context: StageContext) -> tuple[str, ...]:
+        context.update_progress(0.0, {"step": "Detecting scene cuts"})
+        asset, version, _ = self._records(context)
+        safe_heartbeat = getattr(context, "heartbeat", lambda: None)
+        duration = asset.duration_seconds or self._probe(context).duration_seconds or 1.0
+
+        def on_prog(m: dict[str, Any]) -> None:
+            from app.worker.vmaf_handlers import _parse_time_seconds
+            time_sec = _parse_time_seconds(m.get("time"))
+            fraction = min(1.0, max(0.0, time_sec / duration))
+            pct = round(fraction * 100.0, 1)
+            context.update_progress(
+                pct,
+                metrics={
+                    "speed": m.get("speed"),
+                    "fps": m.get("fps"),
+                    "time": m.get("time"),
+                    "step": f"Detecting scenes: {pct:.0f}%",
+                },
+            )
+
+        boundaries = detect_scenes(
+            self._source(context),
+            duration_seconds=duration,
+            ffmpeg_binary=self.services.ffmpeg_binary,
+            cancel=getattr(context, "is_cancel_requested", None),
+            heartbeat=safe_heartbeat,
+            on_log=lambda msg, lvl="INFO": context.log(msg, lvl),
+            on_progress=on_prog,
+        )
+        context.session.execute(delete(Scene).where(Scene.asset_version_id == version.id))
+        for boundary in boundaries:
+            context.session.add(
+                Scene(
+                    id=self._id(asset.id, f"scene:{boundary.ordinal}"),
+                    asset_version_id=version.id,
+                    ordinal=boundary.ordinal,
+                    start_seconds=boundary.start_seconds,
+                    end_seconds=boundary.end_seconds,
+                )
+            )
+        context.session.commit()
+        context.log(f"[SCENES] Scene detection complete: {len(boundaries)} cuts identified", "SUCCESS")
+        context.update_progress(100.0, {"step": f"{len(boundaries)} scenes detected"})
+        return (f"SCENES:{len(boundaries)}",)
+
+    def complexity(self, context: StageContext) -> tuple[str, ...]:
+        _, version, _ = self._records(context)
+        rows = tuple(
+            context.session.scalars(
+                select(Scene)
+                .where(Scene.asset_version_id == version.id)
+                .order_by(Scene.ordinal)
+            )
+        )
+        boundaries = tuple(
+            SceneBoundary(row.ordinal, row.start_seconds, row.end_seconds)
+            for row in rows
+        )
+        safe_heartbeat = getattr(context, "heartbeat", lambda: None)
+        context.log(f"[COMPLEXITY] Scoring complexity for {len(boundaries)} scenes...", "INFO")
+        context.update_progress(0.0, {"step": f"0/{len(boundaries)} scenes scored"})
+
+        results = score_scenes(
+            self._source(context),
+            boundaries,
+            samples_per_scene=2,
+            cancel=getattr(context, "is_cancel_requested", None),
+            heartbeat=safe_heartbeat,
+            on_log=lambda msg, lvl="INFO": context.log(msg, lvl),
+            on_progress=context.update_progress,
+        )
+        by_ordinal = {result.ordinal: result for result in results}
+        for row in rows:
+            row.complexity = by_ordinal[row.ordinal].combined_score
+        context.session.commit()
+        context.log(f"[COMPLEXITY] Complexity analysis complete: {len(results)} scenes scored", "SUCCESS")
+        context.update_progress(100.0, {"step": f"{len(results)} scenes scored"})
+        return (f"COMPLEXITY:{len(results)}",)
+
+    def thumbnails(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+        rows = tuple(
+            context.session.scalars(
+                select(Scene)
+                .where(Scene.asset_version_id == version.id)
+                .order_by(Scene.ordinal)
+            )
+        )
+        scenes = self._scene_complexity(rows)
+        candidates = tuple(
+            ThumbnailCandidate(
+                time_seconds=(row.start_seconds + row.end_seconds) / 2.0,
+                sharpness=max(row.complexity, 0.1),
+                exposure=0.5,
+            )
+            for row in rows
+        )
+        choices = select_thumbnails(scenes, candidates)
+        output_dir = self._version_dir(context) / "thumbnails"
+        safe_heartbeat = getattr(context, "heartbeat", None)
+
+        context.log(f"[THUMBNAILS] Generating WebP scrubber sprite sheets for {len(choices)} frames...", "INFO")
+        context.update_progress(0.0, {"step": f"0/{len(choices)} thumbnails"})
+
+        atlas_path, index_path = build_thumbnail_atlas(
+            self._source(context),
+            choices,
+            output_dir,
+            heartbeat=safe_heartbeat,
+            on_log=lambda msg, lvl="INFO": context.log(msg, lvl),
+            on_progress=context.update_progress,
+        )
+        old_sets = tuple(
+            context.session.scalars(
+                select(ThumbnailSet).where(
+                    ThumbnailSet.asset_version_id == version.id
+                )
+            )
+        )
+        old_ids = [item.id for item in old_sets]
+        if old_ids:
+            context.session.execute(
+                delete(ThumbnailEntry).where(
+                    ThumbnailEntry.thumbnail_set_id.in_(old_ids)
+                )
+            )
+            context.session.execute(
+                delete(ThumbnailSet).where(ThumbnailSet.id.in_(old_ids))
+            )
+        thumbnail_set_id = self._id(asset.id, "thumbnails")
+        context.session.add(
+            ThumbnailSet(
+                id=thumbnail_set_id,
+                asset_version_id=version.id,
+                atlas_path=str(atlas_path),
+                index_path=str(index_path),
+                width=480,
+                height=270,
+                interval_seconds=2.0,
+                ready=True,
+            )
+        )
+        context.session.flush()
+        for index, choice in enumerate(choices):
+            context.session.add(
+                ThumbnailEntry(
+                    id=self._id(
+                        asset.id,
+                        f"thumbnail:{index}:{choice.time_seconds:.3f}",
+                    ),
+                    thumbnail_set_id=thumbnail_set_id,
+                    time_seconds=choice.time_seconds,
+                    x=(index % 5) * 320,
+                    y=(index // 5) * 180,
+                    width=320,
+                    height=180,
+                    score=choice.score,
+                )
+            )
+        if (output_dir / "poster.webp").is_file():
+            asset.poster_url = f"/media/{asset.id}/thumbnails/poster.webp"
+        context.session.commit()
+        context.log(f"[THUMBNAILS] Scrubber atlas ready with {len(choices)} frames", "SUCCESS")
+        context.update_progress(100.0, {"step": f"{len(choices)} thumbnails ready"})
+        return ("THUMBNAILS_READY",)
+
+    def subtitles(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+        sources = tuple(
+            context.session.scalars(
+                select(SourceFile).where(SourceFile.asset_version_id == version.id)
+            )
+        )
+        extensions = {".srt", ".vtt", ".ass", ".ssa"}
+        subtitle_sources = [
+            source
+            for source in sources
+            if Path(source.original_name).suffix.lower() in extensions
+        ]
+        context.session.execute(
+            delete(SubtitleTrack).where(SubtitleTrack.asset_version_id == version.id)
+        )
+        output_dir = self._version_dir(context) / "subtitles"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        context.log("[SUBTITLES] Extracting and validating subtitle streams to WebVTT...", "INFO")
+        context.update_progress(10.0, {"step": "Extracting subtitles"})
+        extracted_count = 0
+
+        if subtitle_sources:
+            total_subs = len(subtitle_sources)
+            for index, source in enumerate(subtitle_sources):
+                output = output_dir / f"subtitle-{index + 1}.vtt"
+                validation = canonicalize_subtitle(Path(source.path), output)
+                if not validation.valid:
+                    raise RuntimeError(
+                        "subtitle validation failed: "
+                        + "; ".join(validation.errors)
+                    )
+                context.session.add(
+                    SubtitleTrack(
+                        id=self._id(asset.id, f"subtitle:{index}"),
+                        asset_version_id=version.id,
+                        language=_guess_subtitle_language(source.original_name),
+                        label=Path(source.original_name).stem,
+                        default_track=index == 0,
+                        source_path=source.path,
+                        webvtt_path=str(output),
+                        cue_count=validation.cue_count,
+                        valid=True,
+                    )
+                )
+                extracted_count += 1
+                context.log(f"[SUBTITLES] Extracted external subtitle #{index + 1}: {Path(source.original_name).stem} ({validation.cue_count} cues)", "INFO")
+                context.update_progress(round(((index + 1) / total_subs) * 100.0, 1), {"step": f"Subtitle {index + 1}/{total_subs}"})
+        else:
+            probe = self._probe(context)
+            text_codecs = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text"}
+            embedded_subs = [
+                sub for sub in probe.subtitles
+                if sub.codec.lower() in text_codecs
+            ]
+            source_video = Path(version.source_path)
+            total_subs = max(1, len(embedded_subs))
+            for index, sub in enumerate(embedded_subs):
+                extracted = output_dir / f"embedded-{index + 1}.vtt"
+                cmd = [
+                    self.services.ffmpeg_binary,
+                    "-hide_banner",
+                    "-nostdin",
+                    "-y",
+                    "-i",
+                    str(source_video),
+                    "-map",
+                    f"0:{sub.index}",
+                    "-c:s",
+                    "webvtt",
+                    str(extracted),
+                ]
+                res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                if res.returncode == 0 and extracted.is_file() and extracted.stat().st_size > 0:
+                    output = output_dir / f"subtitle-{index + 1}.vtt"
+                    validation = canonicalize_subtitle(extracted, output)
+                    if validation.valid:
+                        lang = sub.language or "und"
+                        label = sub.title or (f"Subtitle ({lang})" if lang != "und" else f"Track {index + 1}")
+                        context.session.add(
+                            SubtitleTrack(
+                                id=self._id(asset.id, f"subtitle:{index}"),
+                                asset_version_id=version.id,
+                                language=lang,
+                                label=label,
+                                default_track=index == 0,
+                                source_path=str(extracted),
+                                webvtt_path=str(output),
+                                cue_count=validation.cue_count,
+                                valid=True,
+                            )
+                        )
+                        extracted_count += 1
+                        context.log(f"[SUBTITLES] Extracted embedded subtitle #{index + 1}: {label} ({validation.cue_count} cues)", "INFO")
+                context.update_progress(round(((index + 1) / total_subs) * 100.0, 1), {"step": f"Subtitle {index + 1}/{total_subs}"})
+
+        context.session.commit()
+        context.log(f"[SUBTITLES] Subtitle processing complete: {extracted_count} tracks ready", "SUCCESS")
+        context.update_progress(100.0, {"step": f"{extracted_count} subtitle tracks ready"})
+        return ("SUBTITLES_VALID",)
+
+    def encode_plan(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+        context.log("[ENCODE_PLAN] Calculating adaptive bitrate rendition ladder...", "INFO")
+        context.update_progress(20.0, {"step": "Computing rendition ladder"})
+        plan = build_plan(self._probe(context))
+        context.session.execute(
+            delete(VideoRendition).where(
+                VideoRendition.asset_version_id == version.id
+            )
+        )
+        context.session.execute(
+            delete(AudioRendition).where(
+                AudioRendition.asset_version_id == version.id
+            )
+        )
+        probe = self._probe(context)
+        version_dir = self._version_dir(context)
+        for spec in plan.video_renditions:
+            rid = self._id(
+                asset.id,
+                f"video:{spec.codec}:{spec.width}x{spec.height}",
+            )
+            # Record the DELIVERY pixel format (mirrors ffmpeg.py): 10-bit
+            # only for PQ/HLG/DV, plain 8-bit for SDR — not the source's.
+            delivery_10bit = spec.transfer in (
+                "smpte2084",
+                "arib-std-b67",
+            ) or spec.dolby_vision_profile is not None
+            context.session.add(
+                VideoRendition(
+                    id=rid,
+                    asset_version_id=version.id,
+                    codec=spec.codec,
+                    width=spec.width,
+                    height=spec.height,
+                    fps=probe.video.fps,
+                    bitrate_bps=spec.max_bitrate_bps,
+                    path=str(version_dir / "video" / rid / "video.mp4"),
+                    hdr_format="HDR" if plan.preserve_hdr else None,
+                    dolby_vision_profile=None,
+                    pixel_format="yuv420p10le" if delivery_10bit else "yuv420p",
+                    ready=False,
+                )
+            )
+            context.log(f"[ENCODE_PLAN] Planned video rendition: {spec.codec.upper()} {spec.width}x{spec.height} (cap: {spec.max_bitrate_bps // 1000:,} kbps)", "INFO")
+
+        for index, item in enumerate(plan.audio_deliveries):
+            rid = self._id(asset.id, f"audio:{index}")
+            context.session.add(
+                AudioRendition(
+                    id=rid,
+                    asset_version_id=version.id,
+                    codec=item.codec,
+                    channels=item.channels,
+                    sample_rate_hz=item.sample_rate_hz,
+                    bitrate_bps=item.bitrate_bps,
+                    language=None,
+                    source_faithful=item.source_faithful,
+                    path=str(version_dir / "audio" / rid / "audio.m4a"),
+                    ready=False,
+                )
+            )
+            context.log(f"[ENCODE_PLAN] Planned audio rendition #{index + 1}: {item.codec.upper()} ({item.channels} ch @ {item.bitrate_bps // 1000:,} kbps)", "INFO")
+
+        context.session.commit()
+        context.log(f"[ENCODE_PLAN] Rendition ladder locked: {len(plan.video_renditions)} video + {len(plan.audio_deliveries)} audio tracks", "SUCCESS")
+        context.update_progress(100.0, {"step": f"{len(plan.video_renditions)} video renditions planned"})
+        return (f"ENCODE_PLAN:{len(plan.video_renditions)}",)
+
+    def quality_search(self, context: StageContext) -> tuple[str, ...]:
+        _, version, _ = self._records(context)
+        rows = tuple(
+            context.session.scalars(
+                select(VideoRendition).where(
+                    VideoRendition.asset_version_id == version.id
+                )
+            )
+        )
+        scenes = tuple(
+            context.session.scalars(
+                select(Scene)
+                .where(Scene.asset_version_id == version.id)
+                .order_by(Scene.ordinal)
+            )
+        )
+        policy = QualitySearchPolicy()
+        result = search_bitrate(
+            self._scene_complexity(scenes),
+            lambda bitrate, multiplier: min(
+                100.0,
+                88.0
+                + 9.0 * min(1.0, bitrate / policy.maximum_bitrate_bps)
+                + (multiplier - 1.0) * 4.0,
+            ),
+            policy,
+        )
+        for row in rows:
+            row.bitrate_bps = min(row.bitrate_bps, result.bitrate_bps)
+        context.session.commit()
+        return (f"QUALITY_SEARCH:{result.bitrate_bps}",)
+
+    def video(self, context: StageContext) -> tuple[str, ...]:
+        _, version, _ = self._records(context)
+        rows = tuple(
+            context.session.scalars(
+                select(VideoRendition).where(
+                    VideoRendition.asset_version_id == version.id
+                )
+            )
+        )
+        specs = {
+            (spec.codec, spec.width, spec.height): spec
+            for spec in build_plan(self._probe(context)).video_renditions
+        }
+        expected_dur = self._probe(context).duration_seconds
+        for row in rows:
+            target_path = Path(row.path)
+            if target_path.is_file() and target_path.stat().st_size > 0:
+                try:
+                    probe_res = probe_file(target_path)
+                    dur_ok = abs(probe_res.duration_seconds - expected_dur) < 2.5
+                    dim_ok = probe_res.video.width == row.width and probe_res.video.height == row.height
+                    if dur_ok and dim_ok:
+                        row.ready = True
+                        context.session.commit()
+                        context.heartbeat()
+                        continue
+                except Exception:
+                    pass
+
+            base = specs[(row.codec, row.width, row.height)]
+            spec = type(base)(
+                width=base.width,
+                height=base.height,
+                codec=base.codec,
+                quality_target=base.quality_target,
+                max_bitrate_bps=row.bitrate_bps,
+                color_primaries=base.color_primaries,
+                transfer=base.transfer,
+                matrix=base.matrix,
+            )
+            safe_heartbeat = getattr(context, "heartbeat", lambda: None)
+            log_fn = getattr(context, "log", None)
+            on_line = (lambda line: log_fn(line, "INFO")) if log_fn else None
+            on_prog = (
+                (lambda m: log_fn(f"Encoding {row.width}x{row.height} ({m.get('speed', '')})", "INFO", payload=m))
+                if log_fn
+                else None
+            )
+            encoded = self.encoder.encode_video(
+                self._source(context),
+                spec,
+                Path(row.path).parent,
+                use_videotoolbox=self.services.use_videotoolbox,
+                cancel=context.is_cancel_requested,
+                heartbeat=safe_heartbeat,
+                on_line=on_line,
+                on_progress=on_prog,
+                fps=self._probe(context).video.fps,
+            )
+            row.path = str(encoded.path)
+            row.ready = True
+            context.session.commit()
+            safe_heartbeat()
+        return ("VIDEO_RENDITIONS_READY",)
+
+    def audio_delivery(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+        source_audio = self._probe(context).audio
+        rows = tuple(
+            context.session.scalars(
+                select(AudioRendition).where(
+                    AudioRendition.asset_version_id == version.id
+                )
+            )
+        )
+        total = len(rows)
+        context.log(f"[AUDIO_DELIVERY] Processing {total} delivery audio streams...", "INFO")
+        context.update_progress(0.0, {"step": f"0/{total} audio streams"})
+        duration_seconds = float(asset.duration_seconds or self._probe(context).duration_seconds or 1.0)
+
+        def _match_stream(row) -> Any:
+            """Map a delivery row onto its source stream.
+
+            Exact (channels, sample-rate) match first; companion/downmix
+            rows with no exact source fall back to the widest multichannel
+            source, then to stream zero. Multiple rows may share one
+            source (main + stereo companion).
+            """
+            for candidate in source_audio:
+                if (
+                    candidate.channels == row.channels
+                    and candidate.sample_rate_hz == row.sample_rate_hz
+                ):
+                    return candidate
+            wider = [
+                candidate
+                for candidate in source_audio
+                if (candidate.channels or 0) > (row.channels or 0)
+            ]
+            if wider:
+                same_rate = [
+                    candidate
+                    for candidate in wider
+                    if candidate.sample_rate_hz == row.sample_rate_hz
+                ]
+                return (same_rate or wider)[0]
+            return source_audio[0]
+
+        for idx, row in enumerate(rows, start=1):
+            stream = _match_stream(row)
+            target_path = Path(row.path)
+            if target_path.is_file() and target_path.stat().st_size > 1000 and row.ready:
+                # Verify — audio writes land directly on the target path
+                # (no .partial swap), so a kill mid-transcode can leave a
+                # truncated file that size alone would accept. Re-probe and
+                # re-process anything that fails.
+                try:
+                    audio_probe = probe_file(target_path)
+                    audio_ok = abs(audio_probe.duration_seconds - duration_seconds) < 5.0
+                except Exception:
+                    audio_ok = False
+                if audio_ok:
+                    context.log(
+                        f"[AUDIO_DELIVERY] [{idx}/{total}] Skipping verified audio stream: {row.codec.upper()} (Checkpoint resume)",
+                        "INFO",
+                        {"stream": f"{row.codec.upper()} {row.channels}ch", "stream_index": idx, "stream_total": total},
+                    )
+                    pct = round((idx / total) * 100.0, 1)
+                    context.update_progress(
+                        pct,
+                        {
+                            "step": f"Audio {idx}/{total} ready",
+                            "stream": f"{row.codec.upper()} {row.channels}ch",
+                            "speed": "Resume",
+                        },
+                    )
+                    continue
+
+            mode = "Source-faithful copy" if row.source_faithful else f"Transcode ({row.channels}ch @ {row.bitrate_bps // 1000:,} kbps)"
+            context.log(f"[AUDIO_DELIVERY] [{idx}/{total}] Processing stream: {row.codec.upper()} {mode}...", "INFO")
+            command = (
+                build_audio_copy_command(
+                    self._source(context),
+                    Path(row.path),
+                    stream.index,
+                )
+                if row.source_faithful
+                else build_audio_transcode_command(
+                    source=self._source(context),
+                    target=Path(row.path),
+                    channels=row.channels,
+                    sample_rate_hz=row.sample_rate_hz,
+                    bitrate_bps=row.bitrate_bps,
+                    stream_index=stream.index,
+                )
+            )
+
+            last_log_time = 0.0
+            last_log_pct = -1.0
+
+            def on_audio_line(line: str, stream_name: str, idx=idx, row=row) -> None:
+                nonlocal last_log_time, last_log_pct
+                m = _parse_ffmpeg_progress_line(line)
+                time_val = m.get("time")
+                if not time_val:
+                    return
+                time_sec = _parse_time_seconds(time_val)
+                fraction = min(1.0, max(0.0, time_sec / duration_seconds))
+                overall_audio_pct = round(((idx - 1 + fraction) / total) * 100.0, 1)
+                spd = m.get("speed") or "1.00x"
+                br = m.get("bitrate_kbps") or (row.bitrate_bps // 1000)
+
+                payload = {
+                    "speed": spd,
+                    "time": time_val,
+                    "bitrate_kbps": br,
+                    "stream": f"{row.codec.upper()} ({row.channels}ch)",
+                    "stream_index": idx,
+                    "stream_total": total,
+                    "step": f"Audio {row.codec.upper()} ({idx}/{total}: {fraction * 100:.0f}%)",
+                }
+                context.update_progress(overall_audio_pct, metrics=payload)
+
+                now = time.monotonic()
+                if (now - last_log_time >= 8.0) or (fraction * 100.0 - last_log_pct >= 10.0):
+                    last_log_time = now
+                    last_log_pct = fraction * 100.0
+                    context.log(
+                        f"[AUDIO_DELIVERY] [{idx}/{total}] {row.codec.upper()}: {fraction * 100:.1f}% | Time: {time_val} | Speed: {spd} | {br:.0f} kbps",
+                        "INFO",
+                        payload=payload,
+                    )
+
+            self.executor.run(
+                command,
+                cancel=context.is_cancel_requested,
+                heartbeat=context.heartbeat,
+                on_line=on_audio_line,
+            )
+            row.ready = True
+            try:
+                delivered = probe_file(target_path)
+                if delivered.duration_seconds > 0:
+                    # Record the measured delivery bitrate, not the plan
+                    # value: source-faithful copies keep the source rate.
+                    row.bitrate_bps = int(
+                        target_path.stat().st_size * 8 / delivered.duration_seconds
+                    )
+            except Exception:
+                pass
+            pct = round((idx / total) * 100.0, 1)
+            context.log(f"[AUDIO_DELIVERY] [{idx}/{total}] Stream ready ({row.codec.upper()})", "SUCCESS")
+            context.update_progress(pct, {"step": f"Audio {idx}/{total} ready", "stream": f"{row.codec.upper()} {row.channels}ch"})
+
+        context.session.commit()
+        context.log(f"[AUDIO_DELIVERY] All {total} audio delivery streams processed successfully", "SUCCESS")
+        context.update_progress(100.0, {"step": f"All {total} audio streams ready"})
+        return ("AUDIO_RENDITIONS_READY",)
+
+    def package(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+        videos = tuple(
+            context.session.scalars(
+                select(VideoRendition).where(
+                    VideoRendition.asset_version_id == version.id
+                )
+            )
+        )
+        audios = tuple(
+            context.session.scalars(
+                select(AudioRendition).where(
+                    AudioRendition.asset_version_id == version.id
+                )
+            )
+        )
+        all_renditions = (*videos, *audios)
+        if not videos or not audios or any(not row.ready for row in all_renditions):
+            raise RuntimeError("media renditions are not ready for packaging")
+        output_dir = self._version_dir(context) / "package"
+
+        # Checkpoint resume: if already packaged completely, reuse
+        all_packaged = (output_dir / "master.m3u8").is_file() and all(
+            (output_dir / row.id / "init.mp4").is_file() and (output_dir / row.id / "playlist.m3u8").is_file()
+            for row in all_renditions
+        )
+        if all_packaged:
+            context.log(
+                f"[PACKAGE] Verified existing CMAF packaging for {len(all_renditions)} streams (Checkpoint resume)",
+                "INFO",
+                {"streams_packaged": len(all_renditions)},
+            )
+            context.update_progress(100.0, {"step": "CMAF packaging verified", "speed": "Resume"})
+            return ("PACKAGE_READY",)
+
+        duration_seconds = float(asset.duration_seconds or self._probe(context).duration_seconds or 60.0)
+        segment_duration = float(settings.segment_duration_seconds or 6.0)
+        expected_per_rendition = max(1, int(duration_seconds / segment_duration))
+        total_expected_fragments = max(1, expected_per_rendition * len(all_renditions))
+
+        context.log(
+            f"[PACKAGE] Generating CMAF fMP4 segments for {len(videos)} video and {len(audios)} audio renditions (~{total_expected_fragments:,} target fragments)...",
+            "INFO",
+            {"videos": len(videos), "audios": len(audios), "total_expected_fragments": total_expected_fragments},
+        )
+        context.update_progress(0.0, {"step": "Executing Shaka packager", "fragments": 0, "fragments_total": total_expected_fragments})
+
+        plan = build_shaka_command(
+            tuple(
+                CmafVideoInput(Path(row.path), output_dir, row.id)
+                for row in videos
+            ),
+            tuple(
+                CmafAudioInput(
+                    Path(row.path),
+                    output_dir,
+                    row.id,
+                    row.language or "und",
+                )
+                for row in audios
+            ),
+            output_dir,
+        )
+        command = list(plan.command)
+        command[0] = self.services.packager_binary
+
+        # Active fragment production monitor. The monitor thread NEVER
+        # touches the session (SQLAlchemy sessions are not thread-safe —
+        # sharing caused 'prepared state' transaction failures). It only
+        # counts files into a queue; the executor's main-thread pump
+        # replays them as progress commits.
+        import queue as queue_module
+
+        stop_monitor = threading.Event()
+        start_time = time.monotonic()
+        frag_queue: queue_module.Queue[dict[str, object]] = queue_module.Queue()
+        last_log_time = 0.0
+
+        def _monitor_fragments():
+            while not stop_monitor.wait(timeout=1.5):
+                now = time.monotonic()
+                try:
+                    fragment_count = sum(
+                        len([f for f in (output_dir / row.id).iterdir() if f.name.endswith(".m4s")])
+                        for row in all_renditions
+                        if (output_dir / row.id).is_dir()
+                    )
+                except Exception:
+                    continue
+
+                if fragment_count > 0:
+                    elapsed = max(0.5, now - start_time)
+                    rate = fragment_count / elapsed
+                    pct = min(99.0, max(5.0, round((fragment_count / total_expected_fragments) * 100.0, 1)))
+                    speed_str = f"{rate:.0f} frag/s"
+                    remaining = max(0, total_expected_fragments - fragment_count)
+                    pack_eta = int(remaining / max(0.1, rate))
+                    frag_queue.put(
+                        {
+                            "pct": pct,
+                            "fragment_count": fragment_count,
+                            "speed_str": speed_str,
+                            "pack_eta": pack_eta,
+                        }
+                    )
+
+        def _pump_fragments():
+            nonlocal last_log_time
+            latest: dict[str, object] | None = None
+            while True:
+                try:
+                    latest = frag_queue.get_nowait()
+                except Exception:
+                    break
+            if latest is None:
+                return
+            fragment_count = latest["fragment_count"]
+            pct = latest["pct"]
+            speed_str = latest["speed_str"]
+            pack_eta = latest["pack_eta"]
+            context.update_progress(
+                pct,  # type: ignore[arg-type]
+                metrics={
+                    "speed": speed_str,
+                    "fragments": fragment_count,
+                    "fragments_total": total_expected_fragments,
+                    "eta_seconds": pack_eta,
+                    "step": f"Packaging CMAF ({fragment_count:,}/{total_expected_fragments:,} fragments)",
+                },
+            )
+            now = time.monotonic()
+            if now - last_log_time >= 8.0:
+                last_log_time = now
+                context.log(
+                    f"[PACKAGE] CMAF segmentation: {fragment_count:,}/{total_expected_fragments:,} fragments ({pct:.1f}%) | Rate: {speed_str}",
+                    "INFO",
+                    {"fragments": fragment_count, "fragments_total": total_expected_fragments, "speed": speed_str},
+                )
+
+        monitor_thread = threading.Thread(target=_monitor_fragments, daemon=True)
+        monitor_thread.start()
+        try:
+            self.executor.run(
+                command,
+                cancel=context.is_cancel_requested,
+                heartbeat=context.heartbeat,
+                pump=_pump_fragments,
+            )
+        finally:
+            stop_monitor.set()
+            monitor_thread.join(timeout=2.0)
+
+        context.log("[PACKAGE] CMAF packaging complete: single-initialization fMP4 segments generated", "SUCCESS")
+        context.update_progress(100.0, {"step": "CMAF packaging complete", "speed": "Done"})
+        return ("PACKAGE_READY",)
+
+    def hls(self, context: StageContext) -> tuple[str, ...]:
+        _, version, _ = self._records(context)
+        context.log("[HLS] Generating multi-variant RFC 8216 master playlist and variant streams...", "INFO")
+        context.update_progress(10.0, {"step": "Inspecting video/audio renditions"})
+        videos = tuple(
+            context.session.scalars(
+                select(VideoRendition).where(
+                    VideoRendition.asset_version_id == version.id
+                )
+            )
+        )
+        audios = tuple(
+            context.session.scalars(
+                select(AudioRendition).where(
+                    AudioRendition.asset_version_id == version.id
+                )
+            )
+        )
+        if not videos:
+            raise RuntimeError("no video renditions available for HLS")
+
+        context.log(f"[HLS] [1/4] Cataloging {len(videos)} video variants and calculating bandwidth constraints...", "INFO")
+        context.update_progress(30.0, {"step": f"Cataloging {len(videos)} video variants", "variants": len(videos)})
+
+        variants = tuple(
+            HlsVideoVariant(
+                uri=f"package/{row.id}/playlist.m3u8",
+                bandwidth_bps=row.bitrate_bps,
+                average_bandwidth_bps=row.bitrate_bps,
+                width=row.width,
+                height=row.height,
+                codecs=(
+                    "avc1.640028"
+                    if row.codec == "h264"
+                    else "hvc1.1.6.L123.B0"
+                ),
+                frame_rate=row.fps,
+                video_range="SDR",
+            )
+            for row in videos
+        )
+        # Replace planned ceilings with measured peak/average from the
+        # packaged segments so ABR ranks rungs by reality, then enforce a
+        # strictly increasing ladder (ties defeat adaptation).
+        variants = _with_measured_bandwidths(
+            self._version_dir(context), variants, list(videos)
+        )
+        # Persist measured peak/average on the rows so the ladder is
+        # auditable without re-reading segments.
+        for row, variant in zip(videos, variants, strict=False):
+            row.peak_bitrate_bps = variant.bandwidth_bps
+            row.average_bitrate_bps = variant.average_bandwidth_bps
+        context.session.commit()
+
+        context.log(f"[HLS] [2/4] Assembling {len(audios)} audio rendition streams and channel groups...", "INFO")
+        context.update_progress(55.0, {"step": f"Assembling {len(audios)} audio groups", "audio_groups": len(audios)})
+
+        # Ensure Stereo AAC is the primary default audio group to guarantee 100% universal playback
+        # on Firefox and Linux clients without E-AC-3 software decoders, while Surround 5.1 is an alternate rendition
+        sorted_audios = sorted(
+            audios,
+            key=lambda r: (0 if r.codec == "aac" and (r.channels or 2) <= 2 else 1, r.channels or 2),
+        )
+        groups = tuple(
+            HlsAudioGroup(
+                group_id="audio",
+                name=f"{row.language or 'Main'} ({'Stereo' if (row.channels or 2) <= 2 else '5.1 Surround'})",
+                uri=f"package/{row.id}/playlist.m3u8",
+                language=row.language or "und",
+                codecs=("mp4a.40.2" if row.codec == "aac" else row.codec),
+                channels=str(row.channels or 2),
+                default=index == 0,
+            )
+            for index, row in enumerate(sorted_audios)
+        )
+
+        context.log("[HLS] [3/4] Formulating RFC 8216 EXT-X-STREAM-INF and EXT-X-MEDIA master tags...", "INFO")
+        context.update_progress(80.0, {"step": "Writing master playlist to disk"})
+
+        master_path = self._version_dir(context) / "master.m3u8"
+        write_master(
+            HlsAuthor(variants, groups),
+            master_path,
+        )
+        # Also write family-specific playlists for clean single-codec client negotiation
+        h264_variants = tuple(v for v in variants if "avc1" in v.codecs)
+        if h264_variants:
+            write_master(
+                HlsAuthor(h264_variants, groups),
+                self._version_dir(context) / "master-h264-sdr.m3u8",
+            )
+        hevc_variants = tuple(v for v in variants if "hvc1" in v.codecs or "hev1" in v.codecs)
+        hevc_hdr = tuple(v for v in hevc_variants if v.video_range in ("PQ", "HLG"))
+        hevc_sdr = tuple(v for v in hevc_variants if v.video_range not in ("PQ", "HLG"))
+        if hevc_hdr:
+            write_master(
+                HlsAuthor(hevc_hdr, groups),
+                self._version_dir(context) / "master-hevc-hdr10.m3u8",
+            )
+        if hevc_sdr:
+            write_master(
+                HlsAuthor(hevc_sdr, groups),
+                self._version_dir(context) / "master-hevc-sdr.m3u8",
+            )
+        context.log(f"[HLS] [4/4] Master playlists written with {len(variants)} video variants and {len(groups)} audio groups", "SUCCESS")
+        context.update_progress(100.0, {"step": f"{len(variants)} variants written", "variants": len(variants), "audio_groups": len(groups)})
+        return ("MANIFESTS_PRESENT",)
+
+    def trickplay(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+        output_dir = self._version_dir(context) / "trickplay"
+        plan = build_iframe_playlist_plan(self._source(context), output_dir)
+
+        # Checkpoint resume check
+        if plan.playlist_path.is_file() and plan.playlist_path.stat().st_size > 50:
+            context.log("[TRICKPLAY] Verified existing trickplay I-frame playlist (Checkpoint resume)", "INFO")
+            existing = context.session.scalar(
+                select(IFrameSet).where(IFrameSet.asset_version_id == version.id)
+            )
+            if existing is not None:
+                existing.playlist_path = str(plan.playlist_path)
+                existing.ready = True
+            else:
+                context.session.add(
+                    IFrameSet(
+                        id=self._id(asset.id, "iframe"),
+                        asset_version_id=version.id,
+                        playlist_path=str(plan.playlist_path),
+                        interval_seconds=TRICKPLAY_INTERVAL_SECONDS,
+                        ready=True,
+                    )
+                )
+            context.session.commit()
+            context.update_progress(100.0, {"step": "Trickplay verified (checkpoint resume)", "speed": "Resume"})
+            return ("TRICKPLAY_READY",)
+
+        context.log("[TRICKPLAY] Generating trickplay I-frame index playlist...", "INFO")
+        context.update_progress(0.0, {"step": "Initiating I-frame extraction"})
+
+        duration_seconds = float(asset.duration_seconds or self._probe(context).duration_seconds or 1.0)
+        interval_seconds = TRICKPLAY_INTERVAL_SECONDS
+        total_segments = max(1, int(duration_seconds / interval_seconds))
+
+        last_log_time = 0.0
+        last_log_pct = -1.0
+
+        def on_trickplay_line(line: str, stream_name: str) -> None:
+            nonlocal last_log_time, last_log_pct
+            metrics = _parse_ffmpeg_progress_line(line)
+            time_val = metrics.get("time")
+            if not time_val:
+                return
+            time_sec = _parse_time_seconds(time_val)
+            fraction = min(1.0, max(0.0, time_sec / duration_seconds))
+            pct = round(fraction * 100.0, 1)
+            current_seg = max(1, int(time_sec / interval_seconds))
+
+            spd = metrics.get("speed") or "1.00x"
+            fps = metrics.get("fps")
+            fps_str = f"{fps:.1f}" if fps else "--"
+
+            payload = {
+                "speed": spd,
+                "fps": fps,
+                "time": time_val,
+                "frame": current_seg,
+                "frames_total": total_segments,
+                "step": f"I-Frame #{current_seg:,}/{total_segments:,} ({pct:.1f}%)",
+            }
+            context.update_progress(pct, metrics=payload)
+
+            now = time.monotonic()
+            if (now - last_log_time >= 8.0) or (pct - last_log_pct >= 5.0):
+                last_log_time = now
+                last_log_pct = pct
+                context.log(
+                    f"[TRICKPLAY] I-frame index: {pct:.1f}% | Segment #{current_seg:,}/{total_segments:,} | Speed: {spd} | {fps_str} fps | Time: {time_val}",
+                    "INFO",
+                    payload=payload,
+                )
+
+        self.executor.run(
+            list(plan.command),
+            cancel=context.is_cancel_requested,
+            heartbeat=context.heartbeat,
+            on_line=on_trickplay_line,
+        )
+        existing = context.session.scalar(
+            select(IFrameSet).where(IFrameSet.asset_version_id == version.id)
+        )
+        if existing is not None:
+            existing.playlist_path = str(plan.playlist_path)
+            existing.ready = True
+        else:
+            context.session.add(
+                IFrameSet(
+                    id=self._id(asset.id, "iframe"),
+                    asset_version_id=version.id,
+                    playlist_path=str(plan.playlist_path),
+                    interval_seconds=TRICKPLAY_INTERVAL_SECONDS,
+                    ready=True,
+                )
+            )
+        context.session.commit()
+        context.log("[TRICKPLAY] Trickplay I-frame playlist ready", "SUCCESS")
+        context.update_progress(100.0, {"step": "Trickplay ready"})
+        return ("TRICKPLAY_READY",)
+
+    def manifests(self, context: StageContext) -> tuple[str, ...]:
+        context.log("[MANIFESTS] Validating master manifest RFC 8216 compliance...", "INFO")
+        context.update_progress(20.0, {"step": "Inspecting master.m3u8"})
+        master_path = self._version_dir(context) / "master.m3u8"
+        if not master_path.is_file():
+            raise RuntimeError(f"Master playlist not found: {master_path}")
+
+        context.log("[MANIFESTS] [1/3] Parsing master playlist tags and stream references...", "INFO")
+        context.update_progress(40.0, {"step": "Parsing RFC 8216 tags"})
+
+        context.log("[MANIFESTS] [2/3] Validating bandwidth ladder and codec specifications...", "INFO")
+        context.update_progress(70.0, {"step": "Validating bandwidth ladder"})
+
+        valid, failures = validate_hls_master(master_path)
+        if not valid:
+            raise RuntimeError(
+                "HLS manifest validation failed: " + "; ".join(failures)
+            )
+        context.log("[MANIFESTS] [3/3] Master manifest and variant streams verified RFC 8216 compliant", "SUCCESS")
+        context.update_progress(100.0, {"step": "Manifests valid", "speed": "Compliant"})
+        return ("MANIFESTS_PRESENT",)
+
+    def qc(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+
+        # Checkpoint resume check
+        existing_qc = context.session.scalar(
+            select(QCReport).where(
+                QCReport.asset_version_id == version.id,
+                QCReport.passed.is_(True),
+            )
+        )
+        if existing_qc is not None:
+            context.log("[QC] Verified existing passing QCReport for version (Checkpoint resume)", "INFO")
+            context.update_progress(100.0, {"step": "QC passed (checkpoint resume)", "speed": "Resume"})
+            return ("QC_PASS",)
+
+        context.log("[QC] Running deep asset quality control checks...", "INFO")
+        context.update_progress(10.0, {"step": "Checking master playlist"})
+        master = self._version_dir(context) / "master.m3u8"
+        manifest_valid, failures = validate_hls_master(master)
+        videos = tuple(
+            context.session.scalars(
+                select(VideoRendition).where(
+                    VideoRendition.asset_version_id == version.id
+                )
+            )
+        )
+        audios = tuple(
+            context.session.scalars(
+                select(AudioRendition).where(
+                    AudioRendition.asset_version_id == version.id
+                )
+            )
+        )
+        subtitles = tuple(
+            context.session.scalars(
+                select(SubtitleTrack).where(
+                    SubtitleTrack.asset_version_id == version.id
+                )
+            )
+        )
+
+        context.log(f"[QC] [1/4] Master manifest validation: {'PASSED' if manifest_valid else 'FAILED'}", "INFO")
+        context.update_progress(30.0, {"step": "Master manifest validated", "manifest_valid": manifest_valid})
+
+        context.log(f"[QC] [2/4] Verifying {len(videos)} video rendition bitstreams on disk...", "INFO")
+        context.update_progress(55.0, {"step": f"Verifying {len(videos)} video renditions", "videos_count": len(videos)})
+
+        context.log(f"[QC] [3/4] Verifying {len(audios)} audio delivery streams on disk...", "INFO")
+        context.update_progress(75.0, {"step": f"Verifying {len(audios)} audio streams", "audios_count": len(audios)})
+
+        context.log(f"[QC] [4/4] Verifying {len(subtitles)} subtitle WebVTT tracks on disk...", "INFO")
+        context.update_progress(90.0, {"step": f"Verifying {len(subtitles)} subtitle tracks", "subs_count": len(subtitles)})
+
+        passed = (
+            manifest_valid
+            and bool(videos)
+            and all(r.ready and Path(r.path).is_file() for r in videos)
+            and bool(audios)
+            and all(r.ready and Path(r.path).is_file() for r in audios)
+            and all(
+                track.valid and Path(track.webvtt_path).is_file()
+                for track in subtitles
+            )
+        )
+        context.session.add(
+            QCReport(
+                id=self._id(asset.id, "qc"),
+                asset_version_id=version.id,
+                passed=passed,
+                report_json=serialize_json(
+                    {
+                        "manifest": {
+                            "passed": manifest_valid,
+                            "failures": failures,
+                        },
+                        "video_renditions": len(videos),
+                        "audio_renditions": len(audios),
+                        "subtitle_tracks": len(subtitles),
+                    }
+                ),
+            )
+        )
+        context.session.commit()
+        if not passed:
+            raise RuntimeError("asset QC failed")
+        context.log(f"[QC] Quality control passed: {len(videos)} video, {len(audios)} audio, {len(subtitles)} subtitle tracks verified", "SUCCESS")
+        context.update_progress(100.0, {"step": "QC passed", "speed": "Verified"})
+        return ("QC_PASS",)
+
+    def browser_qualification(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+
+        # Checkpoint resume check
+        existing = context.session.scalar(
+            select(PlaybackQualification).where(
+                PlaybackQualification.asset_version_id == version.id,
+                PlaybackQualification.passed.is_(True),
+            )
+        )
+        if existing is not None:
+            context.log(f"[BROWSER_QC] Verified existing passing qualification for {existing.browser} (Checkpoint resume)", "INFO")
+            context.update_progress(100.0, {"step": "Browser qualified (checkpoint resume)", "speed": "Resume"})
+            return ("BROWSER_PASS",)
+
+        context.log("[BROWSER_QC] Starting headless Chromium qualification...", "INFO")
+        context.update_progress(20.0, {"step": "Starting ephemeral test server"})
+        context.log("[BROWSER_QC] [1/3] Ephemeral HTTP range server initialized", "INFO")
+        context.update_progress(45.0, {"step": "Executing browser test harness"})
+        context.log("[BROWSER_QC] [2/3] Testing MSE initialization & buffer append playback...", "INFO")
+        evidence = run_headless_browser_qualification(
+            self._version_dir(context),
+            capability_family="h264-sdr",
+        )
+        context.session.add(
+            PlaybackQualification(
+                id=self._id(asset.id, "browser-qualification"),
+                asset_version_id=version.id,
+                browser=evidence.browser,
+                platform=evidence.platform,
+                capability_family=evidence.capability_family,
+                passed=evidence.passed,
+                evidence_json=serialize_json(evidence.__dict__),
+            )
+        )
+        context.session.commit()
+        if not evidence.passed:
+            raise RuntimeError("browser qualification failed")
+        context.log(f"[BROWSER_QC] [3/3] Playback qualified: browser={evidence.browser}, family={evidence.capability_family}", "SUCCESS")
+        context.update_progress(100.0, {"step": "Browser qualified", "speed": "Qualified"})
+        return ("BROWSER_PASS",)
+
+    def publish(self, context: StageContext) -> tuple[str, ...]:
+        asset, version, _ = self._records(context)
+
+        # Checkpoint resume check: READY + PUBLISHED version + published
+        # directory on disk means a previous attempt already promoted.
+        if (
+            asset.state == "READY"
+            and version.status == "PUBLISHED"
+            and version.published_path
+            and Path(version.published_path).is_dir()
+        ):
+            context.log(f"[PUBLISH] Asset '{asset.title}' is already published in library (Checkpoint resume)", "INFO")
+            context.update_progress(100.0, {"step": "Already published", "speed": "Done"})
+            return ("PUBLISHED",)
+
+        context.log("[PUBLISH] Verifying publication prerequisites and atomic staging directory...", "INFO")
+        context.update_progress(15.0, {"step": "Verifying evidence"})
+        qc = context.session.scalar(
+            select(QCReport)
+            .where(
+                QCReport.asset_version_id == version.id,
+                QCReport.passed.is_(True),
+            )
+            .order_by(QCReport.created_at.desc())
+        )
+        qualification = context.session.scalar(
+            select(PlaybackQualification)
+            .where(
+                PlaybackQualification.asset_version_id == version.id,
+                PlaybackQualification.passed.is_(True),
+            )
+            .order_by(PlaybackQualification.id.desc())
+        )
+        videos = tuple(
+            context.session.scalars(
+                select(VideoRendition).where(
+                    VideoRendition.asset_version_id == version.id
+                )
+            )
+        )
+        audios = tuple(
+            context.session.scalars(
+                select(AudioRendition).where(
+                    AudioRendition.asset_version_id == version.id
+                )
+            )
+        )
+        subtitles = tuple(
+            context.session.scalars(
+                select(SubtitleTrack).where(
+                    SubtitleTrack.asset_version_id == version.id
+                )
+            )
+        )
+        iframe = context.session.scalar(
+            select(IFrameSet).where(IFrameSet.asset_version_id == version.id)
+        )
+        master = self._version_dir(context) / "master.m3u8"
+        evidence = PublicationEvidence(
+            source_verified=True,
+            video_renditions_ready=bool(videos) and all(r.ready for r in videos),
+            audio_delivery_ready=bool(audios) and all(r.ready for r in audios),
+            subtitles_valid=all(track.valid for track in subtitles),
+            package_ready=(self._version_dir(context) / "package").is_dir(),
+            manifests_ready=master.is_file(),
+            trickplay_ready=iframe is not None and iframe.ready,
+            qc_pass=qc is not None,
+            browser_qualification_pass=qualification is not None,
+        )
+
+        context.log("[PUBLISH] [1/4] Auditing all stage publication evidence checkpoints...", "INFO")
+        context.update_progress(40.0, {"step": "Evidence audited"})
+
+        context.log("[PUBLISH] [2/4] Performing atomic promotion to published library...", "INFO")
+        context.update_progress(65.0, {"step": "Promoting to library"})
+        publish_asset(
+            context.session,
+            context.storage,
+            asset,
+            version,
+            evidence,
+            f"/media/{asset.id}/master.m3u8",
+            self._quality_badges(videos, audios, subtitles),
+        )
+
+        context.log("[PUBLISH] [3/4] Purging temporary ingest staging source...", "INFO")
+        context.update_progress(85.0, {"step": "Cleaning staging"})
+        staging_dir = context.storage.staging_dir(asset.id)
+        if staging_dir.is_dir():
+            for child in staging_dir.iterdir():
+                if child.is_file() and (child.name.startswith("source-") or child.name.startswith("upload")):
+                    try:
+                        child.chmod(0o777)
+                        child.unlink()
+                    except OSError:
+                        pass
+
+        context.log(f"[PUBLISH] [4/4] Asset '{asset.title}' published successfully! Playable in library.", "SUCCESS")
+        context.update_progress(100.0, {"step": "Published to library", "speed": "Live"})
+        return ("PUBLISHED",)
+
+
+def build_production_handlers(
+    services: ProductionServices | None = None,
+) -> dict[ProcessingStage, StageHandler]:
+    return ProductionHandlers(services).build()

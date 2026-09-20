@@ -1,99 +1,85 @@
-# Cinema-Grade Video Streaming Platform
+# Hafflix Cinema Platform — v4
 
-A high-fidelity, Apple Music/visionOS-inspired video streaming platform pairing an asynchronous **Offline Ingestion & Synthesis DAG** on the backend with a hardware-accelerated **60/120 FPS WebGL & Composited Frontend** on the client, backed by an **Admin Control Plane & Isolation Subsystem** offering 100% parity between the terminal CLI and the browser UI.
+A self-hosted, cinema-grade movie streaming platform. Drop in a movie file,
+the offline pipeline prepares it (multi-bitrate HLS, thumbnails, trickplay,
+subtitles, quality checks), and you watch it in a Netflix-style web player
+with an admin console for ingest, processing, library, and database.
 
----
+## Repository layout
 
-## Non-Negotiable Guarantees & Core Pillars
+| Path | What it is | Status |
+|---|---|---|
+| `moviev3/` | **The active platform (v4).** Backend + frontend + docs. | ✅ Use this |
+| `moviev3/backend/` | FastAPI API, SQLite database, worker pipeline, storage engine. | ✅ Active |
+| `moviev3/frontend/` | Next.js 16 consumer player + admin console (port 3000). | ✅ Active |
+| `data/` | Local drop zone for source files (`data/input/`). **Never committed** (multi-GB). | 📥 Local only |
+| `frontend/` | Legacy v1/v2 player. Superseded by `moviev3/frontend`. | 🧊 Deprecated |
+| `backend/` | Legacy v1/v2 pipeline. Superseded by `moviev3/backend`. | 🧊 Deprecated |
+| `start.sh` / `start.py` | Launchers (dispatch to `moviev3/` when present). | ✅ Active |
 
-### 1. Process Group Hard-Kill Capabilities (Zero Orphan Leaks)
-- Subprocesses (FFmpeg, Demucs, WhisperX, PyTorch, OpenCV) are spawned inside an isolated POSIX process group (`start_new_session=True` / `setsid`).
-- Teardown protocol executes a two-stage escalation: `SIGTERM` with a 1.5s grace timeout, immediately escalating to non-cooperative `SIGKILL` to the entire process group (`os.killpg(pgid, signal.SIGKILL)`).
-- Active processes are tracked via `backend/.cache/pipeline.pid` protected by advisory kernel locks (`fcntl.flock(LOCK_EX | LOCK_NB)`) and validated against OS process creation timestamps (`psutil.Process(pid).create_time()`) to eliminate PID recycling risks.
-- PyTorch CUDA and Apple Silicon MPS VRAM are immediately evicted via `torch.cuda.empty_cache()` and `torch.mps.empty_cache()`.
-- Controllable from the **terminal CLI** (`python3 backend/pipeline/pipeline.py stop`) and the **browser UI** (Big Red "Emergency Stop" button).
+Each folder documents itself — see its `README.md`.
 
-### 2. 100% Project-Scoped Isolation (Zero Host Pollution)
-- All neural models, weights, tokenizers, compiler artifacts, and temporary caches are stored strictly inside the project directory:
-  - `TORCH_HOME` $\to$ `<project>/backend/.models/torch`
-  - `HF_HOME` / `TRANSFORMERS_CACHE` $\to$ `<project>/backend/.models/huggingface/hub`
-  - `TORCHINDUCTOR_CACHE_DIR`, `NUMBA_CACHE_DIR`, `XDG_CACHE_HOME`, `TMPDIR` $\to$ `<project>/backend/.cache/...`
-- Bootstrapped before any framework load via `backend/config/env_init.py`. Zero files ever touch `~/.cache`, `~/.torch`, `/tmp`, or user home directories.
+## Quick start (v4)
 
-### 3. Automatic Model Verification & On-Demand Re-Download
-- `ModelManager` checks presence and file sizes for all models before each run:
-  - OpenCV YuNet Face Detector (ONNX)
-  - Faster-Whisper Base Speech Model
-  - Wav2Vec2 Acoustic Trellis Alignment Model
-- If missing (e.g. after a purge), models are automatically downloaded with live streaming progress into `backend/.models`.
-- Controllable from terminal (`python3 backend/pipeline/pipeline.py --download-models`) and browser UI ("Download Missing Models").
-
-### 4. Complete Admin Purge & Repository Factory Reset
-- Granular atomic purges for `models`, `cache`, `media`, or `all` (factory reset).
-- Employs the **Atomic Rename-Then-Delete pattern**:
-  - Target directory is moved via `os.replace()` to sibling `.trash_<uuid>`.
-  - Base directory is immediately re-created with `.gitkeep` so paths remain valid.
-  - Trash is deleted with read-only permission clearing (`stat.S_IWRITE`).
-- Controllable from terminal (`python3 backend/pipeline/pipeline.py --purge all|models|cache|media [-f]`) and browser UI (`POST /api/admin/purge`).
-
----
-
-## Offline Ingestion Stages
-
-1. **Stage 0: Metadata & Palette**: Guessit parsing, backdrop extraction, $k$-means 4-color clustering (`primary`, `secondary`, `accent`, `dark_neutral`), and WCAG contrast validation.
-2. **Stage 1: Zero-Loss Packaging**: Lossless CMAF fMP4 remuxing (`-c:v copy -tag:v hvc1`), Dolby Vision RPU verification, and trickplay I-Frame playlist generation (`keyframes.m3u8`).
-3. **Stage 2: Computational Audio**: Meta HTDemucs v4 vocal/atmosphere split, strict sample-parity enforcement, and 192k/256k AAC-LC `.m4a` encoding (`dialogue.m4a`, `atmosphere.m4a`).
-4. **Stage 3: Micro-Acoustic Alignment**: WhisperX CTC trellis acoustic alignment, gap interpolation, and `word_timings.json` export.
-5. **Stage 4: Aesthetic Keyframes**: PySceneDetect shot boundary cuts, multi-factor scoring $S(f) = w_1 \sigma^2 + w_2 H + w_3 \text{NIMA} - w_4 P_{\text{artifacts}}$, $10 \times 10$ WebP sprite sheets, and `thumbnails.vtt`.
-6. **Stage 5: Temporal Ambient Color**: 2 Hz sampling via FFmpeg pipe, active-rect letterbox crop, Rec.709 linear luminance, vibrance boost with skin tone protection, OLED black-floor clamping into `ambient.json`.
-
----
-
-## Quick Start & Execution Guide
-
-### 1. Terminal CLI Commands
+Prerequisites: Python 3.12, Node 22+, `ffmpeg`/`ffprobe` with libx264/libx265,
+Shaka Packager (`packager`) on `PATH`.
 
 ```bash
-# Activate virtual environment
-source backend/.venv/bin/activate
+# 1. Backend env (TMDB keys optional — enrichment is skipped without them)
+cp moviev3/backend/.env.example moviev3/backend/.env
+# edit .env only if you want TMDB metadata/artwork
 
-# Generate 32s 1080p synthetic test video
-python3 backend/fixtures/generate_test_fixture.py
+# 2. Backend deps
+python3 -m venv moviev3/backend/.venv
+moviev3/backend/.venv/bin/pip install -r moviev3/backend/requirements.txt
 
-# Check local neural models status
-python3 backend/pipeline/pipeline.py --check-models
+# 3. Frontend deps
+cd moviev3/frontend && npm install && cd ../..
 
-# Download missing models strictly into backend/.models
-python3 backend/pipeline/pipeline.py --download-models
-
-# Run the complete ingestion DAG
-python3 backend/pipeline/pipeline.py run data/input/synthetic_test.mp4 data/media/demo
-
-# Check status of running pipeline
-python3 backend/pipeline/pipeline.py status
-
-# Emergency Hard Kill (SIGTERM -> 1.5s grace -> SIGKILL to PGID)
-python3 backend/pipeline/pipeline.py stop
-
-# Purge cache, media, models, or factory reset
-python3 backend/pipeline/pipeline.py --purge cache -f
-python3 backend/pipeline/pipeline.py --purge media -f
-python3 backend/pipeline/pipeline.py --purge all -f
+# 4. Run everything (backend :8000 + frontend :3000)
+./moviev3/start.sh
 ```
 
-### 2. Browser UI & Servers
+Open `http://localhost:3000` — drop a movie in the admin Ingest tab
+(or copy a file into `data/input/`), wait for processing, press Play.
 
-```bash
-# Start backend media server and admin control API (Port 8000)
-python3 backend/server/server.py
+## How a movie flows through the system
 
-# In another terminal, start Next.js frontend (Port 3000)
-cd frontend && npm run dev
+```
+data/input/*.mkv
+  → Ingest (validation, immutable source copy, asset + version rows)
+  → Pipeline (probe → timeline → analysis → VMAF-guided per-title encode
+               → audio delivery → CMAF/HLS package → trickplay → manifests)
+  → QC gates (rendition integrity, manifest ladder, subtitles, playback probe)
+  → Publish (atomic .staging → published rename, version vNNN goes READY)
+  → Watch (HLS multi-bitrate, trickplay scrub, subtitles, resume)
 ```
 
-Open **`http://localhost:3000`** in your browser:
-- **Cinema Player**: Watch the generated stream with hardware-accelerated 60/120 FPS ambient bloom halo, kinetic karaoke captions, and dialogue boost slider (+10dB vocal formant boost).
-- **Admin HUD**: Press **`Cmd+K`** or click the **Admin HUD** button in the header.
-  - View real-time DAG status and live SSE terminal log stream.
-  - Click the Big Red **Emergency Stop** button to kill ongoing runs mid-stream.
-  - View interactive storage gauges and trigger atomic purges with confirmation modals.
+Current ladder policy: H.264 to 1080p (universal fallback incl. Firefox),
+HEVC for 1440p/4K. Intermediates are reclaimed after packaging — only the
+served CMAF segments are stored.
+
+## Key guarantees
+
+- **Playable titles are never auto-deleted.** The orphan reconciler only
+  removes rows whose files are genuinely gone, and never touches an asset
+  with a healthy published version. Destructive admin actions sit behind
+  confirmation modals.
+- **Crash-safe publishing.** Publication intents + startup reconciliation
+  finish or roll back interrupted publishes; no half-live states.
+- **Project-local everything.** Runtimes, DB, library, models, and caches
+  live under the repo — nothing pollutes home directories.
+
+## What is (and isn't) in git
+
+Committed: code, configs, migrations, docs, `.env.example`.
+**Never committed** (see `.gitignore`): `*.env` with real keys, the SQLite
+database, the published library (tens of GB), raw inputs, ML models,
+virtualenvs, `node_modules`, build output. A fresh clone is ~2 MB.
+
+## Docs & admin
+
+- Folder READMEs: `moviev3/`, `moviev3/backend/`, `moviev3/frontend/`, `data/`.
+- Admin console (`/admin`): Ingest, Live Processing, Library, Database
+  (stats, reconciliation, job registry, asset records, maintenance).
+- API docs (backend running): `http://127.0.0.1:8000/docs`.

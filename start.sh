@@ -12,6 +12,11 @@ BACKEND_DIR="${PROJECT_ROOT}/backend"
 FRONTEND_DIR="${PROJECT_ROOT}/frontend"
 PYTHON_BIN="${BACKEND_DIR}/.venv/bin/python"
 
+if [[ -f "${PROJECT_ROOT}/moviev3/start.sh" ]]; then
+    printf '\033[0;32m[Cinema v3 Detected] Dispatching to moviev3/start.sh...\033[0m\n\n'
+    exec "${PROJECT_ROOT}/moviev3/start.sh" "$@"
+fi
+
 # Terminal ANSI Color Palette
 CYAN='\033[0;36m'
 GREEN='\033[0;32m'
