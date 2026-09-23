@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+
+import type { BrowserCapability, MediaFamily } from "../../../types/v3";
+import { selectMediaFamily } from "../MediaFamilySelector";
+
+const base: BrowserCapability = {
+  nativeHls: true,
+  mse: true,
+  h264: true,
+  hevc: true,
+  av1: false,
+  hdr: true,
+  dolbyVisionP5: false,
+  dolbyVisionP8: false,
+  maxWidth: 3840,
+  maxHeight: 2160,
+  modeLabel: "Native HLS",
+};
+
+const available: MediaFamily[] = [
+  "h264-sdr",
+  "hevc-sdr",
+  "hevc-hdr10",
+  "hevc-hlg",
+  "dolby-vision-p8",
+  "dolby-vision-p5",
+];
+
+describe("selectMediaFamily", () => {
+  it("prefers verified Dolby Vision when available", () => {
+    expect(
+      selectMediaFamily({ ...base, dolbyVisionP5: true }, available),
+    ).toBe("dolby-vision-p5");
+  });
+
+  it("falls back from DV to verified HDR", () => {
+    expect(
+      selectMediaFamily(
+        { ...base, dolbyVisionP5: false, dolbyVisionP8: false },
+        available,
+      ),
+    ).toBe("hevc-hdr10");
+  });
+
+  it("falls back to SDR when HDR is not supported", () => {
+    expect(
+      selectMediaFamily({ ...base, hdr: false }, ["hevc-hdr10", "h264-sdr"]),
+    ).toBe("h264-sdr");
+  });
+
+  it("does not invent support for unavailable families", () => {
+    expect(
+      selectMediaFamily(base, ["dolby-vision-p5", "dolby-vision-p8"]),
+    ).toBeNull();
+  });
+
+  it("caps Firefox to h264-sdr despite HEVC strings", () => {
+    expect(
+      selectMediaFamily({ ...base, firefoxCapped: true }, available),
+    ).toBe("h264-sdr");
+  });
+
+  it("withholds HDR when probes timed out (unqualified)", () => {
+    expect(
+      selectMediaFamily({ ...base, qualified: false }, available),
+    ).toBe("hevc-sdr");
+  });
+
+  it("requires verified MSE decode, not MIME strings alone", () => {
+    const mseOnly = {
+      ...base,
+      nativeHls: false,
+      hevcVerified: false,
+      hevcHdr: false,
+    };
+    expect(selectMediaFamily(mseOnly, available)).toBe("h264-sdr");
+    expect(
+      selectMediaFamily({ ...mseOnly, hevcVerified: true, hevcHdr: true }, available),
+    ).toBe("hevc-hdr10");
+  });
+
+  it("prefers verified AV1 over HEVC where offered", () => {
+    const withAv1: MediaFamily[] = ["h264-sdr", "hevc-sdr", "av1-sdr"];
+    expect(
+      selectMediaFamily({ ...base, av1: true, av1Verified: true }, withAv1),
+    ).toBe("av1-sdr");
+    // Unverified AV1 strings alone do not win on MSE stacks.
+    expect(
+      selectMediaFamily(
+        { ...base, nativeHls: false, av1: true, av1Verified: false },
+        withAv1,
+      ),
+    ).toBe("h264-sdr");
+  });
+
+  it("serves AV1-HDR10 on proven PQ decode", () => {
+    const hdrAv1: MediaFamily[] = ["h264-sdr", "hevc-hdr10", "av1-hdr10"];
+    expect(
+      selectMediaFamily(
+        { ...base, nativeHls: false, av1Verified: true, hevcVerified: true, hevcHdr: true },
+        hdrAv1,
+      ),
+    ).toBe("av1-hdr10");
+  });
+});

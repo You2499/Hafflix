@@ -1,0 +1,98 @@
+import type { BrowserCapability, MediaFamily } from "@/types/v3";
+
+export const FAMILY_PREFERENCE: readonly MediaFamily[] = [
+  "dolby-vision-p5",
+  "dolby-vision-p8",
+  "av1-hdr10",
+  "hevc-hdr10",
+  "hevc-hlg",
+  "av1-sdr",
+  "hevc-sdr",
+  "h264-sdr",
+];
+
+const PREFERENCE: MediaFamily[] = [...FAMILY_PREFERENCE];
+
+export function selectMediaFamily(
+  capabilities: BrowserCapability,
+  available: readonly MediaFamily[],
+  exclude: readonly MediaFamily[] = [],
+): MediaFamily | null {
+  const isHDR = capabilities.hdr;
+  // Unqualified probes (timeout/degraded) must prefer SDR-safe: without
+  // proof we never serve HDR on strings alone.
+  const hdrProven = isHDR && capabilities.qualified !== false;
+  // Firefox has no reliable HEVC/PQ path (decoder licensing gaps, no HDR
+  // rendering): cap it to the universal SDR ladder by policy. Revisit when
+  // Firefox HEVC matures past string matches into working MSE decode.
+  const allowHevc = capabilities.hevc && !capabilities.firefoxCapped;
+  // Verified HEVC for MSE stacks: a media-source decode proof, not a MIME
+  // string. Native Apple stacks (VideoToolbox) are trusted via hevc flag.
+  const hevcProven =
+    capabilities.nativeHls && capabilities.hevc
+      ? true
+      : capabilities.hevcVerified === true;
+  // HDR needs proven decode, not just an HEVC string: pre-109 Chromium
+  // lies, and "can play HEVC" never meant "can play PQ". Native Apple
+  // stacks (VideoToolbox) are trusted via hevc flag; HLG gets its own
+  // gate since it degrades gracefully where PQ must not play at all.
+  const hdrDecodable =
+    capabilities.nativeHls && capabilities.hevc
+      ? true
+      : capabilities.hevcHdr === true;
+  const hlgDecodable =
+    capabilities.nativeHls && capabilities.hevc
+      ? true
+      : capabilities.hevcHlg === true;
+
+  // Verified AV1 for MSE stacks; native Apple stacks trusted via flag.
+  // (No Firefox cap here — Firefox is AV1's best citizen.)
+  const av1Proven =
+    capabilities.nativeHls && capabilities.av1 === true
+      ? true
+      : capabilities.av1Verified === true;
+
+  const match =
+    PREFERENCE.find((family) => {
+      if (!available.includes(family)) return false;
+      if (exclude.includes(family)) return false;
+
+      // Dolby Vision & HDR10 require BOTH proven decoder capability AND an
+      // HDR display (dynamic-range: high) to prevent washed-out tone
+      // mapping on standard 250-300 nit 8-bit SDR sRGB displays.
+      if (family === "dolby-vision-p5") {
+        return capabilities.dolbyVisionP5 && hdrProven;
+      }
+      if (family === "dolby-vision-p8") {
+        return capabilities.dolbyVisionP8 && hdrProven;
+      }
+      if (family === "hevc-hdr10" || family === "hevc-hlg") {
+        if (!allowHevc || !hdrProven) return false;
+        return family === "hevc-hlg" ? hlgDecodable : hdrDecodable;
+      }
+      if (family === "av1-hdr10") {
+        return av1Proven && hdrProven;
+      }
+      if (family === "av1-sdr") {
+        return av1Proven;
+      }
+      if (family === "hevc-sdr") {
+        return allowHevc && hevcProven;
+      }
+      return capabilities.h264;
+    }) ?? null;
+
+  if (match) return match;
+
+  // Last resort: capability probes have false negatives (private-mode
+  // MediaCapabilities, unusual MSE builds). If an h264-sdr family exists
+  // and any transport can carry it, attempt it rather than failing closed —
+  // h264 baseline decodes virtually everywhere.
+  if (
+    available.includes("h264-sdr") &&
+    (capabilities.nativeHls || capabilities.mse)
+  ) {
+    return "h264-sdr";
+  }
+  return null;
+}

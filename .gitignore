@@ -27,12 +27,15 @@ htmlcov/
 # --- Node / Next.js: dependencies and build output ---
 node_modules/
 .next/
+.next-prod/
 out/
 dist/
 build/
 .turbo/
 .npm/
 *.tsbuildinfo
+playwright-report/
+test-results/
 
 # --- Cinema runtime data: the library, databases, journals (HUGE, local) ---
 # The published movie library (tens of GB per title), SQLite database +
@@ -55,12 +58,8 @@ data/*
 .models/
 backend/.models/*
 !backend/.models/.gitkeep
-moviev3/backend/.models/*
-!moviev3/backend/.models/.gitkeep
 backend/.cache/*
 !backend/.cache/.gitkeep
-moviev3/backend/.cache/*
-!moviev3/backend/.cache/.gitkeep
 .cache/
 numba_cache/
 __numba_cache__/

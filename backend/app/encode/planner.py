@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from app.encode.audio import plan_audio_delivery
+from app.encode.dolby_vision import build_dolby_vision_delivery
+from app.media.probe import SourceProbe
+
+VideoCodec = Literal["h264", "hevc", "av1"]
+
+_RENDITION_LADDER = (
+    (1280, 720),
+    (1920, 1080),
+    (2560, 1440),
+    (3840, 2160),
+)
+
+
+@dataclass(frozen=True)
+class VideoRenditionSpec:
+    width: int
+    height: int
+    codec: VideoCodec
+    quality_target: float
+    max_bitrate_bps: int
+    color_primaries: str | None = None
+    transfer: str | None = None
+    matrix: str | None = None
+    dolby_vision_profile: int | None = None
+    dolby_vision_level: int | None = None
+    dolby_vision_compatibility_id: int | None = None
+    # True when an HDR source must be tone-mapped to SDR for this spec.
+    # H.264 has no HDR story in HLS (players expect SDR, QC forbids
+    # HDR10-on-AVC), so the H.264 fallback ladder for HDR titles is
+    # genuine tone-mapped SDR, never relabeled PQ.
+    tonemap_sdr: bool = False
+
+
+@dataclass(frozen=True)
+class AudioDeliverySpec:
+    codec: str
+    channels: int
+    sample_rate_hz: int
+    bitrate_bps: int
+    source_faithful: bool
+
+
+@dataclass(frozen=True)
+class EncodingPlan:
+    video_renditions: tuple[VideoRenditionSpec, ...]
+    audio_deliveries: tuple[AudioDeliverySpec, ...]
+    preserve_hdr: bool
+    preserve_dolby_vision: bool
+
+
+def _ladder(source_width: int, source_height: int) -> tuple[tuple[int, int], ...]:
+    if source_width <= 0 or source_height <= 0:
+        return ()
+    aspect = source_width / source_height
+    is_standard_16_9 = abs(aspect - (16.0 / 9.0)) < 0.04
+
+    ladder: list[tuple[int, int]] = []
+    for base_w, base_h in _RENDITION_LADDER:
+        if is_standard_16_9:
+            if base_h <= source_height and base_w <= source_width:
+                ladder.append((base_w, base_h))
+        else:
+            if base_w <= source_width:
+                calc_h = int(round(base_w / aspect))
+                calc_h = calc_h - (calc_h % 2)
+                if calc_h <= source_height:
+                    ladder.append((base_w, calc_h))
+    if not ladder and source_width >= 480 and source_height >= 270:
+        ladder.append((source_width - (source_width % 2), source_height - (source_height % 2)))
+    return tuple(ladder)
+
+
+def _fps_factor(fps: float | None) -> float:
+    """Frame-rate scaling: 60fps needs ~1.4-1.5x the bits of 24fps for the
+    same perceptual quality. Unknown fps stays neutral (never punishes)."""
+    if fps is None or not fps > 0:
+        return 1.0
+    return min(max(fps / 24.0, 1.0), 1.5)
+
+
+def _complexity_factor(mean: float | None) -> float:
+    """Content-complexity scaling on the same curve as the quality search
+    (quality_search.complexity_multiplier): grainy action earns headroom,
+    calm animation gets a lower ceiling. None stays neutral."""
+    if mean is None or not mean >= 0:
+        return 1.0
+    bounded = min(max(mean, 0.0), 1.0)
+    return 0.75 + bounded * 0.60
+
+
+def _max_bitrate(
+    width: int,
+    height: int,
+    codec: VideoCodec,
+    fps: float | None = None,
+    complexity_mean: float | None = None,
+) -> int:
+    # AV1 runs ~30% under HEVC at matched quality; the search converges
+    # below the cap anyway, this just sizes the guardrail honestly.
+    codec_multiplier = 1.0 if codec == "h264" else (0.58 if codec == "av1" else 0.82)
+    pixels = width * height
+    ceiling = (
+        pixels * 6.5 * codec_multiplier * _fps_factor(fps) * _complexity_factor(complexity_mean)
+    )
+    return int(max(350_000, min(16_000_000, ceiling)))
+
+
+def mean_complexity(complexities: list[float] | tuple[float, ...] | None) -> float | None:
+    """Mean scene complexity for ceiling scaling; None when unavailable."""
+    if not complexities:
+        return None
+    values = [c for c in complexities if isinstance(c, (int, float)) and c == c]
+    if not values:
+        return None
+    return sum(values) / len(values)
+
+
+def build_plan(
+    source: SourceProbe,
+    target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc"),
+    complexity_mean: float | None = None,
+) -> EncodingPlan:
+    if not target_codecs:
+        raise ValueError("at least one target video codec is required")
+    if any(codec not in {"h264", "hevc", "av1"} for codec in target_codecs):
+        raise ValueError("unsupported target video codec")
+
+    ladder = _ladder(source.video.width, source.video.height)
+    if not ladder:
+        raise ValueError("source resolution is too small for a VOD rendition")
+
+    dv_delivery = build_dolby_vision_delivery(
+        source.video.dolby_vision_profile,
+        source.video.dolby_vision_level,
+        source.video.dolby_vision_compatibility_id,
+    )
+    specs: list[VideoRenditionSpec] = []
+    seen_codecs: set[VideoCodec] = set()
+    source_hdr = (source.video.transfer or "") in ("smpte2084", "arib-std-b67")
+    for codec in target_codecs:
+        if codec in seen_codecs:
+            continue
+        seen_codecs.add(codec)
+        for width, height in ladder:
+            # Codec ladder policy (4K source = 8 rungs):
+            # - AV1 carries 1080p and up (primary for capable clients; the
+            #   720p floor stays H.264-only, where AV1's edge is thinnest
+            #   and every legacy screen still needs a rung).
+            # - H.264 is the universal fallback through 1440p (no 4K).
+            # - HEVC is slimmed to 1080p + top rung (Apple fallback; the
+            #   middle is covered from both sides). Widths are exact:
+            #   _ladder() is width-anchored, so these match on any aspect.
+            if codec == "h264" and width >= 3840:
+                continue
+            if codec == "av1" and width < 1920:
+                continue
+            if codec == "hevc" and (
+                width < 1920 or (width == 2560 and ladder[-1][0] >= 3840)
+            ):
+                continue
+            # HDR discipline: H.264 carries SDR only. For HDR sources the
+            # fallback rungs are tone-mapped to BT.709 SDR at encode time
+            # (see ffmpeg tonemap_sdr); the manifest then correctly
+            # signals SDR and QC's HDR10-must-be-HEVC rule stays green.
+            tonemap = codec == "h264" and (
+                source_hdr or source.video.dolby_vision_profile is not None
+            )
+            if tonemap:
+                primaries, transfer, matrix = "bt709", "bt709", "bt709"
+            else:
+                primaries, transfer, matrix = (
+                    source.video.color_primaries,
+                    source.video.transfer,
+                    source.video.matrix,
+                )
+            dv_profile = dv_delivery.profile if codec == "hevc" and dv_delivery else None
+            dv_level = dv_delivery.level if codec == "hevc" and dv_delivery else None
+            dv_compatibility = (
+                dv_delivery.compatibility_id
+                if codec == "hevc" and dv_delivery
+                else None
+            )
+            specs.append(
+                VideoRenditionSpec(
+                    width=width,
+                    height=height,
+                    codec=codec,
+                    quality_target=94.0,
+                    max_bitrate_bps=_max_bitrate(
+                        width, height, codec, source.video.fps, complexity_mean
+                    ),
+                    color_primaries=primaries,
+                    transfer=transfer,
+                    matrix=matrix,
+                    dolby_vision_profile=dv_profile,
+                    dolby_vision_level=dv_level,
+                    dolby_vision_compatibility_id=dv_compatibility,
+                    tonemap_sdr=tonemap,
+                )
+            )
+
+    audio_specs: list[AudioDeliverySpec] = []
+    for item in source.audio:
+        delivery = plan_audio_delivery(item, browser_compatible=True)
+        ch = min(item.channels, 6) if delivery.codec == "aac" else item.channels
+        audio_specs.append(
+            AudioDeliverySpec(
+                codec=delivery.codec,
+                channels=ch,
+                sample_rate_hz=delivery.sample_rate_hz,
+                bitrate_bps=delivery.bitrate_bps,
+                source_faithful=delivery.source_faithful,
+            )
+        )
+    # Stereo companion: when the source offers only multichannel audio,
+    # boutique stereo-only gear (phones, laptops, some browsers) would
+    # otherwise depend on live downmixing. A dedicated AAC-stereo delivery
+    # becomes the default HLS group; surround stays as the alternate.
+    # 144 kbps AAC-LC sits above every published stereo transparency point
+    # with margin, replacing the previous 256 kbps (2x transparent).
+    has_stereo = any(
+        spec.codec == "aac" and (spec.channels or 2) <= 2 for spec in audio_specs
+    )
+    if not has_stereo:
+        donor = next(
+            (item for item in source.audio if (item.channels or 0) > 2), None
+        )
+        if donor is not None:
+            audio_specs.append(
+                AudioDeliverySpec(
+                    codec="aac",
+                    channels=2,
+                    sample_rate_hz=donor.sample_rate or 48_000,
+                    bitrate_bps=144_000,
+                    source_faithful=False,
+                )
+            )
+    audio = tuple(audio_specs)
+
+    return EncodingPlan(
+        video_renditions=tuple(specs),
+        audio_deliveries=audio,
+        preserve_hdr=source.video.hdr,
+        preserve_dolby_vision=dv_delivery is not None,
+    )

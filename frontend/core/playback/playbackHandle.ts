@@ -1,0 +1,100 @@
+import type { QualityLevel } from "@/components/player/QualityMenu";
+import type { BrowserCapability, MediaFamily } from "@/types/v3";
+
+export type PlaybackEngineKind = "hls.js" | "native";
+
+export type PlaybackSnapshot = {
+  engine: PlaybackEngineKind;
+  engineLabel: string;
+  family: string | null;
+  autoEnabled: boolean;
+  currentLevel: number;
+  nextAutoLevel: number;
+  loadLevel: number;
+  levels: QualityLevel[];
+  currentBitrate: number | null;
+  playlistBitrate: number | null;
+  fragmentBitrate: number | null;
+  measuredBandwidth: number | null;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  audioTrack: string | null;
+  frameRate: number | null;
+  width: number | null;
+  height: number | null;
+  videoRange: string | null;
+  supplementalCodecs: string | null;
+  variantUri: string | null;
+  droppedFrames: number | null;
+  decodedFrames: number | null;
+};
+
+export type PlaybackHandle = {
+  engine: PlaybackEngineKind;
+  engineLabel: string;
+  setQualityLevel: (index: number) => void;
+  getQualityLevel: () => number;
+  getLevels: () => QualityLevel[];
+  getSnapshot: () => PlaybackSnapshot;
+  destroy: () => void;
+};
+
+const HANDLE_KEY = "_playbackHandle";
+
+export function setPlaybackHandle(
+  video: HTMLVideoElement,
+  handle: PlaybackHandle,
+): void {
+  (video as unknown as { [HANDLE_KEY]?: PlaybackHandle })[HANDLE_KEY] = handle;
+}
+
+export function getPlaybackHandle(
+  video: HTMLVideoElement | null,
+): PlaybackHandle | null {
+  if (!video) return null;
+  return (video as unknown as { [HANDLE_KEY]?: PlaybackHandle })[HANDLE_KEY] ?? null;
+}
+
+export function clearPlaybackHandle(video: HTMLVideoElement): void {
+  delete (video as unknown as { [HANDLE_KEY]?: PlaybackHandle })[HANDLE_KEY];
+}
+
+export interface CapabilityReport {
+  capability: BrowserCapability;
+  family: MediaFamily | null;
+  available: MediaFamily[];
+  startIndex: number | null;
+  demoted: MediaFamily[];
+}
+
+const REPORT_KEY = "_capabilityReport";
+
+export function setCapabilityReport(
+  video: HTMLVideoElement,
+  report: CapabilityReport,
+): void {
+  (video as unknown as { [REPORT_KEY]?: CapabilityReport })[REPORT_KEY] = report;
+}
+
+export function getCapabilityReport(
+  video: HTMLVideoElement | null,
+): CapabilityReport | null {
+  if (!video) return null;
+  return (video as unknown as { [REPORT_KEY]?: CapabilityReport })[REPORT_KEY] ?? null;
+}
+
+export function updateCapabilityReport(
+  video: HTMLVideoElement | null,
+  patch: Partial<CapabilityReport>,
+): void {
+  if (!video) return;
+  const current = getCapabilityReport(video);
+  if (!current) return;
+  setCapabilityReport(video, { ...current, ...patch });
+}
+
+/** Recommended start rung from the manifest probe (attach-time only). */
+export function setStartIndex(video: HTMLVideoElement | null, startIndex: number): void {
+  if (!video) return;
+  updateCapabilityReport(video, { startIndex });
+}

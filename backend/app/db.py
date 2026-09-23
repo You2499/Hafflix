@@ -1,0 +1,427 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    event,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+
+from app.config import settings
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+TERMINAL_JOB_STATUSES = frozenset({"COMPLETED", "FAILED", "CANCELLED"})
+
+
+def job_elapsed_seconds(job: Any, now: datetime | None = None) -> int | None:
+    """Wall-clock seconds a job took (or has taken so far).
+
+    Terminal states freeze at completion (updated_at), so finished jobs
+    stop ticking on admin screens. Active jobs measure to now. Returns
+    None when creation time is unknown.
+    """
+    created = getattr(job, "created_at", None)
+    if created is None:
+        return None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    moment = now or utc_now()
+    if getattr(job, "status", None) in TERMINAL_JOB_STATUSES:
+        end = getattr(job, "updated_at", None)
+        if end is not None:
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=UTC)
+            moment = end
+    return max(0, int((moment - created).total_seconds()))
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+    __table_args__ = (Index("ix_assets_state", "state"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="PROCESSING")
+    duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    poster_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    master_manifest_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    quality_badges_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    synopsis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    release_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tagline: Mapped[str | None] = mapped_column(Text, nullable=True)
+    runtime_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    genres_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    vote_average: Mapped[float | None] = mapped_column(Float, nullable=True)
+    vote_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tmdb_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    imdb_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    backdrop_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class CastMember(Base):
+    __tablename__ = "cast_members"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    character: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    profile_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cast_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class AssetVersion(Base):
+    __tablename__ = "asset_versions"
+    __table_args__ = (Index("ix_asset_versions_status", "status"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_path: Mapped[str] = mapped_column(Text, nullable=False)
+    staging_path: Mapped[str] = mapped_column(Text, nullable=False)
+    published_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="STAGED")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class SourceFile(Base):
+    __tablename__ = "source_files"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    original_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    mime_type: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    immutable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class ProcessingJob(Base):
+    __tablename__ = "processing_jobs"
+    __table_args__ = (
+        Index("ix_processing_jobs_status", "status"),
+        Index("ix_processing_jobs_claim", "status", "cancel_requested", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    asset_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="QUEUED")
+    current_stage: Mapped[str] = mapped_column(String(64), nullable=False, default="INGEST")
+    progress_percent: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    eta_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    claimed_by: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class JobStage(Base):
+    __tablename__ = "job_stages"
+    __table_args__ = (
+        UniqueConstraint("job_id", "stage", name="uq_job_stages_job_stage"),
+        Index("ix_job_stages_job_status", "job_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_id: Mapped[str] = mapped_column(
+        ForeignKey("processing_jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    stage: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING")
+    progress_percent: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checkpoint_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+
+class JobLog(Base):
+    __tablename__ = "job_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(
+        ForeignKey("processing_jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    stage: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    level: Mapped[str] = mapped_column(String(16), nullable=False, default="INFO")
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    payload_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class VideoRendition(Base):
+    __tablename__ = "video_renditions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    codec: Mapped[str] = mapped_column(String(64), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    fps: Mapped[float] = mapped_column(Float, nullable=False)
+    bitrate_bps: Mapped[int] = mapped_column(Integer, nullable=False)
+    average_bitrate_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    peak_bitrate_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hdr_format: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    dolby_vision_profile: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    pixel_format: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class AudioRendition(Base):
+    __tablename__ = "audio_renditions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    codec: Mapped[str] = mapped_column(String(64), nullable=False)
+    channels: Mapped[int] = mapped_column(Integer, nullable=False)
+    sample_rate_hz: Mapped[int] = mapped_column(Integer, nullable=False)
+    bitrate_bps: Mapped[int] = mapped_column(Integer, nullable=False)
+    language: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="main")
+    source_faithful: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class SubtitleTrack(Base):
+    __tablename__ = "subtitle_tracks"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    language: Mapped[str] = mapped_column(String(32), nullable=False)
+    label: Mapped[str] = mapped_column(String(200), nullable=False)
+    default_track: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    source_path: Mapped[str] = mapped_column(Text, nullable=False)
+    webvtt_path: Mapped[str] = mapped_column(Text, nullable=False)
+    cue_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    valid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class Scene(Base):
+    __tablename__ = "scenes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    end_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    complexity: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+
+
+class ThumbnailSet(Base):
+    __tablename__ = "thumbnail_sets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    atlas_path: Mapped[str] = mapped_column(Text, nullable=False)
+    index_path: Mapped[str] = mapped_column(Text, nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    interval_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    entries: Mapped[list[ThumbnailEntry]] = relationship(
+        "ThumbnailEntry", back_populates="thumbnail_set", cascade="all, delete-orphan"
+    )
+
+
+class ThumbnailEntry(Base):
+    __tablename__ = "thumbnail_entries"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thumbnail_set_id: Mapped[str] = mapped_column(
+        ForeignKey("thumbnail_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    time_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    x: Mapped[int] = mapped_column(Integer, nullable=False)
+    y: Mapped[int] = mapped_column(Integer, nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+
+    thumbnail_set: Mapped[ThumbnailSet] = relationship("ThumbnailSet", back_populates="entries")
+
+
+class IFrameSet(Base):
+    __tablename__ = "iframe_sets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    playlist_path: Mapped[str] = mapped_column(Text, nullable=False)
+    interval_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class QCReport(Base):
+    __tablename__ = "qc_reports"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    report_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class PlaybackQualification(Base):
+    __tablename__ = "playback_qualifications"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    asset_version_id: Mapped[str] = mapped_column(
+        ForeignKey("asset_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    browser: Mapped[str] = mapped_column(String(32), nullable=False)
+    platform: Mapped[str] = mapped_column(String(64), nullable=False)
+    capability_family: Mapped[str] = mapped_column(String(128), nullable=False)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    evidence_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+
+class WatchProgress(Base):
+    __tablename__ = "watch_progress"
+    __table_args__ = (
+        UniqueConstraint("user_id", "asset_id", name="uq_watch_progress_user_asset"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    duration_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class PlaybackTelemetry(Base):
+    __tablename__ = "playback_telemetry"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    event: Mapped[str] = mapped_column(String(64), nullable=False)
+    position_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+Path(settings.library_root).mkdir(parents=True, exist_ok=True)
+Path(settings.database_path).parent.mkdir(parents=True, exist_ok=True)
+_engine = create_engine(
+    settings.resolved_database_url(),
+    future=True,
+    pool_pre_ping=True,
+    connect_args={"check_same_thread": False, "timeout": 30},
+)
+
+
+@event.listens_for(_engine, "connect")
+def _set_sqlite_pragma(dbapi_connection: Any, connection_record: Any) -> None:
+    try:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.close()
+    except Exception:
+        pass
+
+
+SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, autoflush=False)
+
+
+def initialize_database() -> None:
+    Base.metadata.create_all(_engine)
+    _ensure_tmdb_columns()
+
+
+def _ensure_tmdb_columns() -> None:
+    """Idempotent additive migration for pre-TMDB databases.
+
+    ``create_all`` never adds columns to existing tables, so backfill the
+    TMDB fields (and the cast table, via create_all above) without touching
+    any existing row.
+    """
+
+    import sqlalchemy
+
+    statements = [
+        "ALTER TABLE assets ADD COLUMN tagline TEXT",
+        "ALTER TABLE assets ADD COLUMN runtime_min INTEGER",
+        "ALTER TABLE assets ADD COLUMN genres_json TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE assets ADD COLUMN vote_average FLOAT",
+        "ALTER TABLE assets ADD COLUMN vote_count INTEGER",
+        "ALTER TABLE assets ADD COLUMN tmdb_id INTEGER",
+        "ALTER TABLE assets ADD COLUMN imdb_id VARCHAR(32)",
+        "ALTER TABLE assets ADD COLUMN backdrop_url TEXT",
+        "CREATE INDEX IF NOT EXISTS ix_assets_tmdb_id ON assets (tmdb_id)",
+    ]
+    with _engine.begin() as connection:
+        for statement in statements:
+            try:
+                connection.execute(sqlalchemy.text(statement))
+            except Exception:
+                continue
+
+
+def serialize_json(value: Any) -> str:
+    import json
+
+    return json.dumps(value, separators=(",", ":"), sort_keys=True)

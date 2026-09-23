@@ -1,4 +1,4 @@
-# Hafflix Cinema Platform — v4
+# Hafflix Cinema Platform
 
 A self-hosted, cinema-grade movie streaming platform. Drop in a movie file,
 the offline pipeline prepares it (multi-bitrate HLS, thumbnails, trickplay,
@@ -7,41 +7,39 @@ with an admin console for ingest, processing, library, and database.
 
 ## Repository layout
 
-| Path | What it is | Status |
-|---|---|---|
-| `moviev3/` | **The active platform (v4).** Backend + frontend + docs. | ✅ Use this |
-| `moviev3/backend/` | FastAPI API, SQLite database, worker pipeline, storage engine. | ✅ Active |
-| `moviev3/frontend/` | Next.js 16 consumer player + admin console (port 3000). | ✅ Active |
-| `data/` | Local drop zone for source files (`data/input/`). **Never committed** (multi-GB). | 📥 Local only |
-| `frontend/` | Legacy v1/v2 player. Superseded by `moviev3/frontend`. | 🧊 Deprecated |
-| `backend/` | Legacy v1/v2 pipeline. Superseded by `moviev3/backend`. | 🧊 Deprecated |
-| `start.sh` / `start.py` | Launchers (dispatch to `moviev3/` when present). | ✅ Active |
+| Path | What it is |
+|---|---|
+| `backend/` | FastAPI API, SQLite database, worker pipeline, storage engine. |
+| `frontend/` | Next.js 16 consumer player + admin console (port 3000 dev, 3001 prod). |
+| `data/` | Local drop zone for source files (`data/input/`). **Never committed** (multi-GB). |
+| `start.sh` | Launcher: backend :8000 + frontend dev :3000 + frontend prod :3001. |
 
 Each folder documents itself — see its `README.md`.
 
-## Quick start (v4)
+## Quick start
 
 Prerequisites: Python 3.12, Node 22+, `ffmpeg`/`ffprobe` with libx264/libx265,
 Shaka Packager (`packager`) on `PATH`.
 
 ```bash
 # 1. Backend env (TMDB keys optional — enrichment is skipped without them)
-cp moviev3/backend/.env.example moviev3/backend/.env
+cp backend/.env.example backend/.env
 # edit .env only if you want TMDB metadata/artwork
 
 # 2. Backend deps
-python3 -m venv moviev3/backend/.venv
-moviev3/backend/.venv/bin/pip install -r moviev3/backend/requirements.txt
+python3 -m venv backend/.venv
+backend/.venv/bin/pip install -r backend/requirements.txt
 
 # 3. Frontend deps
-cd moviev3/frontend && npm install && cd ../..
+cd frontend && npm install && cd ..
 
-# 4. Run everything (backend :8000 + frontend :3000)
-./moviev3/start.sh
+# 4. Run everything (backend :8000 + frontend dev :3000 + frontend prod :3001)
+./start.sh
 ```
 
 Open `http://localhost:3000` — drop a movie in the admin Ingest tab
 (or copy a file into `data/input/`), wait for processing, press Play.
+Point a Cloudflare tunnel at `http://localhost:3001` for remote access.
 
 ## How a movie flows through the system
 
@@ -79,7 +77,7 @@ virtualenvs, `node_modules`, build output. A fresh clone is ~2 MB.
 
 ## Docs & admin
 
-- Folder READMEs: `moviev3/`, `moviev3/backend/`, `moviev3/frontend/`, `data/`.
+- Folder READMEs: `backend/`, `frontend/`, `data/`.
 - Admin console (`/admin`): Ingest, Live Processing, Library, Database
   (stats, reconciliation, job registry, asset records, maintenance).
 - API docs (backend running): `http://127.0.0.1:8000/docs`.

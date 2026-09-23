@@ -1,56 +1,341 @@
-// frontend/app/page.tsx
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
-import { CinemaPlayer } from "@/components/CinemaPlayer";
-import { CinemaStandby } from "@/components/CinemaStandby";
-import { ChunkErrorBoundary } from "@/components/ChunkErrorBoundary";
-import { MediaMetadata } from "@/types/cinema";
-import { subscribeMediaUpdated } from "@/lib/media-sync";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Masthead } from "@/components/screenroom/Masthead";
+import { Spotlight } from "@/components/screenroom/Spotlight";
+import { CatalogGrid } from "@/components/screenroom/CatalogGrid";
+import { ResumeRail } from "@/components/screenroom/ResumeRail";
+import { GenreRails } from "@/components/screenroom/GenreRail";
+import { PreparationRail } from "@/components/screenroom/PreparationRail";
+import { TitleDialog } from "@/components/screenroom/TitleDialog";
+import { PreparationDialog, UnavailableDialog } from "@/components/screenroom/PreparationDialog";
+import { EmptyStage } from "@/components/screenroom/EmptyStage";
+import { NoticeToast } from "@/components/screenroom/primitives/NoticeToast";
+import { ErrorState } from "@/components/resilience/ErrorState";
+import { useLibraryData } from "@/hooks/useLibraryData";
+import { useContinueWatching, ContinueItem } from "@/hooks/useContinueWatching";
+import { useCatalog } from "@/hooks/useCatalog";
+import { useDialogReturn } from "@/hooks/useDialogReturn";
+import { useCompletionSwap } from "@/hooks/useCompletionSwap";
+import { getViewerId } from "@/core/playback/watchState";
+import { usePlayTitle } from "@/lib/watch-handoff";
+import { readTitleIdFromUrl, writeTitleIdToUrl } from "@/lib/title-dialog-url";
+import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 
-export default function Home() {
-  const [mediaList, setMediaList] = useState<MediaMetadata[]>([]);
-  const [selectedMedia, setSelectedMedia] = useState<MediaMetadata | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+function friendlyError(message: string): { title: string; body: string } {
+  if (/processing/i.test(message)) {
+    return { title: "Not ready yet", body: "This title is still being prepared. Check back soon." };
+  }
+  if (/HTTP 4\d\d/.test(message)) {
+    return { title: "That title is not here", body: "It may have been removed. Pick something else." };
+  }
+  return { title: "Couldn’t load titles", body: "Check your connection and try again." };
+}
 
-  const fetchMedia = useCallback(() => {
-    fetch("/api/media/list")
-      .then((res) => (res.ok ? res.json() : []))
-      .then((items: MediaMetadata[]) => {
-        setMediaList(items);
-        if (items && items.length > 0) {
-          setSelectedMedia(items[0]);
-        } else {
-          setSelectedMedia(null);
-        }
-      })
-      .catch(() => {
-        setSelectedMedia(null);
-      })
-      .finally(() => {
-        setIsLoading(false);
-      });
+export default function HafflixPage() {
+  const { library, processing, isLoading, error, reload } = useLibraryData();
+  const [search, setSearch] = useState("");
+  const { capture: captureReturn } = useDialogReturn();
+  const { play, measuringId } = usePlayTitle();
+
+  const handlePlay = useCallback((asset: LibraryAsset, resumeAt?: number) => {
+    play(asset.id, resumeAt);
+  }, [play]);
+
+  const [selectedAsset, setSelectedAsset] = useState<LibraryAsset | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  // Deep-link id from `?title=` while the library is still loading.
+  // The dialog stays open in skeleton mode until the asset resolves.
+  const [pendingTitleId, setPendingTitleId] = useState<string | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [progressOpen, setProgressOpen] = useState(false);
+  const [failedTitle, setFailedTitle] = useState<string | null>(null);
+  const [failureOpen, setFailureOpen] = useState(false);
+  const [toast, setToast] = useState<{ message: string; action?: { label: string; onPress: () => void } } | null>(null);
+
+  const { items: continueItems, remove: removeContinue, reload: reloadContinue } =
+    useContinueWatching(!isLoading);
+  const assetsById = useMemo(() => new Map(library.map((a) => [a.id, a])), [library]);
+
+  const catalog = useCatalog(library, processing, continueItems, search, "recent");
+
+  const restoreContinue = useCallback((item: ContinueItem) => {
+    void fetch(`/api/v3/watch/${encodeURIComponent(item.asset_id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-User-ID": getViewerId() },
+      body: JSON.stringify({
+        position_seconds: item.position_seconds,
+        duration_seconds: Math.max(0.001, item.duration_seconds),
+        completed: false,
+      }),
+    })
+      .catch(() => undefined)
+      .finally(() => reloadContinue());
+    setToast({ message: "Back in continue watching" });
+  }, [reloadContinue]);
+
+  const restoreRef = useRef<(() => void) | null>(null);
+  const openDetails = useCallback((asset: LibraryAsset) => {
+    restoreRef.current = captureReturn();
+    setSelectedAsset(asset);
+    setDetailsOpen(true);
+    setPendingTitleId(null);
+    writeTitleIdToUrl(asset.id);
+  }, [captureReturn]);
+  const closeDetails = useCallback(() => {
+    setDetailsOpen(false);
+    setPendingTitleId(null);
+    writeTitleIdToUrl(null);
+    restoreRef.current?.();
+    restoreRef.current = null;
   }, []);
 
+  const openProgress = useCallback((job: ProcessingJobCard) => {
+    restoreRef.current = captureReturn();
+    setSelectedJobId(job.id);
+    setProgressOpen(true);
+  }, [captureReturn]);
+  const closeProgress = useCallback(() => {
+    setProgressOpen(false);
+    restoreRef.current?.();
+    restoreRef.current = null;
+  }, []);
+
+  const openFailure = useCallback((title: string) => {
+    setFailedTitle(title);
+    setFailureOpen(true);
+  }, []);
+
+  const selectedJob = useMemo(
+    () => processing.find((j) => j.id === selectedJobId) ?? null,
+    [processing, selectedJobId],
+  );
+
+  const justFinished = useCompletionSwap(processing, library, selectedJobId, progressOpen);
   useEffect(() => {
-    fetchMedia();
+    if (justFinished && progressOpen) {
+      setProgressOpen(false);
+      setSelectedAsset(justFinished);
+      setDetailsOpen(true);
+      setPendingTitleId(null);
+      writeTitleIdToUrl(justFinished.id);
+    }
+  }, [justFinished, progressOpen]);
 
-    const unsubscribe = subscribeMediaUpdated(() => {
-      fetchMedia();
-    });
+  // Refresh restore: re-open the title modal from `?title=<assetId>`.
+  // While the library is loading the dialog renders skeleton content;
+  // once the library resolves it swaps in the real asset. A stale id
+  // (library loaded, no match) clears the param and stays closed.
+  // Closing the dialog clears the param, which stops this effect from
+  // re-opening — so an explicit close always wins.
+  useEffect(() => {
+    if (detailsOpen && selectedAsset) return;
+    const id = pendingTitleId ?? readTitleIdFromUrl();
+    if (!id) return;
+    const match = assetsById.get(id);
+    if (match) {
+      if (!detailsOpen) restoreRef.current = captureReturn();
+      setSelectedAsset(match);
+      setDetailsOpen(true);
+      setPendingTitleId(null);
+    } else if (isLoading) {
+      if (!detailsOpen) {
+        setSelectedAsset(null);
+        setDetailsOpen(true);
+      }
+      if (pendingTitleId !== id) setPendingTitleId(id);
+    } else {
+      if (detailsOpen && !selectedAsset) setDetailsOpen(false);
+      setPendingTitleId(null);
+      writeTitleIdToUrl(null);
+    }
+  }, [assetsById, isLoading, detailsOpen, selectedAsset, pendingTitleId, captureReturn]);
 
-    return () => {
-      unsubscribe();
+  // Back/forward navigation: keep the modal in sync with `?title=`.
+  useEffect(() => {
+    const handlePopState = () => {
+      const id = readTitleIdFromUrl();
+      if (!id) {
+        if (detailsOpen) closeDetails();
+        return;
+      }
+      if (detailsOpen && (selectedAsset?.id === id || pendingTitleId === id)) return;
+      const match = assetsById.get(id);
+      if (match) {
+        openDetails(match);
+      } else if (isLoading) {
+        setSelectedAsset(null);
+        setDetailsOpen(true);
+        setPendingTitleId(id);
+      }
     };
-  }, [fetchMedia]);
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [assetsById, isLoading, detailsOpen, selectedAsset, pendingTitleId, openDetails, closeDetails]);
 
-  if (isLoading || !selectedMedia) {
-    return <CinemaStandby />;
-  }
+  const resumeFor = useCallback((asset: LibraryAsset): string | null => {
+    const item = continueItems.find((i) => i.asset_id === asset.id);
+    if (!item || !asset.durationSeconds) return item && item.position_seconds > 30 ? "Resume" : null;
+    const remaining = Math.max(0, asset.durationSeconds - item.position_seconds);
+    if (item.position_seconds <= 30 || remaining <= 0) return null;
+    if (remaining < 60) return "Play";
+    if (remaining < 3600) return `Resume · ${Math.round(remaining / 60)} min left`;
+    return `Resume · ${Math.floor(remaining / 3600)} h ${Math.round((remaining % 3600) / 60)} min left`;
+  }, [continueItems]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const showHero = catalog.heroPick != null;
+  const isSearching = search.trim().length > 0;
+  const showContinue = continueItems.length > 0 && !isSearching;
 
   return (
-    <ChunkErrorBoundary key={selectedMedia.id}>
-      <CinemaPlayer media={selectedMedia} />
-    </ChunkErrorBoundary>
+    <div className="min-h-screen bg-[#07080B] text-white">
+      <Masthead searchQuery={search} onSearchChange={setSearch} />
+
+      {catalog.active.length > 0 && (
+        <PreparationRail
+          jobs={catalog.active}
+          failed={catalog.failed}
+          onOpenJob={openProgress}
+          onOpenFailed={openFailure}
+        />
+      )}
+
+      {showHero && catalog.heroPick && (
+        <Spotlight asset={catalog.heroPick} onOpenDetails={openDetails} />
+      )}
+
+      {showContinue && (
+        <ResumeRail
+          items={continueItems}
+          assetsById={assetsById}
+          onOpenDetails={openDetails}
+          onPlay={handlePlay}
+          playingId={measuringId}
+          onRemove={(assetId) => {
+            const item = continueItems.find((i) => i.asset_id === assetId);
+            removeContinue(assetId);
+            if (item) {
+              setToast({
+                message: "Removed from continue watching",
+                action: { label: "Undo", onPress: () => restoreContinue(item) },
+              });
+            }
+          }}
+          onRestore={restoreContinue}
+        />
+      )}
+
+      {isSearching ? (
+        <main className="mx-auto max-w-[1440px] px-5 py-10 lg:px-16">
+          <span className="sr-only" role="status" aria-live="polite">
+            {`${catalog.counts.total} titles`}
+          </span>
+
+          {error && (
+            <div className="mt-8">
+              {(() => {
+                const friendly = friendlyError(error);
+                return (
+                  <ErrorState
+                    title={friendly.title}
+                    message={friendly.body}
+                    onRetry={reload}
+                  />
+                );
+              })()}
+            </div>
+          )}
+
+          <div className="mt-8">
+            <CatalogGrid
+              assets={catalog.visible}
+              isLoading={isLoading}
+              onOpenDetails={openDetails}
+              onPlay={handlePlay}
+              playingId={measuringId}
+            />
+            {!isLoading && catalog.visible.length === 0 && (
+              <EmptyStage
+                kind="search"
+                query={search.trim() || undefined}
+                onReset={() => setSearch("")}
+              />
+            )}
+          </div>
+        </main>
+      ) : (
+        <>
+          <GenreRails
+            rows={catalog.genreRows}
+            isLoading={isLoading}
+            onOpenDetails={openDetails}
+            onPlay={handlePlay}
+            playingId={measuringId}
+          />
+          {error && (
+            <main className="mx-auto max-w-[1440px] px-5 py-10 lg:px-16">
+              {(() => {
+                const friendly = friendlyError(error);
+                return (
+                  <ErrorState
+                    title={friendly.title}
+                    message={friendly.body}
+                    onRetry={reload}
+                  />
+                );
+              })()}
+            </main>
+          )}
+          {!isLoading && !error && library.length === 0 && (
+            <main className="mx-auto max-w-[1440px] px-5 py-10 lg:px-16">
+              <EmptyStage
+                kind={catalog.active.length > 0 ? "preparing" : "library"}
+                onReset={undefined}
+              />
+            </main>
+          )}
+          {!isLoading && !error && library.length > 0 && catalog.genreRows.length === 0 && (
+            <main className="mx-auto max-w-[1440px] px-5 py-10 lg:px-16">
+              <EmptyStage kind="unenriched" onReset={undefined} />
+            </main>
+          )}
+        </>
+      )}
+
+      <TitleDialog
+        asset={selectedAsset}
+        isOpen={detailsOpen}
+        onClose={closeDetails}
+        resumeLabel={selectedAsset ? resumeFor(selectedAsset) : null}
+      />
+
+      <PreparationDialog
+        job={selectedJob}
+        posterUrl={selectedJob ? assetsById.get(selectedJob.assetId)?.posterUrl ?? selectedJob.posterUrl ?? null : null}
+        isOpen={progressOpen}
+        onClose={closeProgress}
+        finishedAsset={justFinished}
+      />
+
+      <UnavailableDialog
+        title={failedTitle}
+        isOpen={failureOpen}
+        onClose={() => setFailureOpen(false)}
+      />
+
+      <NoticeToast
+        message={toast?.message ?? null}
+        action={toast?.action ?? null}
+        onDismiss={() => setToast(null)}
+      />
+    </div>
   );
 }

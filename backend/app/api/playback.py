@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
+
+from app.db import (
+    Asset,
+    AssetVersion,
+    IFrameSet,
+    SessionLocal,
+    SubtitleTrack,
+    ThumbnailSet,
+    VideoRendition,
+)
+from app.domain.models import PlaybackSource, QualityBadges, SubtitleTrackPayload
+
+router = APIRouter(prefix="/api/v3/playback", tags=["playback"])
+
+
+def _subtitle_url(asset_id: str, version: AssetVersion, track: SubtitleTrack) -> str:
+    track_path = Path(track.webvtt_path)
+    roots = (
+        Path(version.published_path) if version.published_path else None,
+        Path(version.staging_path),
+    )
+    for root in roots:
+        if root is None:
+            continue
+        try:
+            relative_path = track_path.relative_to(root)
+        except ValueError:
+            continue
+        return f"/media/{asset_id}/{relative_path.as_posix()}"
+    raise HTTPException(
+        status_code=500,
+        detail="Subtitle track path is outside its asset version",
+    )
+
+
+def _subtitle_urls(
+    asset_id: str,
+    version: AssetVersion | None,
+    tracks: list[SubtitleTrack],
+) -> list[str]:
+    if version is None:
+        return []
+    return [_subtitle_url(asset_id, version, track) for track in tracks if track.valid]
+
+
+def _subtitle_tracks(
+    asset_id: str,
+    version: AssetVersion | None,
+    tracks: list[SubtitleTrack],
+) -> list[SubtitleTrackPayload]:
+    if version is None:
+        return []
+    res = []
+    for track in tracks:
+        if track.valid:
+            try:
+                url = _subtitle_url(asset_id, version, track)
+                res.append(
+                    SubtitleTrackPayload(
+                        id=track.id,
+                        language=track.language,
+                        label=track.label,
+                        url=url,
+                        default=track.default_track,
+                    )
+                )
+            except Exception:
+                continue
+    return res
+
+
+def _iframe_url(
+    asset_id: str,
+    version: AssetVersion | None,
+    playlist_path: str | None,
+) -> str | None:
+    """Resolve the trickplay playlist to a servable /media URL.
+
+    Falls back to the legacy iframe path only when the stored playlist
+    cannot be relativized (legacy rows); the pipeline writes
+    ``trickplay/iframe.m3u8``.
+    """
+    legacy = f"/media/assets/{asset_id}/iframe/index.vtt"
+    if version is None or not playlist_path:
+        return legacy
+    track_path = Path(playlist_path)
+    roots = (
+        Path(version.published_path) if version.published_path else None,
+        Path(version.staging_path),
+    )
+    for root in roots:
+        if root is None:
+            continue
+        try:
+            relative_path = track_path.relative_to(root)
+        except ValueError:
+            continue
+        return f"/media/{asset_id}/{relative_path.as_posix()}"
+    return legacy
+
+
+def _media_family(codec: str, hdr_format: str | None, dolby_vision_profile: str | None) -> str:
+    # DV profiles are stored as "5"/"8" or "8.x" (e.g. "8.4") — match by
+    # prefix so real P8 rows don't fall through to hevc-hdr10.
+    profile = (dolby_vision_profile or "").strip()
+    if profile == "5" or profile.startswith("5."):
+        return "dolby-vision-p5"
+    if profile == "8" or profile.startswith("8."):
+        return "dolby-vision-p8"
+    if codec == "av1":
+        return "av1-hdr10" if hdr_format else "av1-sdr"
+    if codec == "hevc" and hdr_format == "HLG":
+        return "hevc-hlg"
+    if codec == "hevc" and hdr_format:
+        return "hevc-hdr10"
+    if codec == "hevc":
+        return "hevc-sdr"
+    return "h264-sdr"
+
+
+def _media_family_manifests(
+    asset_id: str,
+    version: AssetVersion | None,
+    renditions: list[VideoRendition],
+    master_manifest_url: str,
+) -> dict[str, str]:
+    if version is None:
+        return {}
+    families = {
+        _media_family(row.codec, row.hdr_format, row.dolby_vision_profile)
+        for row in renditions
+        if row.ready
+    }
+    manifests: dict[str, str] = {}
+    base_dirs = (
+        Path(version.published_path) if version.published_path else None,
+        Path(version.staging_path) if version.staging_path else None,
+    )
+    for family in sorted(families):
+        found_path = False
+        for base in base_dirs:
+            if base and (base / f"master-{family}.m3u8").is_file():
+                manifests[family] = f"/media/{asset_id}/master-{family}.m3u8"
+                found_path = True
+                break
+        if not found_path:
+            manifests[family] = master_manifest_url
+    return manifests
+
+
+@router.get("/{asset_id}", response_model=PlaybackSource)
+def playback(asset_id: str) -> PlaybackSource:
+    with SessionLocal() as session:
+        asset = session.scalar(select(Asset).where(Asset.id == asset_id))
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        if asset.state != "READY" or not asset.master_manifest_url:
+            raise HTTPException(status_code=409, detail="Asset is not yet playable")
+
+        version = session.scalar(
+            select(AssetVersion)
+            .where(
+                AssetVersion.asset_id == asset.id,
+                AssetVersion.status == "PUBLISHED",
+            )
+            .order_by(AssetVersion.version.desc())
+            .limit(1)
+        )
+        subtitle_tracks = list(
+            session.scalars(
+                select(SubtitleTrack)
+                .where(
+                    SubtitleTrack.asset_version_id == (version.id if version else ""),
+                    SubtitleTrack.valid.is_(True),
+                )
+                .order_by(
+                    SubtitleTrack.default_track.desc(),
+                    SubtitleTrack.language.asc(),
+                    SubtitleTrack.label.asc(),
+                )
+            )
+        )
+        video_renditions = list(
+            session.scalars(
+                select(VideoRendition).where(
+                    VideoRendition.asset_version_id == (version.id if version else ""),
+                    VideoRendition.ready.is_(True),
+                )
+            )
+        )
+        thumbnail_set = session.scalar(
+            select(ThumbnailSet).where(
+                ThumbnailSet.asset_version_id == (version.id if version else ""),
+                ThumbnailSet.ready.is_(True),
+            )
+        )
+        thumbnail_vtt_url = (
+            f"/media/{asset.id}/thumbnails/thumbs.vtt"
+            if isinstance(thumbnail_set, ThumbnailSet)
+            else None
+        )
+        iframe_set = session.scalar(
+            select(IFrameSet).where(
+                IFrameSet.asset_version_id == (version.id if version else ""),
+                IFrameSet.ready.is_(True),
+            )
+        )
+        return PlaybackSource(
+            asset_id=asset.id,
+            title=asset.title,
+            master_manifest_url=asset.master_manifest_url,
+            media_family_manifests=_media_family_manifests(
+                asset.id,
+                version,
+                video_renditions,
+                asset.master_manifest_url,
+            ),
+            subtitle_urls=_subtitle_urls(asset.id, version, subtitle_tracks),
+            subtitles=_subtitle_tracks(asset.id, version, subtitle_tracks),
+            iframe_index_url=_iframe_url(
+                asset.id,
+                version,
+                getattr(iframe_set, "playlist_path", None) if iframe_set is not None else None,
+            ),
+            thumbnail_vtt_url=thumbnail_vtt_url,
+            quality=QualityBadges.model_validate(
+                json.loads(asset.quality_badges_json or "{}")
+            ),
+        )
