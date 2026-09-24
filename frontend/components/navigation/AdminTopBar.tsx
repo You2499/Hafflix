@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Cpu, HardDrive, Terminal, ChevronDown, ExternalLink } from "lucide-react";
@@ -25,28 +26,31 @@ export function AdminTopBar() {
   const isSystemActive = pathname.startsWith("/admin") && currentTab === "system";
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-architectural-subtle bg-surface/95 transition-colors">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between px-4 sm:px-6 lg:px-10">
-        {/* Left: Operations Monogram Brand & Navigation Tabs */}
-        <div className="flex items-center gap-6 lg:gap-10">
-          <Link href="/admin?tab=ingest" className="group flex items-center gap-2.5 outline-none">
-            <div className="flex h-7 w-7 items-center justify-center rounded border border-architectural-subtle bg-card font-mono text-xs font-bold text-white transition-colors group-hover:border-architectural-hover group-hover:bg-card-hover">
-              ❚❚
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-mono text-sm font-semibold tracking-display text-white">CINEMA</span>
-              <span className="rounded border border-architectural-subtle bg-card px-1 py-0.5 font-mono text-[9px] font-semibold text-text-secondary">
-                OPS
-              </span>
-            </div>
+    <header className="sticky top-0 z-40 w-full border-b border-white/[0.08] bg-[#0A0C10]/[.86] backdrop-blur-2xl transition-colors">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
+        {/* Left: brand lockup + navigation tabs */}
+        <div className="flex min-w-0 items-center gap-5 lg:gap-8">
+          <Link href="/admin?tab=ingest" aria-label="Hafflix admin home" className="group flex shrink-0 items-center gap-2.5 rounded-md outline-none">
+            <Image
+              src="/hafflix-logo.png"
+              alt="Hafflix"
+              width={640}
+              height={181}
+              priority
+              decoding="async"
+              className="h-6 w-auto transition-opacity group-hover:opacity-90"
+            />
+            <span className="rounded border border-[#E50914]/40 bg-[#E50914]/10 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-[0.14em] text-[#FF4D55]">
+              OPS
+            </span>
           </Link>
 
           {/* Section Tabs */}
-          <nav className="hidden md:flex items-center gap-1 font-medium text-xs">
+          <nav className="hidden min-w-0 items-center gap-1 text-xs font-medium md:flex">
             <Link
               href="/"
               prefetch={false}
-              className="flex items-center gap-1.5 rounded px-3 py-1.5 text-text-secondary transition-colors hover:bg-card-hover hover:text-white"
+              className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-text-secondary transition-colors hover:bg-card-hover hover:text-white"
             >
               <span>Hafflix Library</span>
               <ExternalLink className="h-3 w-3 opacity-60" />
@@ -54,7 +58,7 @@ export function AdminTopBar() {
 
             <Link
               href="/admin?tab=ingest"
-              className={`rounded px-3 py-1.5 transition-colors ${
+              className={`rounded-full px-3 py-1.5 transition-colors ${
                 isPipelineActive
                   ? "bg-card text-white border border-architectural-subtle"
                   : "text-text-secondary hover:bg-card-hover hover:text-white"
@@ -65,7 +69,7 @@ export function AdminTopBar() {
 
             <Link
               href="/admin?tab=metadata"
-              className={`rounded px-3 py-1.5 transition-colors ${
+              className={`rounded-full px-3 py-1.5 transition-colors ${
                 currentTab === "metadata"
                   ? "bg-card text-white border border-architectural-subtle"
                   : "text-text-secondary hover:bg-card-hover hover:text-white"
@@ -76,7 +80,7 @@ export function AdminTopBar() {
 
             <Link
               href="/admin?tab=system"
-              className={`rounded px-3 py-1.5 transition-colors ${
+              className={`rounded-full px-3 py-1.5 transition-colors ${
                 isSystemActive
                   ? "bg-card text-white border border-architectural-subtle"
                   : "text-text-secondary hover:bg-card-hover hover:text-white"

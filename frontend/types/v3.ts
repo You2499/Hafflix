@@ -117,6 +117,7 @@ export type TelemetryMetrics = {
   scene?: string | null;
   scene_index?: number | null;
   scene_total?: number | null;
+  chunk?: string | null;
   sheet?: string | null;
   sheet_index?: number | null;
   sheet_total?: number | null;

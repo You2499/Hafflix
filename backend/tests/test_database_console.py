@@ -346,3 +346,19 @@ def test_delete_failed_jobs_route_is_reachable(
         assert session.get(ProcessingJob, "failed-1") is None
         assert session.get(JobStage, "s-1") is None
         assert session.scalar(select(JobLog).where(JobLog.job_id == "failed-1")) is None
+
+
+def test_rewrite_library_root_repairs_flattened_paths() -> None:
+    from app.db import rewrite_library_root
+
+    old = "/Users/gmgupta/Downloads/movie/moviev3/backend/cinema/library/assets/a/v001/published"
+    assert (
+        rewrite_library_root(old)
+        == "/Users/gmgupta/Downloads/movie/backend/cinema/library/assets/a/v001/published"
+    )
+    # Every occurrence goes (evidence JSON blobs), not just the first.
+    assert rewrite_library_root("/x/moviev3/a/moviev3/b") == "/x/a/b"
+    # Non-paths and clean values pass through untouched.
+    assert rewrite_library_root("/Users/gmgupta/Downloads/movie/backend/x") is None
+    assert rewrite_library_root(None) is None
+    assert rewrite_library_root(42) is None

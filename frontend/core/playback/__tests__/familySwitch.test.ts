@@ -24,6 +24,8 @@ function base(over: Partial<Parameters<typeof decideFamilySwitch>[0]> = {}) {
     throughputBps: 10_000_000,
     lowStreak: 0,
     highStreak: 0,
+    // Thin-but-not-starved: allows down-switches, vetoes up-switches.
+    forwardBufferS: 8,
     ...over,
   };
 }
@@ -52,13 +54,37 @@ describe("decideFamilySwitch", () => {
   });
 
   it("steps up with sustained headroom over the richer ceiling", () => {
-    // hevc-hdr10 ceiling 12M * 1.4 = 16.8M needed.
-    expect(decideFamilySwitch(base({ throughputBps: 18_000_000, highStreak: 2 }))).toBeNull();
-    expect(decideFamilySwitch(base({ throughputBps: 18_000_000, highStreak: 3 }))).toBe("hevc-hdr10");
+    // hevc-hdr10 ceiling 12M * 1.4 = 16.8M needed, plus 20s+ buffer.
+    expect(decideFamilySwitch(base({ throughputBps: 18_000_000, highStreak: 2, forwardBufferS: 25 }))).toBeNull();
+    expect(decideFamilySwitch(base({ throughputBps: 18_000_000, highStreak: 3, forwardBufferS: 25 }))).toBe("hevc-hdr10");
   });
 
   it("does not step up without headroom", () => {
-    expect(decideFamilySwitch(base({ throughputBps: 9_000_000, highStreak: 9 }))).toBeNull();
+    expect(decideFamilySwitch(base({ throughputBps: 9_000_000, highStreak: 9, forwardBufferS: 25 }))).toBeNull();
+  });
+
+  it("vetoes down-switch on healthy buffer despite bad throughput", () => {
+    expect(
+      decideFamilySwitch(base({ throughputBps: 1_000_000, lowStreak: 9, forwardBufferS: 30 })),
+    ).toBeNull();
+  });
+
+  it("emergency down-switch on starved buffer ignores streak", () => {
+    expect(
+      decideFamilySwitch(base({ throughputBps: 1_000_000, lowStreak: 0, forwardBufferS: 2 })),
+    ).toBe("h264-sdr");
+    expect(
+      decideFamilySwitch(base({ throughputBps: 1_000_000, lowStreak: 1, forwardBufferS: 3.5 })),
+    ).toBe("h264-sdr");
+  });
+
+  it("vetoes up-switch on thin buffer despite headroom", () => {
+    expect(
+      decideFamilySwitch(base({ throughputBps: 18_000_000, highStreak: 9, forwardBufferS: 5 })),
+    ).toBeNull();
+    expect(
+      decideFamilySwitch(base({ throughputBps: 18_000_000, highStreak: 9, forwardBufferS: null })),
+    ).toBeNull();
   });
 
   it("returns null for an unknown current family", () => {

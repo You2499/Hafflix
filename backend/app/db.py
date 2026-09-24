@@ -390,6 +390,7 @@ SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, autoflush=Fals
 def initialize_database() -> None:
     Base.metadata.create_all(_engine)
     _ensure_tmdb_columns()
+    _repair_library_root()
 
 
 def _ensure_tmdb_columns() -> None:
@@ -419,6 +420,79 @@ def _ensure_tmdb_columns() -> None:
                 connection.execute(sqlalchemy.text(statement))
             except Exception:
                 continue
+
+
+# Absolute-path columns that may still point under the pre-flatten
+# ``moviev3/`` tree. Repaired idempotently at boot: a value is rewritten
+# only when the old path is gone AND the rewritten path exists (plain
+# file columns) — so the repair can neither invent nor destroy locations.
+_PATH_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("asset_versions", "source_path"),
+    ("asset_versions", "staging_path"),
+    ("asset_versions", "published_path"),
+    ("source_files", "path"),
+    ("video_renditions", "path"),
+    ("audio_renditions", "path"),
+    ("subtitle_tracks", "source_path"),
+    ("subtitle_tracks", "webvtt_path"),
+    ("thumbnail_sets", "atlas_path"),
+    ("thumbnail_sets", "index_path"),
+    ("iframe_sets", "playlist_path"),
+    ("qc_reports", "report_json"),
+)
+
+_OLD_SEGMENT = "/moviev3/"
+
+
+def rewrite_library_root(value: object) -> str | None:
+    """Return the value with every stale ``/moviev3/`` segment removed, or
+    None when the value should be left untouched."""
+    if not isinstance(value, str) or _OLD_SEGMENT not in value:
+        return None
+    return value.replace(_OLD_SEGMENT, "/")
+
+
+def _repair_library_root() -> int:
+    """Fix stale absolute paths left by the repo flatten (moviev3/ → root).
+
+    Returns the number of rows rewritten. Safe to run on every boot:
+    file columns rewrite only when old-missing AND new-present; the
+    qc_reports JSON blob rewrites textually (substring swap preserves
+    JSON validity). Missing tables/columns (old DBs) are skipped.
+    """
+    import os
+
+    import sqlalchemy
+
+    fixed = 0
+    with _engine.begin() as connection:
+        for table, column in _PATH_COLUMNS:
+            try:
+                rows = connection.execute(
+                    sqlalchemy.text(
+                        f'SELECT rowid AS rid, "{column}" AS val FROM "{table}" '
+                        f'WHERE "{column}" LIKE :pattern'
+                    ),
+                    {"pattern": f"%{_OLD_SEGMENT}%"},
+                ).all()
+            except Exception:
+                continue
+            for row in rows:
+                new_value = rewrite_library_root(row.val)
+                if new_value is None or new_value == row.val:
+                    continue
+                if table != "qc_reports" and (
+                    os.path.exists(row.val) or not os.path.exists(new_value)
+                ):
+                    continue
+                connection.execute(
+                    sqlalchemy.text(
+                        f'UPDATE "{table}" SET "{column}" = :val WHERE rowid = :rid'
+                    ),
+                    {"val": new_value, "rid": row.rid},
+                )
+                fixed += 1
+    return fixed
 
 
 def serialize_json(value: Any) -> str:

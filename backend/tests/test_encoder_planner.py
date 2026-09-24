@@ -51,18 +51,17 @@ def test_2160p_source_gets_source_bounded_ladder() -> None:
     assert {item.height for item in plan.video_renditions} == {
         720,
         1080,
-        1440,
         2160,
     }
     # AV1 is supported end to end but OFF by default (software SVT-AV1
     # is too slow without a dedicated encode chip): pass ("h264",
-    # "hevc", "av1") explicitly to opt in. Default 4K ladder: 3 H.264
-    # (720/1080/1440, universal fallback, no 4K) + 2 HEVC (1080/2160).
-    assert len(plan.video_renditions) == 5
+    # "hevc", "av1") explicitly to opt in. Default 4K ladder: 2 H.264
+    # (720/1080, universal fallback, no 1440p/4K) + 2 HEVC (1080/2160).
+    assert len(plan.video_renditions) == 4
     by_codec: dict[str, list[int]] = {}
     for item in plan.video_renditions:
         by_codec.setdefault(item.codec, []).append(item.width)
-    assert sorted(by_codec["h264"]) == [1280, 1920, 2560]
+    assert sorted(by_codec["h264"]) == [1280, 1920]
     assert sorted(by_codec["hevc"]) == [1920, 3840]
     assert "av1" not in by_codec
 
@@ -73,13 +72,43 @@ def test_av1_ladder_opt_in() -> None:
     for item in plan.video_renditions:
         by_codec.setdefault(item.codec, []).append(item.width)
     assert sorted(by_codec["av1"]) == [1920, 2560, 3840]
-    assert len(plan.video_renditions) == 8
+    assert len(plan.video_renditions) == 7
 
 
 def test_1080p_source_is_never_upscaled() -> None:
     plan = build_plan(_source(height=1080))
     assert max(item.height for item in plan.video_renditions) == 1080
     assert all(item.width <= 1920 for item in plan.video_renditions)
+
+
+def test_near_standard_source_earns_its_rung() -> None:
+    # Mutiny-class master: 12 px shy of 3840 wide (0.3%). A fixed pixel
+    # gate would cliff-edge at 17 px off — tolerance is proportional (~1%)
+    # so any crop noise earns the rung while genuine upscales refuse.
+    plan = build_plan(_source(width=3828, height=1908, transfer=None, hdr=False))
+    widths = sorted({item.width for item in plan.video_renditions})
+    assert 3840 in widths
+    by_codec: dict[str, list[int]] = {}
+    for item in plan.video_renditions:
+        by_codec.setdefault(item.codec, []).append(item.width)
+    assert sorted(by_codec["h264"]) == [1280, 1920]
+    assert sorted(by_codec["hevc"]) == [1920, 3840]
+    top = max(plan.video_renditions, key=lambda item: item.width)
+    assert (top.width, top.height) == (3840, 1914)
+
+
+def test_seventeen_pixels_off_still_earns_rung() -> None:
+    plan = build_plan(_source(width=3823, height=1905, transfer=None, hdr=False))
+    assert 3840 in {item.width for item in plan.video_renditions}
+
+
+def test_beyond_one_percent_still_excluded() -> None:
+    # 1900 px is 1.05% short of 1920 — past the line where upscaling
+    # would spend real bits on invented pixels.
+    plan = build_plan(_source(width=1900, height=1068, transfer=None, hdr=False))
+    widths = {item.width for item in plan.video_renditions}
+    assert 1920 not in widths
+    assert max(item.height for item in plan.video_renditions) == 720
 
 
 def test_4k_hlg_and_audio_source_metadata_are_preserved() -> None:

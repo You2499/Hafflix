@@ -186,6 +186,66 @@ def _with_measured_bandwidths(
     return tuple(rebuilt)
 
 
+def sweep_published_tree(published_dir: Path) -> dict[str, int]:
+    """Delete post-publish dead weight from a published version directory.
+
+    Removes packaging inputs and drafts that no playlist references:
+    - ``audio/<id>/audio.m4a`` (kept only if its fragmented packaged copy
+      exists — the file Shaka actually consumed),
+    - ``subtitles/embedded-*.vtt`` drafts (canonical ``subtitle-*.vtt`` stay),
+    - ``package/master.m3u8`` (shaka raw manifest; serving uses the
+      rewritten top-level masters),
+    - ``.DS_Store`` droppings.
+    Never touches video/audio segments, playlists, trickplay, thumbnails,
+    or canonical subtitles. Best-effort: failures are swallowed, counts
+    returned for logging. Safe to run on an already-swept tree (no-op).
+    """
+    removed: dict[str, int] = {
+        "audio_inputs": 0,
+        "subtitle_drafts": 0,
+        "raw_masters": 0,
+        "junk": 0,
+        "bytes": 0,
+    }
+    if not published_dir.is_dir():
+        return removed
+
+    def _unlink(path: Path, key: str) -> None:
+        try:
+            if not path.is_file():
+                return
+            removed["bytes"] += path.stat().st_size
+            path.unlink()
+            removed[key] += 1
+        except OSError:
+            pass
+
+    audio_dir = published_dir / "audio"
+    if audio_dir.is_dir():
+        for delivery in audio_dir.iterdir():
+            if not delivery.is_dir():
+                continue
+            packaged = published_dir / "package" / delivery.name / "playlist.m3u8"
+            if packaged.is_file():
+                _unlink(delivery / "audio.m4a", "audio_inputs")
+            try:
+                delivery.rmdir()
+            except OSError:
+                pass
+
+    subtitles_dir = published_dir / "subtitles"
+    if subtitles_dir.is_dir():
+        for draft in subtitles_dir.glob("embedded-*.vtt"):
+            _unlink(draft, "subtitle_drafts")
+
+    _unlink(published_dir / "package" / "master.m3u8", "raw_masters")
+
+    for junk in published_dir.rglob(".DS_Store"):
+        _unlink(junk, "junk")
+
+    return removed
+
+
 class ProductionHandlers:
     """Concrete offline handlers that connect the existing v3 subsystems."""
 
@@ -841,13 +901,19 @@ class ProductionHandlers:
         }
         expected_dur = self._probe(context).duration_seconds
         for row in rows:
+            base = specs[(row.codec, row.width, row.height)]
             target_path = Path(row.path)
             if target_path.is_file() and target_path.stat().st_size > 0:
                 try:
                     probe_res = probe_file(target_path)
                     dur_ok = abs(probe_res.duration_seconds - expected_dur) < 2.5
                     dim_ok = probe_res.video.width == row.width and probe_res.video.height == row.height
-                    if dur_ok and dim_ok:
+                    # Color-truth resume: a file with the wrong transfer tag
+                    # (e.g. PQ VUI on a tonemapped SDR fallback) must be
+                    # re-encoded, never reused — duration+dims alone passed
+                    # Mutiny's mislabeled H.264 intermediates.
+                    color_ok = (probe_res.video.transfer or "").lower() == (base.transfer or "").lower()
+                    if dur_ok and dim_ok and color_ok:
                         row.ready = True
                         context.session.commit()
                         context.heartbeat()
@@ -855,7 +921,6 @@ class ProductionHandlers:
                 except Exception:
                     pass
 
-            base = specs[(row.codec, row.width, row.height)]
             spec = type(base)(
                 width=base.width,
                 height=base.height,
@@ -1241,7 +1306,17 @@ class ProductionHandlers:
                     else "hvc1.1.6.L123.B0"
                 ),
                 frame_rate=row.fps,
-                video_range="SDR",
+                # Declared range must match the file's transfer tag or the
+                # color-truth QC gate fails the publish: HDR10/HLG HEVC
+                # renditions signal PQ/HLG, H.264 fallbacks are tonemapped
+                # SDR. A blanket "SDR" mislabels every HDR variant.
+                video_range=(
+                    "PQ"
+                    if (row.hdr_format or "").upper() == "HDR10"
+                    else "HLG"
+                    if (row.hdr_format or "").upper() == "HLG"
+                    else "SDR"
+                ),
             )
             for row in videos
         )
@@ -1688,7 +1763,25 @@ class ProductionHandlers:
                 except OSError:
                     pass
 
-        context.log(f"[PUBLISH] [4/4] Asset '{asset.title}' published successfully! Playable in library.", "SUCCESS")
+        context.log("[PUBLISH] [4/4] Sweeping published tree (packaging inputs, drafts)...", "INFO")
+        try:
+            swept = sweep_published_tree(Path(version.published_path))
+            context.log(
+                "[PUBLISH] Sweep reclaimed "
+                f"{swept['audio_inputs']} audio inputs, "
+                f"{swept['subtitle_drafts']} subtitle drafts, "
+                f"{swept['raw_masters']} raw manifests "
+                f"({swept['bytes'] / 1_000_000:.1f} MB).",
+                "INFO",
+            )
+        except Exception:
+            pass
+        context.update_progress(92.0, {"step": "Sweeping published tree"})
+
+        context.log(
+            f"[PUBLISH] [5/5] Asset '{asset.title}' published! Playable in library.",
+            "SUCCESS",
+        )
         context.update_progress(100.0, {"step": "Published to library", "speed": "Live"})
         return ("PUBLISHED",)
 

@@ -59,17 +59,27 @@ def _ladder(source_width: int, source_height: int) -> tuple[tuple[int, int], ...
         return ()
     aspect = source_width / source_height
     is_standard_16_9 = abs(aspect - (16.0 / 9.0)) < 0.04
+    # Near-standard tolerance: cropped/odd masters that land within ~1%
+    # of a standard raster still earn that rung. A fixed pixel number
+    # would just move the cliff (17px off fails a 16px gate); proportional
+    # keeps the promise instead: ≤1% upscale is invisible at any rung size,
+    # while genuine upscales (a 720p source asking for 1080p) still refuse.
+    # Never invents more than 1% of pixels in either dimension.
+    def _within(base: int, actual: int) -> bool:
+        return base <= actual * 1.01
 
     ladder: list[tuple[int, int]] = []
     for base_w, base_h in _RENDITION_LADDER:
         if is_standard_16_9:
-            if base_h <= source_height and base_w <= source_width:
+            if _within(base_h, source_height) and _within(base_w, source_width):
+                # Snap to the standard raster: within tolerance the upscale
+                # is a fraction of a percent and keeps rungs exact.
                 ladder.append((base_w, base_h))
         else:
-            if base_w <= source_width:
+            if _within(base_w, source_width):
                 calc_h = int(round(base_w / aspect))
                 calc_h = calc_h - (calc_h % 2)
-                if calc_h <= source_height:
+                if _within(calc_h, source_height):
                     ladder.append((base_w, calc_h))
     if not ladder and source_width >= 480 and source_height >= 270:
         ladder.append((source_width - (source_width % 2), source_height - (source_height % 2)))
@@ -148,15 +158,17 @@ def build_plan(
             continue
         seen_codecs.add(codec)
         for width, height in ladder:
-            # Codec ladder policy (4K source = 8 rungs):
+            # Codec ladder policy (4K source = 7 rungs with AV1, 4 without):
             # - AV1 carries 1080p and up (primary for capable clients; the
             #   720p floor stays H.264-only, where AV1's edge is thinnest
             #   and every legacy screen still needs a rung).
-            # - H.264 is the universal fallback through 1440p (no 4K).
-            # - HEVC is slimmed to 1080p + top rung (Apple fallback; the
-            #   middle is covered from both sides). Widths are exact:
-            #   _ladder() is width-anchored, so these match on any aspect.
-            if codec == "h264" and width >= 3840:
+            # - H.264 is the universal fallback at 720p + 1080p (no 1440p:
+            #   nothing prefers 10 Mbps H.264-1440 over HEVC-1080 below or
+            #   AV1/HEVC-2160 above — the middle is covered from both sides).
+            # - HEVC is slimmed to 1080p + top rung (Apple fallback).
+            #   Widths are exact: _ladder() is width-anchored, so these
+            #   match on any aspect.
+            if codec == "h264" and width >= 2560:
                 continue
             if codec == "av1" and width < 1920:
                 continue

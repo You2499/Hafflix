@@ -7,7 +7,11 @@ import {
   setCapabilityReport,
   updateCapabilityReport,
 } from "@/core/playback/playbackHandle";
-import { decideFamilySwitch } from "@/core/playback/familySwitch";
+import {
+  decideFamilySwitch,
+  DOWN_BUFFER_REQUIRE_S,
+  UP_MIN_BUFFER_S,
+} from "@/core/playback/familySwitch";
 import {
   parseMasterPlaylist,
   estimateResourceBandwidthBps,
@@ -73,15 +77,63 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   );
   const [subtitleOffsetMs, setSubtitleOffsetMs] = useState(0);
 
-  // Quality state: unknown until the manifest parses; the menu offers
-  // Auto-only in the meantime (see above).
-  const [qualityLevels, setQualityLevels] = useState<QualityLevel[]>([]);
-  const [currentQualityLevel, setCurrentQualityLevel] = useState(-1); // -1 is Auto
+  // Quality state: live levels arrive via hls-levels and feed the menu
+  // map (see onHlsLevels); the grouped menu itself reads familyLevels.
+  // Manual lock across families (null = Auto). Selecting a rung in another
+  // family re-attaches that manifest, then pins the rung — this is how
+  // 720p (H.264-only) is reachable on demand from an HEVC stream.
+  const [lockedQuality, setLockedQuality] = useState<{
+    family: MediaFamily;
+    index: number;
+  } | null>(null);
   const [family, setFamily] = useState<MediaFamily | null>(null);
+  // Every published rung per family, parsed from each master playlist once
+  // per title. Powers the grouped quality menu; live levels for the
+  // attached family still arrive via the hls-levels event.
+  const [familyLevels, setFamilyLevels] = useState<Record<string, QualityLevel[]>>({});
+  // Capability snapshot shared with the cross-family switch below (the
+  // effect-local capabilityRef is unreachable from event handlers).
+  const capabilityStore = useRef<BrowserCapability | null>(null);
 
   // Tier names (never raw heights): codec context comes from the attached family.
   const toastLabel = (height: number, width?: number): string =>
     formatRenditionLabel(width ?? null, height, familyCodecHdr(family).codec).tierShort;
+
+  // Pre-parse every published family manifest once per title so the
+  // quality menu can list all rungs (720p lives on H.264 only). Failures
+  // leave that family out of the menu; the attached family's live levels
+  // still arrive via hls-levels.
+  useEffect(() => {
+    let cancelled = false;
+    const entries = Object.entries(source.mediaFamilyManifests) as Array<[MediaFamily, string]>;
+    void Promise.all(
+      entries.map(async ([fam, url]) => {
+        if (!url) return;
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok || cancelled) return;
+          const variants = parseMasterPlaylist(await res.text(), url);
+          if (cancelled || variants.length === 0) return;
+          const levels: QualityLevel[] = variants.map((v, i) => ({
+            index: i,
+            height: v.height ?? 0,
+            width: v.width ?? undefined,
+            bitrate: v.bandwidth ?? undefined,
+            averageBitrate: v.averageBandwidth ?? null,
+            name: v.name ?? `${v.height ?? 0}p`,
+          }));
+          if (!cancelled) {
+            setFamilyLevels((prev) => ({ ...prev, [fam]: levels }));
+          }
+        } catch {
+          // Family simply missing from the menu.
+        }
+      }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [source]);
 
   const attachVideoRef = useCallback((el: HTMLVideoElement | null) => {
     videoRef.current = el;
@@ -187,8 +239,14 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
 
     const onHlsLevels = (e: Event) => {
       const custom = e as CustomEvent<{ levels: QualityLevel[] }>;
-      if (custom.detail?.levels) {
-        setQualityLevels(custom.detail.levels);
+      if (!custom.detail?.levels) return;
+      // Seed the menu map: upfront pre-parse plus these live levels cover
+      // every family section (pre-parse wins when both exist).
+      const fam = familyRef.current;
+      if (fam) {
+        setFamilyLevels((prev) =>
+          prev[fam]?.length ? prev : { ...prev, [fam]: custom.detail.levels },
+        );
       }
     };
     const onHlsLevelSwitched = (e: Event) => {
@@ -353,6 +411,22 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         (snap?.measuredBandwidth && snap.measuredBandwidth > 0
           ? snap.measuredBandwidth
           : estimateResourceBandwidthBps()) ?? null;
+      // Forward buffer is ground truth: throughput predicts, buffer confirms.
+      // Healthy buffer vetoes a down-switch (avoids tearing down on a brief
+      // dip); thin buffer vetoes an up-switch (avoids stalling right after
+      // an expensive re-attach). Same 12s / 20s numbers as within-family.
+      let forwardBufferS = 0;
+      try {
+        const ct = video.currentTime;
+        for (let i = 0; i < video.buffered.length; i += 1) {
+          if (video.buffered.start(i) <= ct && video.buffered.end(i) >= ct) {
+            forwardBufferS = video.buffered.end(i) - ct;
+            break;
+          }
+        }
+      } catch {
+        forwardBufferS = 0;
+      }
       const available = (Object.keys(source.mediaFamilyManifests) as MediaFamily[]);
       const orderedAvailable = FAMILY_PREFERENCE.filter((f) => available.includes(f));
       const floors = new Map<MediaFamily, number>();
@@ -369,15 +443,23 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       );
       const floor = floors.get(current) ?? null;
       if (floor != null && floor > 0 && throughput != null && throughput > 0) {
-        if (throughput < floor * 0.9) {
+        // Down streak counts only when BOTH throughput and buffer agree —
+        // otherwise a brief dip with 40s saved would tear down for nothing.
+        if (throughput < floor * 0.9 && forwardBufferS < DOWN_BUFFER_REQUIRE_S) {
           bwStreakRef.current.low += 1;
           bwStreakRef.current.high = 0;
         } else {
           bwStreakRef.current.low = 0;
-          // High streak counts only with real headroom over a richer ceiling.
+          // High streak counts only with real headroom over a richer ceiling
+          // AND a healthy buffer to land on.
           const richer = orderedAvailable[orderedAvailable.indexOf(current) - 1];
           const ceiling = richer != null ? ceilings.get(richer) ?? null : null;
-          if (ceiling != null && ceiling > 0 && throughput > ceiling * 1.4) {
+          if (
+            ceiling != null &&
+            ceiling > 0 &&
+            throughput > ceiling * 1.4 &&
+            forwardBufferS > UP_MIN_BUFFER_S
+          ) {
             bwStreakRef.current.high += 1;
           } else {
             bwStreakRef.current.high = 0;
@@ -392,6 +474,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         throughputBps: throughput,
         lowStreak: bwStreakRef.current.low,
         highStreak: bwStreakRef.current.high,
+        forwardBufferS,
       });
       if (!target || disposed || switchInFlightRef.current) return;
       bwStreakRef.current = { low: 0, high: 0 };
@@ -533,6 +616,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       .then(({ capability, family }) => {
         if (disposed) return;
         capabilityRef.current = capability;
+        capabilityStore.current = capability;
         familyRef.current = family;
         demotedRef.current = [];
         updateCapabilityReport(video, { family, demoted: [] });
@@ -656,34 +740,77 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     setSubtitleOffsetMs(newOffsetMs);
   };
 
-  const handleSelectQualityLevel = (levelIndex: number) => {
-    setCurrentQualityLevel(levelIndex);
+  const handleSelectAuto = () => {
+    // Auto = ABR within the current attachment. The bandwidth watcher
+    // resumes cross-family decisions on its own once the lock releases.
+    setLockedQuality(null);
     const video = videoRef.current;
     if (!video) return;
-    // Route through the engine-agnostic handle so manual locks work on
-    // BOTH hls.js (Chrome/Firefox) and native HLS (Safari).
     const handle = getPlaybackHandle(video);
     if (handle) {
-      handle.setQualityLevel(levelIndex);
+      handle.setQualityLevel(-1);
       return;
     }
-    // Fallback for the brief window before the handle is installed.
     const hls = (video as unknown as { _hls?: {
       currentLevel: number;
-      loadLevel: number;
       nextAutoLevel: number;
-      autoLevelEnabled: boolean;
     } })._hls;
     if (!hls) return;
+    hls.currentLevel = -1;
+    hls.nextAutoLevel = -1;
+  };
 
-    if (levelIndex === -1) {
-      // Auto mode: let ABR controller decide
-      hls.currentLevel = -1;
-      hls.nextAutoLevel = -1;
-    } else {
-      // Manual: lock to the exact level index from MANIFEST_PARSED
+  const handleSelectQualityLevel = (targetFamily: MediaFamily, levelIndex: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    setLockedQuality({ family: targetFamily, index: levelIndex });
+    if (targetFamily === family) {
+      // Same attachment: pin the rung through the engine-agnostic handle
+      // so manual locks work on BOTH hls.js (Chrome/Firefox) and native
+      // HLS (Safari).
+      const handle = getPlaybackHandle(video);
+      if (handle) {
+        handle.setQualityLevel(levelIndex);
+        return;
+      }
+      // Fallback for the brief window before the handle is installed.
+      const hls = (video as unknown as { _hls?: {
+        currentLevel: number;
+        loadLevel: number;
+        nextAutoLevel: number;
+        autoLevelEnabled: boolean;
+      } })._hls;
+      if (!hls) return;
       hls.currentLevel = levelIndex;
+      return;
     }
+    // Cross-family rung (e.g. 720p, which only exists on H.264): re-attach
+    // the target manifest at the current playhead, then pin the rung.
+    // The bandwidth watcher stands down while locked (snap.autoEnabled).
+    const capability = capabilityStore.current;
+    if (!capability) return;
+    const playhead = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    const wasPlaying = !video.paused;
+    setMode(`Trying ${targetFamily}…`);
+    void PlaybackManager.instance()
+      .attach(video, source, capability, targetFamily)
+      .then((attached) => {
+        if (!attached) return;
+        setFamily(attached);
+        setMode(`${capability.modeLabel} · ${attached}`);
+        getPlaybackHandle(video)?.setQualityLevel(levelIndex);
+        if (playhead > 1) {
+          try {
+            video.currentTime = playhead;
+          } catch {
+            // seek applied on metadata below
+          }
+        }
+        if (wasPlaying) {
+          void video.play().catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
   };
 
   return (
@@ -742,7 +869,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         )}
 
         {/* Quality activity toast: resolution only, no bitrate noise */}
-        {abrToast && (currentQualityLevel === -1 || !abrToast.auto) && (
+        {abrToast && (lockedQuality == null || !abrToast.auto) && (
           <div
             key={abrToast.key}
             className="pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-black/70 px-4 py-1.5 font-mono text-[11px] tabular-nums text-white/85 backdrop-blur-xl animate-fade-in"
@@ -752,8 +879,10 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         )}
 
         {/* Manual quality lock badge */}
-        {currentQualityLevel !== -1 && (() => {
-          const locked = qualityLevels.find((l) => l.index === currentQualityLevel);
+        {lockedQuality != null && (() => {
+          const locked = (familyLevels[lockedQuality.family] ?? []).find(
+            (l) => l.index === lockedQuality.index,
+          );
           return (
           <div className="pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E50914]/30 bg-black/70 px-4 py-1.5 font-mono text-[11px] tabular-nums text-[#FF4D55] backdrop-blur-xl">
             Locked {locked ? toastLabel(locked.height, locked.width) : ""} · Auto off
@@ -785,8 +914,12 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           onSelectSubtitleTrack={handleSelectSubtitleTrack}
           subtitleOffsetMs={subtitleOffsetMs}
           onSubtitleOffsetChange={handleSubtitleOffsetChange}
-          qualityLevels={qualityLevels}
-          currentQualityLevel={currentQualityLevel}
+          lockedQuality={lockedQuality}
+          familyLevels={familyLevels}
+          availableFamilies={
+            Object.keys(source.mediaFamilyManifests) as MediaFamily[]
+          }
+          onSelectAuto={handleSelectAuto}
           onSelectQualityLevel={handleSelectQualityLevel}
           family={family}
           onVisibilityChange={setIsOsdVisible}

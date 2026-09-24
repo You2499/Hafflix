@@ -3,13 +3,14 @@ from __future__ import annotations
 import os
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import threading
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +119,28 @@ class Encoder:
         # keep every cut so GOPs align to real scenes instead of silently
         # dropping most of them.
 
+        # Per-scene budgets: calm scenes encode under a lower ceiling while
+        # complex scenes may peak higher, at the same duration-weighted mean
+        # as the file target. Dolby Vision skips segmentation (per-segment
+        # RPU handling is fragile) and single-chunk inputs keep the
+        # single-pass path below.
+        chunks = self._chunk_allocations(allocations)
+        if spec.dolby_vision_profile is None and len(chunks) > 1:
+            return self._encode_segmented(
+                source,
+                spec,
+                output_dir,
+                target,
+                partial,
+                chunks,
+                use_videotoolbox=use_videotoolbox,
+                cancel=cancel,
+                heartbeat=heartbeat,
+                on_line=on_line,
+                on_progress=on_progress,
+                fps=fps,
+            )
+
         command = build_video_command(
             source,
             partial,
@@ -128,7 +151,14 @@ class Encoder:
         )
         command[0] = self.ffmpeg_binary
         try:
-            self._run(command, partial, cancel, heartbeat=heartbeat, on_line=on_line, on_progress=on_progress)
+            self._run(
+                command,
+                partial,
+                cancel,
+                heartbeat=heartbeat,
+                on_line=on_line,
+                on_progress=on_progress,
+            )
             os.replace(partial, target)
             os.chmod(target, 0o444)
             return EncodedRendition(
@@ -139,6 +169,201 @@ class Encoder:
                 spec.max_bitrate_bps,
             )
         finally:
+            partial.unlink(missing_ok=True)
+
+    # Minimum chunk length: bounds ffmpeg spawn/source-reopen overhead
+    # (every segment re-opens the source) while keeping budgets
+    # scene-shaped. Trailing remainders under 6s merge backwards.
+    _MIN_CHUNK_SECONDS = 12.0
+
+    @staticmethod
+    def _chunk_allocations(
+        allocations: Sequence[SceneRateAllocation],
+    ) -> list[tuple[float, float, int]]:
+        """Group scene allocations into (start, duration, bitrate) chunks.
+
+        Chunk bitrate is the duration-weighted mean of its scenes, so the
+        file-wide weighted mean still equals the converged target — bits
+        move from calm scenes to complex ones instead of appearing.
+        """
+        items = list(allocations)
+        total = sum(max(0.0, a.end_seconds - a.start_seconds) for a in items)
+        chunks: list[tuple[float, float, int]] = []
+        start = items[0].start_seconds if items else 0.0
+        acc_dur = 0.0
+        acc_bits = 0.0
+        consumed = 0.0
+
+        def _rate(bits: float, dur: float) -> int:
+            if dur <= 0:
+                return 100_000
+            stepped = round(bits / dur / 1000.0) * 1000
+            return max(100_000, stepped)
+
+        for alloc in items:
+            dur = max(0.0, alloc.end_seconds - alloc.start_seconds)
+            acc_dur += dur
+            acc_bits += dur * alloc.bitrate_bps
+            consumed += dur
+            remaining = total - consumed
+            if acc_dur >= Encoder._MIN_CHUNK_SECONDS and (
+                remaining <= 0.0 or remaining >= 6.0
+            ):
+                chunks.append((start, acc_dur, _rate(acc_bits, acc_dur)))
+                start = alloc.end_seconds
+                acc_dur = 0.0
+                acc_bits = 0.0
+        if acc_dur > 0:
+            if chunks and acc_dur < 6.0:
+                prev_start, prev_dur, prev_rate = chunks.pop()
+                merged_dur = prev_dur + acc_dur
+                merged_bits = prev_rate * prev_dur + acc_bits
+                chunks.append((prev_start, merged_dur, _rate(merged_bits, merged_dur)))
+            else:
+                chunks.append((start, acc_dur, _rate(acc_bits, acc_dur)))
+        return chunks
+
+    @staticmethod
+    def _offset_progress(
+        on_progress: Callable[[dict[str, Any]], None] | None,
+        offset_seconds: float,
+        chunk_label: str | None = None,
+    ) -> Callable[[dict[str, Any]], None] | None:
+        """Shift per-segment ffmpeg `time=` reports onto file timeline so
+        stage progress never resets between chunks. Optionally stamps the
+        chunk label so the UI can show it inside the rung row."""
+        if on_progress is None:
+            return None
+
+        def _report(metrics: dict[str, Any]) -> None:
+            raw = metrics.get("time")
+            if isinstance(raw, str):
+                match = re.match(r"(\d+):(\d\d):([\d.]+)", raw)
+                if match:
+                    total = (
+                        int(match.group(1)) * 3600
+                        + int(match.group(2)) * 60
+                        + float(match.group(3))
+                        + offset_seconds
+                    )
+                    hours = int(total // 3600)
+                    minutes = int((total % 3600) // 60)
+                    seconds = total % 60
+                    metrics = {
+                        **metrics,
+                        "time": f"{hours:02d}:{minutes:02d}:{seconds:06.3f}",
+                    }
+            if chunk_label is not None:
+                metrics = {**metrics, "chunk": chunk_label}
+            on_progress(metrics)
+
+        return _report
+
+    def _encode_segmented(
+        self,
+        source: Path,
+        spec: VideoRenditionSpec,
+        output_dir: Path,
+        target: Path,
+        partial: Path,
+        chunks: Sequence[tuple[float, float, int]],
+        use_videotoolbox: bool = False,
+        cancel: Callable[[], bool] | None = None,
+        heartbeat: Callable[[], None] | None = None,
+        on_line: Callable[[str], None] | None = None,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+        fps: float | None = None,
+    ) -> EncodedRendition:
+        # One ffmpeg per chunk (identical codec/color/GOP params, only the
+        # ceiling differs) + stream-copy concat. Every chunk starts with an
+        # IDR by construction (encoder opens each GOP); concat demands
+        # identical stream params, which per-chunk rate ceilings preserve.
+        # Frame-quantize chunk durations: `-t` snaps to the frame/timebase
+        # grid, rounding each chunk UP (measured: 13.333s -> 13.3467s at
+        # 23.976fps). Over ~400 chunks that accumulates to +3-5s on a
+        # feature, tripping the 2.5s A/V duration QC gate. Quantizing each
+        # chunk to whole frames with the remainder carried into the last
+        # chunk keeps the concat total within one frame of the source.
+        if fps and fps > 0 and len(chunks) > 1:
+            frame_dur = 1.0 / float(fps)
+            total_span = sum(dur for _, dur, _ in chunks)
+            quantized: list[tuple[float, float, int]] = []
+            acc = 0.0
+            for index, (start, duration, rate) in enumerate(chunks):
+                if index < len(chunks) - 1:
+                    q_dur = max(frame_dur, round(duration / frame_dur) * frame_dur)
+                    quantized.append((start, q_dur, rate))
+                    acc += q_dur
+                else:
+                    remainder = total_span - acc
+                    if remainder < frame_dur and quantized:
+                        prev_start, prev_dur, prev_rate = quantized.pop()
+                        acc -= prev_dur
+                        merged_dur = prev_dur + remainder
+                        merged_bits = prev_rate * prev_dur + rate * remainder
+                        merged_rate = max(100_000, round(merged_bits / merged_dur / 1000.0) * 1000) if merged_dur > 0 else rate
+                        quantized.append((prev_start, merged_dur, merged_rate))
+                    else:
+                        quantized.append((start, max(frame_dur, remainder), rate))
+            chunks = quantized
+        seg_dir = output_dir / f".segments-{spec.codec}-{spec.width}x{spec.height}"
+        shutil.rmtree(seg_dir, ignore_errors=True)
+        seg_dir.mkdir(parents=True, exist_ok=True)
+        seg_paths: list[Path] = []
+        try:
+            for index, (start, duration, rate) in enumerate(chunks):
+                if cancel is not None and cancel():
+                    raise RuntimeError("video encode cancelled")
+                chunk_spec = replace(spec, max_bitrate_bps=rate)
+                seg_target = seg_dir / f"chunk-{index:05d}.mp4"
+                seg_partial = seg_dir / f".chunk-{index:05d}.partial.mp4"
+                command = build_video_segment_command(
+                    source,
+                    seg_partial,
+                    chunk_spec,
+                    start,
+                    duration,
+                    use_videotoolbox=use_videotoolbox,
+                )
+                command[0] = self.ffmpeg_binary
+                self._run(
+                    command,
+                    seg_partial,
+                    cancel,
+                    heartbeat=heartbeat,
+                    on_line=on_line,
+                    on_progress=self._offset_progress(
+                        on_progress, start, f"{index + 1}/{len(chunks)}"
+                    ),
+                )
+                os.replace(seg_partial, seg_target)
+                seg_paths.append(seg_target)
+            concat_list = seg_dir / "concat.txt"
+            concat_list.write_text(
+                "".join(f"file '{path}'\n" for path in seg_paths),
+                encoding="utf-8",
+            )
+            concat_command = build_video_concat_command(concat_list, partial)
+            concat_command[0] = self.ffmpeg_binary
+            self._run(
+                concat_command,
+                partial,
+                cancel,
+                heartbeat=heartbeat,
+                on_line=on_line,
+                on_progress=on_progress,
+            )
+            os.replace(partial, target)
+            os.chmod(target, 0o444)
+            return EncodedRendition(
+                target,
+                spec.width,
+                spec.height,
+                spec.codec,
+                spec.max_bitrate_bps,
+            )
+        finally:
+            shutil.rmtree(seg_dir, ignore_errors=True)
             partial.unlink(missing_ok=True)
 
     def encode_video_sample(
@@ -154,6 +379,11 @@ class Encoder:
     ) -> Path:
         if duration_seconds <= 0:
             raise ValueError("sample duration must be positive")
+        # Same guard as full encodes: tonemapped samples on VideoToolbox
+        # keep PQ frame tags, so VMAF would score an HDR-tagged SDR sample
+        # and the search would converge on a wrong bitrate.
+        if spec.tonemap_sdr or spec.codec == "av1":
+            use_videotoolbox = False
         output_path.parent.mkdir(parents=True, exist_ok=True)
         partial = output_path.with_name(f".{output_path.name}.partial")
         command = build_video_command(

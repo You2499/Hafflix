@@ -473,25 +473,36 @@ class VmafProductionHandlers(ProductionHandlers):
             if target_path.is_file() and target_path.stat().st_size > 10_000:
                 # Verify — not just size: a killed run never leaves a final
                 # path (encoder swaps .partial atomically), but a foreign or
-                # truncated file must never pass as a rendition.
+                # truncated file must never pass as a rendition. Color tags
+                # included: Mutiny's tonemapped H.264 carried PQ VUI at the
+                # right size/duration/dims and would otherwise be reused.
                 try:
                     probe_res = probe_file(target_path)
                     dur_ok = abs(probe_res.duration_seconds - expected_duration) < 2.5
                     dim_ok = probe_res.video.width == row.width and probe_res.video.height == row.height
+                    expected_transfer = (specs[(row.codec, row.width, row.height)].transfer or "").lower()
+                    color_ok = (probe_res.video.transfer or "").lower() == expected_transfer
                 except Exception:
-                    dur_ok, dim_ok = False, False
-                if dur_ok and dim_ok:
+                    dur_ok, dim_ok, color_ok = False, False, False
+                if dur_ok and dim_ok and color_ok:
                     row.path = str(target_path)
                     row.ready = True
                     context.session.commit()
                     safe_heartbeat()
+                    _safe_log(
+                        context,
+                        f"[VIDEO] [{r_idx}/{total_renditions}] Skipping verified rendition: {row.codec.upper()} {row.width}x{row.height} (Checkpoint resume)",
+                        "INFO",
+                        {"rendition": f"{row.codec.upper()} {row.width}x{row.height}", "rendition_index": r_idx, "rendition_total": total_renditions},
+                    )
+                    continue
                 _safe_log(
                     context,
-                    f"[VIDEO] [{r_idx}/{total_renditions}] Skipping verified rendition: {row.codec.upper()} {row.width}x{row.height} (Checkpoint resume)",
-                    "INFO",
+                    f"[VIDEO] [{r_idx}/{total_renditions}] Re-encoding {row.codec.upper()} {row.width}x{row.height}: "
+                    f"existing file failed verification (dur_ok={dur_ok}, dim_ok={dim_ok}, color_ok={color_ok})",
+                    "WARNING",
                     {"rendition": f"{row.codec.upper()} {row.width}x{row.height}", "rendition_index": r_idx, "rendition_total": total_renditions},
                 )
-                continue
 
             base = specs[(row.codec, row.width, row.height)]
             pending.append(
@@ -566,12 +577,14 @@ class VmafProductionHandlers(ProductionHandlers):
                         _safe_log(
                             context,
                             f"[VIDEO] [{work['r_idx']}/{total_renditions}] {work['codec'].upper()} {work['width']}x{work['height']}: "
-                            f"{pct:.1f}% | Time: {time_s} | Speed: {speed_s} | {fps_s} | {bitrate_s} {frame_s}",
+                            f"{pct:.1f}% | Time: {time_s} | Speed: {speed_s} | {fps_s} | {bitrate_s} {frame_s}"
+                            + (f" | Chunk {m.get('chunk')}" if m.get("chunk") else ""),
                             "INFO",
                             payload={
                                 "speed": m.get("speed"),
                                 "fps": m.get("fps"),
                                 "time": m.get("time"),
+                                "chunk": m.get("chunk"),
                                 "bitrate_kbps": m.get("bitrate_kbps") or (work["bitrate_bps"] // 1000),
                                 "frame": m.get("frame"),
                                 "rendition": f"{work['codec'].upper()} {work['width']}x{work['height']}",

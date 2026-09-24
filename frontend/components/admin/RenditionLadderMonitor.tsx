@@ -23,6 +23,7 @@ interface RungState {
   bitrateKbps: number | null;
   targetKbps: number | null;
   time: string | null;
+  chunk: string | null;
   state: "done" | "active" | "staged";
 }
 
@@ -66,13 +67,14 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
     bitrateKbps: Map<number, number>;
     targetKbps: Map<number, number>;
     time: Map<number, string>;
+    chunk: Map<number, string>;
     liveAt: Map<number, number>;
     total: number;
     stagePct: number;
-  }>({ jobId, done: new Set(), pct: new Map(), names: new Map(), speed: new Map(), bitrateKbps: new Map(), targetKbps: new Map(), time: new Map(), liveAt: new Map(), total: 0, stagePct: 0 });
+  }>({ jobId, done: new Set(), pct: new Map(), names: new Map(), speed: new Map(), bitrateKbps: new Map(), targetKbps: new Map(), time: new Map(), chunk: new Map(), liveAt: new Map(), total: 0, stagePct: 0 });
 
   if (memoryRef.current.jobId !== jobId) {
-    memoryRef.current = { jobId, done: new Set(), pct: new Map(), names: new Map(), speed: new Map(), bitrateKbps: new Map(), targetKbps: new Map(), time: new Map(), liveAt: new Map(), total: 0, stagePct: 0 };
+    memoryRef.current = { jobId, done: new Set(), pct: new Map(), names: new Map(), speed: new Map(), bitrateKbps: new Map(), targetKbps: new Map(), time: new Map(), chunk: new Map(), liveAt: new Map(), total: 0, stagePct: 0 };
   }
 
   // A rung counts as freshly in-flight when live telemetry arrived within
@@ -187,6 +189,7 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
       if (payload.bitrate_kbps != null) mem.bitrateKbps.set(idx, payload.bitrate_kbps);
       const target = (payload as TelemetryMetrics & { target_bitrate_kbps?: number }).target_bitrate_kbps;
       if (target != null) mem.targetKbps.set(idx, target);
+      if (typeof payload.chunk === "string") mem.chunk.set(idx, payload.chunk);
       if (typeof payload.time === "string") mem.time.set(idx, payload.time);
     }
 
@@ -205,6 +208,7 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
         bitrateKbps: mem.bitrateKbps.get(i) ?? null,
         targetKbps: mem.targetKbps.get(i) ?? null,
         time: mem.time.get(i) ?? null,
+        chunk: mem.chunk.get(i) ?? null,
         state: mem.done.has(i) ? "done" : isRunning && isVideoStage && fresh ? "active" : pct > 0 ? "active" : "staged",
       });
     }
@@ -214,8 +218,13 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
 
   if (!showLadder || rungs.length === 0) return null;
 
-  const doneCount = rungs.filter((r) => r.state === "done").length;
-  const activeCount = rungs.filter((r) => r.state === "active").length;
+  // Audio deliveries ride the same telemetry but are tracks, not rungs:
+  // dim-less rows (no WxH) count separately everywhere below.
+  const isAudioRow = (r: RungState) => !/(\d+)\s*x\s*(\d+)/i.test(r.name);
+  const videoRungs = rungs.filter((r) => !isAudioRow(r));
+  const audioCount = rungs.length - videoRungs.length;
+  const doneCount = videoRungs.filter((r) => r.state === "done").length;
+  const activeCount = videoRungs.filter((r) => r.state === "active").length;
   const stagePct = memoryRef.current.stagePct;
 
   return (
@@ -226,14 +235,19 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
             Multi-Bitrate Ladder · live
           </span>
           <h3 className="mt-0.5 text-base font-semibold tracking-display text-white">
-            {rungs.length}-Rung Adaptive Encoding Matrix
+            {videoRungs.length}-Rung Adaptive Encoding Matrix
+            {audioCount > 0 && (
+              <span className="ml-2 font-mono text-xs font-normal text-text-tertiary">
+                + {audioCount} audio
+              </span>
+            )}
           </h3>
         </div>
         <div className="flex items-center gap-2 font-mono text-xs text-text-secondary tabular-nums">
           <span>
             {isVideoStage && isRunning
               ? `${activeCount} active · parallel${stagePct > 0 ? ` · stage ${formatPercent(stagePct, 0)}` : ""}`
-              : `${doneCount}/${rungs.length} done`}
+              : `${doneCount}/${videoRungs.length} done`}
           </span>
           <span>•</span>
           <span>Apple M2 Hardware</span>
@@ -254,7 +268,11 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
                   {group.title}
                 </span>
                 <span className="font-mono text-[10px] text-text-tertiary">
-                  {group.items.length} rungs
+                  {(() => {
+                    const v = group.items.filter((r) => !isAudioRow(r)).length;
+                    const a = group.items.length - v;
+                    return `${v} rung${v === 1 ? "" : "s"}${a > 0 ? ` · ${a} audio` : ""}`;
+                  })()}
                 </span>
               </div>
               <div className="space-y-2">
@@ -291,7 +309,9 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
                             <span className="font-medium text-xs text-white">
                               {h > 0 ? `${label.tierName} · ${label.codecLabel}` : rung.name}
                             </span>
-                            <span className="font-mono text-[10px] text-text-secondary">({res})</span>
+                            {h > 0 && (
+                              <span className="font-mono text-[10px] text-text-secondary">({res})</span>
+                            )}
                           </div>
                           <div className="mt-0.5 font-mono text-[10px] text-text-tertiary tabular-nums">
                             {rung.targetKbps ? `Target ${formatBitrate(rung.targetKbps)}` : null}
@@ -299,6 +319,7 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
                             {rung.bitrateKbps ? `Now ${formatBitrate(rung.bitrateKbps)}` : null}
                             {rung.speed ? ` · ${rung.speed}` : null}
                             {rung.time ? ` · ${rung.time}` : null}
+                            {rung.chunk && rung.state === "active" ? ` · chunk ${rung.chunk}` : null}
                           </div>
                         </div>
                       </div>

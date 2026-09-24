@@ -7,8 +7,8 @@ import { CatalogGrid } from "@/components/screenroom/CatalogGrid";
 import { ResumeRail } from "@/components/screenroom/ResumeRail";
 import { GenreRails } from "@/components/screenroom/GenreRail";
 import { PreparationRail } from "@/components/screenroom/PreparationRail";
-import { TitleDialog } from "@/components/screenroom/TitleDialog";
-import { PreparationDialog, UnavailableDialog } from "@/components/screenroom/PreparationDialog";
+import { PublishedModal } from "@/components/screenroom/TitleModal/PublishedModal";
+import { ProcessingModal, UnavailableDialog } from "@/components/screenroom/TitleModal/ProcessingModal";
 import { EmptyStage } from "@/components/screenroom/EmptyStage";
 import { NoticeToast } from "@/components/screenroom/primitives/NoticeToast";
 import { ErrorState } from "@/components/resilience/ErrorState";
@@ -310,14 +310,14 @@ export default function HafflixPage() {
         </>
       )}
 
-      <TitleDialog
+      <PublishedModal
         asset={selectedAsset}
         isOpen={detailsOpen}
         onClose={closeDetails}
         resumeLabel={selectedAsset ? resumeFor(selectedAsset) : null}
       />
 
-      <PreparationDialog
+      <ProcessingModal
         job={selectedJob}
         posterUrl={selectedJob ? assetsById.get(selectedJob.assetId)?.posterUrl ?? selectedJob.posterUrl ?? null : null}
         isOpen={progressOpen}

@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import { SeekTimeline } from "./SeekTimeline";
 import { SubtitleMenu, type SubtitleTrackOption } from "./SubtitleMenu";
-import { QualityMenu, type QualityLevel } from "./QualityMenu";
+import { QualityMenu, type LockedQuality, type QualityLevel } from "./QualityMenu";
+import type { MediaFamily } from "@/types/v3";
 
 interface PlayerOSDProps {
   title: string;
@@ -27,9 +28,11 @@ interface PlayerOSDProps {
   onSelectSubtitleTrack: (index: number) => void;
   subtitleOffsetMs: number;
   onSubtitleOffsetChange: (offsetMs: number) => void;
-  qualityLevels: QualityLevel[];
-  currentQualityLevel: number;
-  onSelectQualityLevel: (index: number) => void;
+  lockedQuality: LockedQuality | null;
+  familyLevels: Record<string, QualityLevel[]>;
+  availableFamilies: MediaFamily[];
+  onSelectAuto: () => void;
+  onSelectQualityLevel: (family: MediaFamily, index: number) => void;
   /** Attached codec family (e.g. "hevc-hdr10") for tier labels + data cost. */
   family: string | null;
   /** Playing but starved for data: pin the controls instead of auto-hiding
@@ -62,8 +65,10 @@ export function PlayerOSD({
   onSelectSubtitleTrack,
   subtitleOffsetMs,
   onSubtitleOffsetChange,
-  qualityLevels,
-  currentQualityLevel,
+  lockedQuality,
+  familyLevels,
+  availableFamilies,
+  onSelectAuto,
   onSelectQualityLevel,
   family,
   onVisibilityChange,
@@ -413,9 +418,11 @@ export function PlayerOSD({
             )}
 
             <QualityMenu
-              levels={qualityLevels}
-              currentLevel={currentQualityLevel}
-              family={family}
+              currentFamily={(family as MediaFamily | null) ?? null}
+              familyLevels={familyLevels}
+              availableFamilies={availableFamilies}
+              locked={lockedQuality}
+              onSelectAuto={onSelectAuto}
               onSelectLevel={onSelectQualityLevel}
               open={openMenu === "quality"}
               onToggle={() => setOpenMenu((prev) => (prev === "quality" ? null : "quality"))}

@@ -113,7 +113,20 @@ def build_video_command(
         "-vf",
         (
             f"scale={spec.width}:{spec.height}:flags=lanczos"
-            + (",tonemap=hable:desat=0" if spec.tonemap_sdr else "")
+            + (
+                # Tonemap maps PQ/HLG luminance into SDR gamma, but leaves
+                # the frames' color properties stamped as bt2020/smpte2084.
+                # libx264 takes VUI from the frames, silently overriding the
+                # -color_* flags AND -x264-params (probed: matrix landed as
+                # bt709 while transfer/primaries stayed smpte2084/bt2020).
+                # setparams forces SDR frame properties so the file tags
+                # match the SDR manifest the pipeline declares — without it
+                # every HDR->SDR fallback fails the color-truth QC gate.
+                ",tonemap=hable:desat=0"
+                ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+                if spec.tonemap_sdr
+                else ""
+            )
         ),
         "-c:v",
         encoder,

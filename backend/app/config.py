@@ -15,7 +15,7 @@ def _default_input_dir() -> Path:
     parent_input = Path(__file__).resolve().parent.parent.parent.parent / "data" / "input"
     if parent_input.exists():
         return parent_input
-    # Check current dir (e.g. /movie/moviev3/data/input)
+    # Check current dir (e.g. /movie/data/input)
     local_input = Path(__file__).resolve().parent.parent.parent / "data" / "input"
     return local_input
 

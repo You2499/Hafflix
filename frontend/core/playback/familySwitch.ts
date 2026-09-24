@@ -16,6 +16,13 @@ export const BANDWIDTH_SWITCH_LOW_STREAK = 3;
 export const BANDWIDTH_SWITCH_HIGH_STREAK = 3;
 export const DOWN_SWITCH_MARGIN = 0.9;
 export const UP_SWITCH_HEADROOM = 1.4;
+// Forward-buffer gates: cross-family re-attach is expensive (teardown +
+// playhead restore), so throughput alone must not trigger it. Same numbers
+// as the within-family guard: healthy buffer vetoes a down-switch, thin
+// buffer vetoes an up-switch, starved buffer forces an emergency down.
+export const DOWN_BUFFER_REQUIRE_S = 12;
+export const DOWN_EMERGENCY_BUFFER_S = 4;
+export const UP_MIN_BUFFER_S = 20;
 
 export interface FamilySwitchInput {
   /** Currently attached family. */
@@ -32,6 +39,8 @@ export interface FamilySwitchInput {
   lowStreak: number;
   /** Consecutive ticks above a richer ceiling (× headroom). */
   highStreak: number;
+  /** Seconds of playable video ahead of the playhead. Null = unknown. */
+  forwardBufferS?: number | null;
 }
 
 export function decideFamilySwitch(input: FamilySwitchInput): MediaFamily | null {
@@ -43,6 +52,7 @@ export function decideFamilySwitch(input: FamilySwitchInput): MediaFamily | null
     throughputBps,
     lowStreak,
     highStreak,
+    forwardBufferS = null,
   } = input;
   if (current == null) return null;
   if (throughputBps == null || !Number.isFinite(throughputBps) || throughputBps <= 0) {
@@ -51,27 +61,41 @@ export function decideFamilySwitch(input: FamilySwitchInput): MediaFamily | null
   const idx = orderedAvailable.indexOf(current);
   if (idx < 0) return null;
 
-  // Step DOWN: sustained throughput can't afford this family's floor.
+  // Step DOWN: sustained throughput can't afford this family's floor
+  // AND the buffer confirms it (healthy buffer vetoes an expensive
+  // re-attach). Emergency: starved buffer + unaffordable floor switches
+  // immediately without waiting for the streak.
   const floor = floors.get(current) ?? null;
-  if (
+  const floorUnaffordable =
     floor != null &&
     floor > 0 &&
-    throughputBps < floor * DOWN_SWITCH_MARGIN &&
-    lowStreak >= BANDWIDTH_SWITCH_LOW_STREAK &&
-    idx + 1 < orderedAvailable.length
-  ) {
-    return orderedAvailable[idx + 1];
+    throughputBps < floor * DOWN_SWITCH_MARGIN;
+  if (floorUnaffordable && idx + 1 < orderedAvailable.length) {
+    if (
+      forwardBufferS != null &&
+      forwardBufferS < DOWN_EMERGENCY_BUFFER_S
+    ) {
+      return orderedAvailable[idx + 1];
+    }
+    const bufferConfirms =
+      forwardBufferS == null || forwardBufferS < DOWN_BUFFER_REQUIRE_S;
+    if (bufferConfirms && lowStreak >= BANDWIDTH_SWITCH_LOW_STREAK) {
+      return orderedAvailable[idx + 1];
+    }
   }
 
-  // Step UP: sustained headroom above a richer family's ceiling.
-  // Only one step per decision; the next tick re-evaluates from there.
+  // Step UP: sustained headroom above a richer family's ceiling AND a
+  // healthy buffer (thin buffer vetoes an expensive upscale that would
+  // stall right after the switch). Only one step per decision.
   if (idx > 0 && highStreak >= BANDWIDTH_SWITCH_HIGH_STREAK) {
     const richer = orderedAvailable[idx - 1];
     const ceiling = ceilings.get(richer) ?? null;
     if (
       ceiling != null &&
       ceiling > 0 &&
-      throughputBps > ceiling * UP_SWITCH_HEADROOM
+      throughputBps > ceiling * UP_SWITCH_HEADROOM &&
+      forwardBufferS != null &&
+      forwardBufferS > UP_MIN_BUFFER_S
     ) {
       return richer;
     }

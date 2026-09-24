@@ -196,3 +196,92 @@ def test_pipeline_uses_vmaf_production_handler_factory() -> None:
     handlers = OfflinePipeline().handlers
     quality_handler = handlers[ProcessingStage.QUALITY_SEARCH]
     assert isinstance(getattr(quality_handler, "__self__", None), VmafProductionHandlers)
+
+
+def test_video_reencodes_rendition_with_wrong_transfer_tag(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """Checkpoint resume must not reuse a file with wrong color tags.
+
+    Regression for Mutiny: tonemapped H.264 intermediates carried PQ VUI
+    at the right size/duration/dims. The old skip path logged "Skipping
+    verified rendition" unconditionally (continue outside the if), so any
+    resume reused them and MANIFESTS failed the color-truth gate.
+    """
+    from app.media.probe import SourceProbe  # noqa: F401 (import shape guard)
+
+    handler = VmafProductionHandlers()
+    version = SimpleNamespace(id="version-1")
+    asset = SimpleNamespace(id="asset-1", duration_seconds=100.0)
+    good_path = tmp_path / "video" / "good" / "h264-1280x720.mp4"
+    bad_path = tmp_path / "video" / "bad" / "h264-1920x1080.mp4"
+    for path in (good_path, bad_path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * 11_000)
+    good_row = SimpleNamespace(
+        id="good", codec="h264", width=1280, height=720,
+        bitrate_bps=900_000, path=str(good_path), ready=False,
+    )
+    bad_row = SimpleNamespace(
+        id="bad", codec="h264", width=1920, height=1080,
+        bitrate_bps=1_800_000, path=str(bad_path), ready=False,
+    )
+    logs: list[str] = []
+    context = SimpleNamespace(
+        session=SimpleNamespace(
+            commit=lambda: None,
+            scalars=lambda _query: iter([good_row, bad_row]),
+        ),
+        is_cancel_requested=lambda: False,
+        previous_outputs={ProcessingStage.QUALITY_SEARCH: ()},
+        log=lambda msg, _lvl="INFO", _payload=None: logs.append(msg),
+    )
+    handler._records = lambda _context: (asset, version, SimpleNamespace())  # type: ignore[method-assign]
+    handler._probe = lambda _context: SimpleNamespace(  # type: ignore[method-assign]
+        video=SimpleNamespace(fps=24.0), duration_seconds=100.0
+    )
+    handler._source = lambda _context: tmp_path / "source.mov"  # type: ignore[method-assign]
+    good_spec = VideoRenditionSpec(
+        width=1280, height=720, codec="h264", quality_target=94.0,
+        max_bitrate_bps=900_000, color_primaries="bt709",
+        transfer="bt709", matrix="bt709", tonemap_sdr=True,
+    )
+    bad_spec = VideoRenditionSpec(
+        width=1920, height=1080, codec="h264", quality_target=94.0,
+        max_bitrate_bps=1_800_000, color_primaries="bt709",
+        transfer="bt709", matrix="bt709", tonemap_sdr=True,
+    )
+    monkeypatch.setattr(
+        "app.worker.vmaf_handlers.build_plan",
+        lambda _probe: EncodingPlan((good_spec, bad_spec), (), False, False),
+    )
+
+    def fake_probe(path: Path):
+        transfer = "bt709" if "good" in str(path) else "smpte2084"
+        width, height = (1280, 720) if "good" in str(path) else (1920, 1080)
+        return SimpleNamespace(
+            duration_seconds=100.0,
+            video=SimpleNamespace(width=width, height=height, transfer=transfer),
+        )
+
+    monkeypatch.setattr("app.worker.vmaf_handlers.probe_file", fake_probe)
+
+    encoded: list[str] = []
+
+    def fake_encode(_source_path: Path, spec: VideoRenditionSpec, output_dir: Path, **_: object) -> EncodedRendition:
+        encoded.append(f"{spec.codec}-{spec.width}x{spec.height}")
+        return EncodedRendition(output_dir / "out.mp4", spec.width, spec.height, spec.codec, spec.max_bitrate_bps)
+
+    handler.encoder.encode_video = fake_encode  # type: ignore[method-assign]
+    handler.encoder.encode_video_scene_aware = fake_encode  # type: ignore[method-assign]
+
+    outputs = handler.video(context)
+
+    assert outputs == ("VIDEO_RENDITIONS_READY", "SCENE_AWARE_RATES_APPLIED")
+    # Good file reused, bad file re-encoded — never silently skipped.
+    assert encoded == ["h264-1920x1080"]
+    assert good_row.ready is True
+    assert bad_row.ready is True
+    assert sum("Skipping verified rendition" in msg for msg in logs) == 1
+    assert sum("Re-encoding" in msg for msg in logs) == 1
