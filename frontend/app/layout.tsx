@@ -1,5 +1,20 @@
 import type { Metadata, Viewport } from "next";
+import { Inter } from "next/font/google";
 import "./globals.css";
+
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+  variable: "--font-inter",
+  fallback: [
+    "-apple-system",
+    "BlinkMacSystemFont",
+    "SF Pro Text",
+    "system-ui",
+    "sans-serif",
+  ],
+});
 
 export const metadata: Metadata = {
   title: "Hafflix",
@@ -11,16 +26,15 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#07080B",
+  themeColor: "#0F0F0F",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className="bg-obsidian text-white">
-      <body className="min-h-screen bg-obsidian text-text-primary font-sans antialiased selection:bg-white/20 selection:text-white">
+    <html lang="en" className={`${inter.variable} bg-[#0F0F0F] text-white`}>
+      <body className="min-h-screen bg-[#0F0F0F] font-sans text-white antialiased selection:bg-[#E50914]/30 selection:text-white">
         {children}
       </body>
     </html>
   );
 }
-

@@ -1,32 +1,29 @@
 "use client";
 
 import React from "react";
+import { ChevronRight } from "lucide-react";
 
 interface SectionHeadingProps {
   eyebrow?: string;
-  eyebrowTone?: "gilt" | "muted";
+  eyebrowTone?: "gilt" | "muted" | "plain";
   title: string;
   count?: number | null;
   action?: { label: string; onPress: () => void };
 }
 
-export function SectionHeading({ eyebrow, eyebrowTone = "muted", title, count, action }: SectionHeadingProps) {
+export function SectionHeading({ eyebrow, title, count, action }: SectionHeadingProps) {
   return (
     <div className="flex items-end justify-between">
       <div>
         {eyebrow && (
-          <p
-            className={`text-[11px] font-bold uppercase tracking-[0.18em] ${
-              eyebrowTone === "gilt" ? "text-[#E50914]" : "text-white/45"
-            }`}
-          >
+          <p className="text-caption-uppercase uppercase text-white/45">
             {eyebrow}
           </p>
         )}
-        <h2 className="mt-2 text-[28px] font-semibold leading-none tracking-[-0.01em] text-white">
+        <h2 className="mt-2 text-section text-white">
           {title}
           {count != null && (
-            <span className="ml-2.5 align-middle font-mono text-xs font-normal tabular-nums text-white/45">
+            <span className="tnum ml-2 align-middle text-caption font-normal text-white/45">
               {count}
             </span>
           )}
@@ -36,10 +33,10 @@ export function SectionHeading({ eyebrow, eyebrowTone = "muted", title, count, a
         <button
           type="button"
           onClick={action.onPress}
-          className="sr-focusable hidden items-center gap-1 text-[13px] font-medium text-white/60 transition hover:text-white sm:flex"
+          className="sr-focusable hidden items-center gap-1 text-body-sm font-medium text-white/60 transition-colors duration-150 ease-out hover:text-white sm:flex"
         >
           {action.label}
-          <span aria-hidden="true">›</span>
+          <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </button>
       )}
     </div>

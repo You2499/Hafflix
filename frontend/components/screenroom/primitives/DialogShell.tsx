@@ -52,9 +52,9 @@ export function DialogShell({
       ref={dialogRef}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
-      className={`open:animate-sr-dialog m-auto w-full text-white backdrop:bg-black/[0.72] ${
+      className={`open:animate-sr-dialog m-auto w-full text-white backdrop:bg-black/70 ${
         width === "sm" ? "max-w-[440px]" : "max-w-[880px]"
-      } rounded-2xl border border-white/10 bg-[#0B0B0C] shadow-[0_32px_96px_rgba(0,0,0,0.85),0_8px_28px_rgba(0,0,0,0.60)]`}
+      } rounded-2xl border border-[#333333] bg-[#181818] shadow-[0_16px_48px_rgba(0,0,0,0.55)]`}
     >
       {children}
     </dialog>

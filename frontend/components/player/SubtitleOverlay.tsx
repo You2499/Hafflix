@@ -204,7 +204,7 @@ export function SubtitleOverlay({
 
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 flex justify-center px-6 sm:px-12 md:px-20 transition-all duration-300 z-30 ${
+      className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-6 sm:px-12 md:px-20 ${
         isOsdVisible ? "bottom-24 sm:bottom-28" : "bottom-8 sm:bottom-12"
       }`}
     >
@@ -219,7 +219,6 @@ export function SubtitleOverlay({
             color: "#ffffff",
             textShadow:
               "0 2px 4px rgba(0,0,0,0.95), 0 0 3px rgba(0,0,0,1), 0 1px 2px #000000, 0 3px 8px rgba(0,0,0,0.8)",
-            filter: "drop-shadow(0px 3px 6px rgba(0, 0, 0, 0.9))",
           }}
         >
           {currentText}

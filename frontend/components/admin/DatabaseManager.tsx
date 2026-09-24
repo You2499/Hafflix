@@ -4,37 +4,62 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
-  Database,
-  FileWarning,
-  HardDrive,
-  Info,
-  Layers,
-  RefreshCw,
   Trash2,
-  Zap,
+  X,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { formatBytes } from "@/lib/formatters";
 import type { DatabaseAsset, DatabaseJob, DatabaseStats, OrphanRecord, OrphanScanResult, OrphanWarning } from "@/types/v3";
 import { ConfirmationModal } from "@/components/admin/ConfirmationModal";
+import { SkeletonTable } from "@/components/primitives/Skeleton";
 
 function orphanReasonLabel(reason: string | null | undefined): { title: string; body: string } {
   if (reason === "published_missing") {
     return {
-      title: "Published files missing",
-      body: "The finished, playable files for this version are gone from disk, so this title cannot play. The database row points at nothing.",
+      title: "Finished files gone",
+      body: "Finished files are gone. Cannot play.",
     };
   }
   if (reason === "staging_missing") {
     return {
-      title: "Processing files missing",
-      body: "This version was never published and its work-in-progress files are gone from disk, so the job can never finish. The database row points at nothing.",
+      title: "Work files gone",
+      body: "Work files are gone. Cannot finish.",
     };
   }
   return {
-    title: "Data missing from disk",
-    body: "The files this database record points to are gone from disk.",
+    title: "Files gone",
+    body: "The files this record points to are gone.",
   };
+}
+
+function StatusPill({ status }: { status: string }) {
+  const normalized = status.toUpperCase();
+  const cls =
+    normalized === "COMPLETED"
+      ? "bg-[#33D17A]/10 text-[#33D17A]"
+      : normalized === "RUNNING"
+        ? "bg-white/10 text-white"
+        : normalized === "FAILED" || normalized === "CANCELLED"
+          ? "bg-[#FF4D4D]/10 text-[#FF5C5C]"
+          : "bg-[#222222] text-[#888888]";
+  const label =
+    normalized === "COMPLETED"
+      ? "Done"
+      : normalized === "RUNNING"
+        ? "Running"
+        : normalized === "FAILED"
+          ? "Failed"
+          : normalized === "CANCELLED"
+            ? "Cancelled"
+            : normalized === "QUEUED"
+              ? "Queued"
+              : status;
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-sans text-[11px] font-semibold uppercase ${cls}`}>
+      <span className="h-1.5 w-1.5 rounded-full bg-current" />
+      {label}
+    </span>
+  );
 }
 
 export function DatabaseManager({
@@ -69,10 +94,10 @@ export function DatabaseManager({
       setAssets(a);
       setOrphans(o.orphans || []);
       setWarnings(o.warnings || []);
-    } catch (err) {
+    } catch {
       setStatusMessage({
         type: "error",
-        text: `Failed to fetch database telemetry: ${err instanceof Error ? err.message : String(err)}`,
+        text: "Couldn’t load database. Try again.",
       });
     } finally {
       setLoading(false);
@@ -101,7 +126,7 @@ export function DatabaseManager({
   };
 
   const handleCleanOrphans = (assetId?: string, assetTitle?: string) => {
-    const label = assetId && assetTitle ? `Clean Orphan "${assetTitle}"` : "Clean Orphans";
+    const label = assetId && assetTitle ? `Clean "${assetTitle}"` : "Clean records";
     void handleAction(label, async () => {
       const url = assetId
         ? `/api/v3/database/orphans/clean?asset_id=${encodeURIComponent(assetId)}`
@@ -113,15 +138,9 @@ export function DatabaseManager({
         purged_jobs_count: number;
         skipped_healthy_assets?: string[];
       }>(url, { method: "POST" });
-      const skipped = res.skipped_healthy_assets ?? [];
       setStatusMessage({
         type: "success",
-        text:
-          `Cleaned ${res.purged_assets_count} broken asset record${res.purged_assets_count === 1 ? "" : "s"} ` +
-          `and ${res.purged_jobs_count} job record${res.purged_jobs_count === 1 ? "" : "s"}.` +
-          (skipped.length > 0
-            ? ` Untouched playable titles: ${skipped.join(", ")}.`
-            : " No playable titles were touched."),
+        text: `Cleaned ${res.purged_assets_count} ${res.purged_assets_count === 1 ? "title" : "titles"} and ${res.purged_jobs_count} ${res.purged_jobs_count === 1 ? "job" : "jobs"}.`,
       });
     });
   };
@@ -139,35 +158,35 @@ export function DatabaseManager({
   };
 
   const handleDeleteJob = (jobId: string, title: string) => {
-    void handleAction(`Delete Job ${jobId.slice(0, 8)}`, async () => {
+    void handleAction(`Delete job ${jobId.slice(0, 8)}`, async () => {
       await apiFetch(`/api/v3/database/jobs/${jobId}`, { method: "DELETE" });
       setStatusMessage({
         type: "success",
-        text: `Deleted job record for "${title}" (${jobId.slice(0, 8)}…).`,
+        text: `Deleted job for "${title}".`,
       });
     });
   };
 
   const handleDeleteFailedJobs = () => {
-    void handleAction("Clear Failed Jobs", async () => {
+    void handleAction("Clear failed jobs", async () => {
       const res = await apiFetch<{ deleted_count: number }>("/api/v3/database/jobs/failed", {
         method: "DELETE",
       });
       setStatusMessage({
         type: "success",
-        text: `Cleared ${res.deleted_count} failed/cancelled job records.`,
+        text: `Cleared ${res.deleted_count} failed jobs.`,
       });
     });
   };
 
   const handleResetRunningJobs = () => {
-    void handleAction("Stop & Reset Running Jobs", async () => {
+    void handleAction("Reset stuck jobs", async () => {
       const res = await apiFetch<{ reset_count: number }>("/api/v3/database/jobs/reset-all-running", {
         method: "POST",
       });
       setStatusMessage({
         type: "success",
-        text: `Reset ${res.reset_count} active/stuck jobs to FAILED status.`,
+        text: `Reset ${res.reset_count} stuck jobs.`,
       });
     });
   };
@@ -180,206 +199,174 @@ export function DatabaseManager({
     if (!purgeTarget) return;
     const { id, title } = purgeTarget;
     setPurgeTarget(null);
-    void handleAction(`Purge ${title}`, async () => {
+    void handleAction(`Delete "${title}"`, async () => {
       await apiFetch(`/api/v3/database/assets/${id}?delete_disk=true`, {
         method: "DELETE",
       });
       setStatusMessage({
         type: "success",
-        text: `Permanently purged asset "${title}" and all associated storage files.`,
+        text: `Deleted "${title}".`,
       });
     });
   };
 
   const handleVacuum = () => {
-    void handleAction("Vacuum Database", async () => {
+    void handleAction("Vacuum", async () => {
       await apiFetch("/api/v3/database/vacuum", { method: "POST" });
       setStatusMessage({
         type: "success",
-        text: "SQLite VACUUM complete. All deleted page blocks reclaimed.",
+        text: "Vacuum done.",
       });
     });
   };
 
   const handleIntegrityCheck = () => {
-    void handleAction("Integrity Check", async () => {
+    void handleAction("Integrity check", async () => {
       const res = await apiFetch<{ status: string; details: string[] }>("/api/v3/database/integrity-check", {
         method: "POST",
       });
       setStatusMessage({
         type: res.status === "ok" ? "success" : "error",
-        text: `SQLite Integrity Check: ${res.details.join(", ")}`,
+        text: `Integrity: ${res.details.join(", ")}.`,
       });
     });
   };
 
   const handleClearLogs = () => {
-    void handleAction("Clear Logs", async () => {
-      const res = await apiFetch<{ deleted_log_rows: number }>("/api/v3/database/logs", {
+    void handleAction("Clear logs", async () => {
+      await apiFetch<{ deleted_log_rows: number }>("/api/v3/database/logs", {
         method: "DELETE",
       });
       setStatusMessage({
         type: "success",
-        text: `Cleared ${res.deleted_log_rows.toLocaleString()} telemetry log rows.`,
+        text: "Cleared logs.",
       });
     });
   };
 
-  const handleNuclearReset = () => {
-    void handleAction("Nuclear Database Reset", async () => {
+  const handleReset = () => {
+    void handleAction("Reset database", async () => {
       await apiFetch("/api/v3/database/reset?confirm=true", { method: "POST" });
       setShowResetConfirm(false);
       setStatusMessage({
         type: "success",
-        text: "Database completely reset to clean initial state. All asset and job records cleared.",
+        text: "Database reset.",
       });
     });
   };
 
+  const statCards = [
+    { label: "Storage", value: stats?.library_size_bytes != null ? formatBytes(stats.library_size_bytes) : "—", sub: "titles on disk" },
+    { label: "Database", value: stats ? formatBytes(stats.db_size_bytes) : "—", sub: "file size" },
+    { label: "Journal", value: stats ? formatBytes(stats.wal_size_bytes) : "—", sub: "wal" },
+    { label: "Titles", value: stats?.counts.assets != null ? String(stats.counts.assets) : "—", sub: "assets" },
+    { label: "Jobs", value: stats?.counts.jobs != null ? String(stats.counts.jobs) : "—", sub: "records" },
+    { label: "Versions", value: stats?.counts.video_renditions != null ? String(stats.counts.video_renditions) : "—", sub: "renditions" },
+    { label: "Logs", value: stats?.counts.logs != null ? stats.counts.logs.toLocaleString() : "—", sub: "rows" },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* Top Banner & Status Alert */}
+    <div className="space-y-6 font-sans">
       {statusMessage && (
         <div
-          className={`flex items-start gap-3 rounded border p-4 text-xs ${
+          role="status"
+          className={`flex items-start gap-3 rounded-xl border p-4 font-sans text-[13px] ${
             statusMessage.type === "success"
-              ? "border-status-completed-border bg-status-completed-bg text-status-completed-light"
+              ? "border-[#33D17A]/35 bg-[#33D17A]/10 text-white"
               : statusMessage.type === "error"
-              ? "border-status-failed-border bg-status-failed-bg text-status-failed-light"
-              : "border-status-active-border bg-status-active-bg text-status-active-light"
+              ? "border-[#FF4D4D]/40 bg-[#FF4D4D]/10 text-white"
+              : "border-[#222222] bg-[#181818] text-[#A8A8A8]"
           }`}
         >
           {statusMessage.type === "success" ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#33D17A]" />
           ) : (
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF5C5C]" />
           )}
-          <div className="flex-1 font-mono">{statusMessage.text}</div>
+          <div className="flex-1">{statusMessage.text}</div>
           <button
             type="button"
             onClick={() => setStatusMessage(null)}
-            className="text-text-tertiary hover:text-white"
+            aria-label="Dismiss"
+            className="sr-focusable rounded p-1 text-[#888888] transition-colors duration-150 ease-out hover:text-white"
           >
-            ✕
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      {/* Database Diagnostic HUD */}
-      <div className="card-architectural p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-architectural-subtle pb-4">
+      <div className="rounded-xl border border-[#222222] bg-[#181818] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
-              <Database className="h-4 w-4 text-status-active-light" />
-              <h2 className="text-base font-semibold tracking-display text-white">
-                SQLite Master Database Console
-              </h2>
-            </div>
-            <p className="mt-1 font-mono text-xs text-text-tertiary">
-              File: {stats?.database_file ?? "cinema/cinema.db"} • Journal: {stats?.sqlite.journal_mode ?? "WAL"} • Foreign Keys: {stats?.sqlite.foreign_keys ? "Enabled" : "Disabled"}
+            <p className="font-sans text-caption-uppercase uppercase text-[#888888]">
+              Storage
+            </p>
+            <p className="tnum mt-1 font-sans text-[11px] text-[#888888]">
+              {stats?.database_file ?? "cinema.db"} · {stats?.sqlite.journal_mode ?? "WAL"} · Foreign keys {stats?.sqlite.foreign_keys ? "on" : "off"}
             </p>
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void fetchAll()}
-              disabled={loading || !!actionLoading}
-              className="flex items-center gap-1.5 rounded border border-architectural-subtle bg-surface px-3 py-1.5 font-mono text-xs text-text-secondary transition-colors hover:border-architectural hover:text-white"
-            >
-              <RefreshCw className="h-3 w-3" />
-              <span>Refresh Metrics</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void fetchAll()}
+            disabled={loading || !!actionLoading}
+            className="sr-focusable flex h-9 items-center rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
+          >
+            <span>{loading ? "Loading…" : "Refresh"}</span>
+          </button>
         </div>
 
-        {/* Live Storage Metrics Grid */}
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-6">
-          <div className="rounded border border-architectural-subtle/60 bg-surface/60 p-3">
-            <span className="font-mono text-[10px] uppercase text-text-tertiary">Library Storage</span>
-            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
-              {stats && stats.library_size_bytes != null ? formatBytes(stats.library_size_bytes) : "—"}
-            </div>
-            <div className="mt-0.5 font-mono text-[9px] text-text-tertiary">movies on disk</div>
+        {loading ? (
+          <div role="status" aria-busy="true" aria-label="Loading storage" className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+            <p className="sr-only">Loading…</p>
+            {Array.from({ length: 7 }).map((_, i) => (
+              <div key={i} aria-hidden="true" className="h-[84px] rounded-md border border-[#222222] bg-[#222222]" />
+            ))}
           </div>
-          <div className="rounded border border-architectural-subtle/60 bg-surface/60 p-3">
-            <span className="font-mono text-[10px] uppercase text-text-tertiary">Database Size</span>
-            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
-              {stats ? formatBytes(stats.db_size_bytes) : "—"}
+        ) : (
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+          {statCards.map((c) => (
+            <div key={c.label} className="rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
+              <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-[#888888]">{c.label}</p>
+              <p className="tnum mt-1 font-sans text-[16px] font-semibold text-white">{c.value}</p>
+              <p className="mt-0.5 font-sans text-[10px] text-[#666666]">{c.sub}</p>
             </div>
-            <div className="mt-0.5 font-mono text-[9px] text-text-tertiary">SQLite file only</div>
-          </div>
-          <div className="rounded border border-architectural-subtle/60 bg-surface/60 p-3">
-            <span className="font-mono text-[10px] uppercase text-text-tertiary">WAL Journal</span>
-            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
-              {stats ? formatBytes(stats.wal_size_bytes) : "—"}
-            </div>
-          </div>
-          <div className="rounded border border-architectural-subtle/60 bg-surface/60 p-3">
-            <span className="font-mono text-[10px] uppercase text-text-tertiary">Assets</span>
-            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
-              {stats?.counts.assets ?? "—"}
-            </div>
-          </div>
-          <div className="rounded border border-architectural-subtle/60 bg-surface/60 p-3">
-            <span className="font-mono text-[10px] uppercase text-text-tertiary">Total Jobs</span>
-            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
-              {stats?.counts.jobs ?? "—"}
-            </div>
-          </div>
-          <div className="rounded border border-architectural-subtle/60 bg-surface/60 p-3">
-            <span className="font-mono text-[10px] uppercase text-text-tertiary">Renditions</span>
-            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
-              {stats?.counts.video_renditions ?? "—"}
-            </div>
-          </div>
-          <div className="rounded border border-architectural-subtle/60 bg-surface/60 p-3">
-            <span className="font-mono text-[10px] uppercase text-text-tertiary">Telemetry Logs</span>
-            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
-              {stats?.counts.logs.toLocaleString() ?? "—"}
-            </div>
-          </div>
+          ))}
         </div>
+        )}
       </div>
 
-      {/* Section 1: Orphan & Missing Disk File Scanner */}
-      <div className="card-architectural p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-architectural-subtle pb-3">
+      <div className="rounded-xl border border-[#222222] bg-[#181818] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
-              <FileWarning className="h-4 w-4 text-status-active-light" />
-              <h3 className="text-sm font-semibold tracking-display text-white">
-                Disk vs. Database Reconciliation
-              </h3>
-            </div>
-            <p className="mt-0.5 max-w-[72ch] text-xs leading-relaxed text-text-secondary">
-              “Orphaned” means a database record points at files that no longer exist on disk —
-              the movie either can&apos;t play (its finished files are gone) or can never finish
-              processing (its work-in-progress files are gone). Titles that still play are
-              <span className="text-white"> never flagged and never deleted</span>: after a
-              successful publish the pipeline normally reclaims the original upload and the
-              temporary work folder, so those being gone is healthy, not broken.
+            <h3 className="font-sans text-[15px] font-semibold text-white">
+              Missing files
+            </h3>
+            <p className="mt-0.5 max-w-[72ch] font-sans text-xs leading-relaxed text-[#A8A8A8]">
+              A record is broken when its files are gone. Playable titles are never listed here.
             </p>
           </div>
-
           {orphans.length > 0 && (
             <button
               type="button"
               onClick={() => setShowCleanOrphansConfirm(true)}
               disabled={!!actionLoading}
-              className="flex items-center gap-1.5 rounded border border-status-failed-border bg-status-failed-bg/40 px-3 py-1.5 font-mono text-xs font-medium text-status-failed-light transition-colors hover:bg-status-failed-bg disabled:opacity-50"
+              className="sr-focusable flex h-9 items-center gap-1.5 rounded-md border border-[#FF4D4D]/40 px-3 font-sans text-[13px] font-medium text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10 disabled:opacity-40"
             >
-              <Trash2 className="h-3 w-3" />
-              <span>Purge All {orphans.length} Orphaned Record{orphans.length === 1 ? "" : "s"}</span>
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Clean {orphans.length} {orphans.length === 1 ? "record" : "records"}</span>
             </button>
           )}
         </div>
 
         <div className="mt-4">
-          {orphans.length === 0 ? (
-            <div className="flex items-center gap-2 rounded border border-architectural-subtle/40 bg-surface/40 p-4 font-mono text-xs text-text-tertiary">
-              <CheckCircle2 className="h-4 w-4 text-status-completed-light" />
-              <span>Every database record points at files that exist on disk. Zero orphans detected.</span>
+          {loading ? (
+            <div role="status" aria-busy="true" aria-label="Loading records" className="h-11 rounded-md bg-[#222222]">
+              <p className="sr-only">Loading…</p>
+            </div>
+          ) : orphans.length === 0 ? (
+            <div className="flex h-11 items-center gap-2 rounded-md border border-[#222222] bg-[#0F0F0F] px-4 font-sans text-[13px] text-[#A8A8A8]">
+              <span className="h-2 w-2 rounded-full bg-[#33D17A]" />
+              <span>No broken records.</span>
             </div>
           ) : (
             <div className="space-y-2">
@@ -388,22 +375,22 @@ export function DatabaseManager({
                 return (
                 <div
                   key={o.version_id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded border border-status-failed-border/50 bg-status-failed-bg/20 p-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#FF4D4D]/40 bg-[#FF4D4D]/5 p-3"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-xs text-white">{o.asset_title}</span>
-                      <span className="rounded bg-status-failed-bg px-1.5 py-0.2 font-mono text-[9px] font-semibold text-status-failed-light uppercase">
+                      <span className="font-sans text-xs font-semibold text-white">{o.asset_title}</span>
+                      <span className="rounded bg-[#FF4D4D]/10 px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-[#FF5C5C]">
                         {reason.title}
                       </span>
                     </div>
-                    <p className="mt-1 max-w-[72ch] text-[11px] leading-relaxed text-text-secondary">
+                    <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
                       {reason.body}
                     </p>
-                    <div className="mt-1 space-y-0.5 font-mono text-[10px] text-text-tertiary">
+                    <div className="terminal mt-1 space-y-0.5 text-[10px] text-[#888888]">
                       {o.missing_paths.map((p, idx) => (
                         <div key={idx} className="break-all">
-                          <span className="text-status-failed-light uppercase">{p.type}:</span> {p.path}
+                          <span className="uppercase">{p.type}:</span> {p.path}
                         </div>
                       ))}
                     </div>
@@ -412,10 +399,10 @@ export function DatabaseManager({
                     type="button"
                     onClick={() => setCleanTarget({ id: o.asset_id, title: o.asset_title })}
                     disabled={!!actionLoading}
-                    className="flex items-center gap-1 rounded border border-architectural-subtle bg-surface px-2.5 py-1 font-mono text-xs text-text-secondary transition-colors hover:border-status-failed-border hover:text-status-failed-light disabled:opacity-50"
+                    className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
                   >
                     <Trash2 className="h-3 w-3" />
-                    <span>Clean Record</span>
+                    <span>Clean</span>
                   </button>
                 </div>
                 );
@@ -428,15 +415,11 @@ export function DatabaseManager({
               {warnings.map((w) => (
                 <div
                   key={`${w.asset_id}-${w.version_id}-${w.type}`}
-                  className="flex items-start gap-2 rounded border border-architectural-subtle/40 bg-surface/40 p-3"
+                  className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3"
                 >
-                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-tertiary" />
-                  <div className="min-w-0">
-                    <span className="font-mono text-[11px] text-text-secondary">
-                      {w.asset_title}: original upload file reclaimed after publishing.
-                    </span>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-text-tertiary">{w.detail}</p>
-                  </div>
+                  <span className="font-sans text-[11px] text-[#A8A8A8]">
+                    {w.asset_title}: upload removed after publish. Normal.
+                  </span>
                 </div>
               ))}
             </div>
@@ -444,91 +427,78 @@ export function DatabaseManager({
         </div>
       </div>
 
-      {/* Section 2: Jobs Registry & Control Table */}
-      <div className="card-architectural p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-architectural-subtle pb-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-text-secondary" />
-              <h3 className="text-sm font-semibold tracking-display text-white">
-                Job Registry ({jobs.length})
-              </h3>
-            </div>
-            <p className="mt-0.5 text-xs text-text-secondary">
-              All pipeline executions stored in SQLite `processing_jobs`.
-            </p>
-          </div>
-
+      <div className="rounded-xl border border-[#222222] bg-[#181818] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-sans text-[15px] font-semibold text-white">
+            Jobs ({jobs.length})
+          </h3>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleResetRunningJobs}
               disabled={!!actionLoading || !jobs.some((j) => j.status === "RUNNING")}
-              className="flex items-center gap-1.5 rounded border border-status-active-border/50 bg-status-active-bg/30 px-3 py-1.5 font-mono text-xs text-status-active-light transition-colors hover:bg-status-active-bg"
-              title="Force-stops stuck running jobs"
+              className="sr-focusable flex h-9 items-center rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
             >
-              <Zap className="h-3 w-3" />
-              <span>Reset Stuck Jobs</span>
+              <span>Reset stuck</span>
             </button>
             <button
               type="button"
               onClick={handleDeleteFailedJobs}
               disabled={!!actionLoading || !jobs.some((j) => j.status === "FAILED" || j.status === "CANCELLED")}
-              className="flex items-center gap-1.5 rounded border border-architectural-subtle bg-surface px-3 py-1.5 font-mono text-xs text-text-secondary transition-colors hover:border-architectural hover:text-white"
+              className="sr-focusable flex h-9 items-center rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
             >
-              <Trash2 className="h-3 w-3" />
-              <span>Clear Failed</span>
+              <span>Clear failed</span>
             </button>
           </div>
         </div>
 
         <div className="mt-4 overflow-x-auto">
-          {jobs.length === 0 ? (
-            <div className="p-4 text-center font-mono text-xs text-text-tertiary">
-              No jobs registered in database.
+          {loading ? (
+            <SkeletonTable rows={5} label="Loading jobs" />
+          ) : jobs.length === 0 ? (
+            <div className="p-4 text-center font-sans text-xs text-[#888888]">
+              No jobs.
             </div>
           ) : (
-            <table className="w-full text-left font-mono text-xs">
+            <table className="w-full min-w-[720px] text-left font-sans text-[13px]">
               <thead>
-                <tr className="border-b border-architectural-subtle text-text-tertiary">
-                  <th className="pb-2 font-medium">JOB ID</th>
-                  <th className="pb-2 font-medium">TITLE</th>
-                  <th className="pb-2 font-medium">STAGE</th>
-                  <th className="pb-2 font-medium">STATUS</th>
-                  <th className="pb-2 font-medium">PROGRESS</th>
-                  <th className="pb-2 text-right font-medium">ACTIONS</th>
+                <tr className="h-9 border-b border-[#222222] font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                  <th className="px-4 font-medium">ID</th>
+                  <th className="px-4 font-medium">Title</th>
+                  <th className="px-4 font-medium">Stage</th>
+                  <th className="px-4 font-medium">Status</th>
+                  <th className="px-4 font-medium">Progress</th>
+                  <th className="px-4 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-architectural-subtle/40">
+              <tbody>
                 {jobs.map((j) => (
-                  <tr key={j.id} className="hover:bg-surface/50">
-                    <td className="py-2.5 text-text-secondary">{j.id.slice(0, 8)}…</td>
-                    <td className="py-2.5 font-sans font-medium text-white">{j.asset_title}</td>
-                    <td className="py-2.5 text-text-tertiary">{j.current_stage}</td>
-                    <td className="py-2.5">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
-                          j.status === "COMPLETED"
-                            ? "border border-status-completed-border bg-status-completed-bg text-status-completed-light"
-                            : j.status === "RUNNING"
-                            ? "border border-status-active-border bg-status-active-bg text-status-active-light"
-                            : j.status === "FAILED"
-                            ? "border border-status-failed-border bg-status-failed-bg text-status-failed-light"
-                            : "border border-architectural-subtle bg-surface text-text-secondary"
-                        }`}
-                      >
-                        {j.status}
-                      </span>
+                  <tr key={j.id} className="h-11 border-b border-[#1A1A1A] transition-colors duration-150 ease-out last:border-0 hover:bg-[#222222]/40">
+                    <td className="terminal px-4 text-xs text-[#A8A8A8]">{j.id.slice(0, 8)}…</td>
+                    <td className="px-4 font-sans text-[13px] font-medium text-white">{j.asset_title}</td>
+                    <td className="tnum px-4 font-sans text-xs text-[#A8A8A8]">{j.current_stage}</td>
+                    <td className="px-4">
+                      <StatusPill status={j.status} />
                     </td>
-                    <td className="py-2.5 tabular-nums text-text-secondary">
-                      {(j.progress_percent ?? 0).toFixed(1)}%
+                    <td className="px-4">
+                      <div className="flex items-center gap-2">
+                        <div className="h-1.5 w-20 overflow-hidden rounded bg-[#222222]">
+                          <div
+                            className="h-full origin-left bg-white transition-transform duration-150 ease-linear"
+                            style={{ transform: `scaleX(${Math.min(100, Math.max(0, j.progress_percent ?? 0)) / 100})` }}
+                          />
+                        </div>
+                        <span className="tnum font-sans text-[11px] text-[#A8A8A8]">
+                          {(j.progress_percent ?? 0).toFixed(0)}%
+                        </span>
+                      </div>
                     </td>
-                    <td className="py-2.5 text-right">
+                    <td className="px-4 text-right">
                       <button
                         type="button"
                         onClick={() => handleDeleteJob(j.id, j.asset_title)}
                         disabled={!!actionLoading}
-                        className="rounded border border-architectural-subtle/50 px-2 py-1 text-[10px] text-text-tertiary hover:border-status-failed-border hover:text-status-failed-light"
+                        className="sr-focusable rounded-md px-2 py-1 font-sans text-[11px] text-[#888888] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10 hover:text-[#FF5C5C] disabled:opacity-40"
                       >
                         Delete
                       </button>
@@ -541,167 +511,161 @@ export function DatabaseManager({
         </div>
       </div>
 
-      {/* Section 3: Asset Registry Table */}
-      <div className="card-architectural p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-architectural-subtle pb-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <HardDrive className="h-4 w-4 text-text-secondary" />
-              <h3 className="text-sm font-semibold tracking-display text-white">
-                Asset Records ({assets.length})
-              </h3>
-            </div>
-            <p className="mt-0.5 text-xs text-text-secondary">
-              Master film assets registered in `assets` and `asset_versions`.
-            </p>
-          </div>
+      <div className="rounded-xl border border-[#222222] bg-[#181818] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-sans text-[15px] font-semibold text-white">
+            Titles ({assets.length})
+          </h3>
         </div>
 
-        <div className="mt-4 space-y-3">
-          {assets.length === 0 ? (
-            <div className="p-4 text-center font-mono text-xs text-text-tertiary">
-              No assets in database.
+        <div className="mt-4 overflow-x-auto">
+          {loading ? (
+            <SkeletonTable rows={4} label="Loading titles" />
+          ) : assets.length === 0 ? (
+            <div className="p-4 text-center font-sans text-xs text-[#888888]">
+              No titles.
             </div>
           ) : (
-            assets.map((a) => (
-              <div
-                key={a.id}
-                className="flex flex-wrap items-center justify-between gap-4 rounded border border-architectural-subtle bg-surface p-4"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-sans text-sm font-semibold text-white">{a.title}</span>
-                    <span className="rounded border border-architectural-subtle bg-obsidian px-1.5 py-0.2 font-mono text-[9px] uppercase text-text-tertiary">
-                      {a.state}
-                    </span>
-                    {a.versions.length > 0 && a.versions.every((v) => v.healthy ?? v.published_exists) && (
-                      <span className="rounded border border-status-completed-border bg-status-completed-bg px-1.5 py-0.2 font-mono text-[9px] uppercase text-status-completed-light">
-                        Plays OK
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1 font-mono text-xs text-text-tertiary">
-                    ID: {a.id} • Versions: {a.versions.length} • Size on Disk: {formatBytes(a.estimated_size_bytes)}
-                  </div>
-                  {(a.published_bytes != null || a.extras_bytes != null || a.staging_area_bytes != null) && (
-                    <div className="mt-0.5 font-mono text-[10px] text-text-tertiary">
-                      Published: {formatBytes(a.published_bytes ?? 0)}
-                      {" • "}Artwork & extras: {formatBytes(a.extras_bytes ?? 0)}
+            <table className="w-full min-w-[760px] text-left font-sans text-[13px]">
+              <thead>
+                <tr className="h-9 border-b border-[#222222] font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                  <th className="px-4 font-medium">Title</th>
+                  <th className="px-4 font-medium">State</th>
+                  <th className="px-4 font-medium">Versions</th>
+                  <th className="px-4 font-medium">Storage</th>
+                  <th className="px-4 font-medium">Size</th>
+                  <th className="px-4 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {assets.map((a) => (
+                  <tr key={a.id} className="h-14 border-b border-[#1A1A1A] transition-colors duration-150 ease-out last:border-0 hover:bg-[#222222]/40">
+                    <td className="px-4">
+                      <p className="font-sans text-[13px] font-medium text-white">{a.title}</p>
+                      <p className="terminal text-[10px] text-[#888888]">{a.id.slice(0, 8)}…</p>
+                    </td>
+                    <td className="px-4">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded bg-[#222222] px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-[#A8A8A8]">
+                          {a.state}
+                        </span>
+                        {a.versions.length > 0 && a.versions.every((v) => v.healthy ?? v.published_exists) && (
+                          <span className="rounded bg-[#33D17A]/10 px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-[#33D17A]">
+                            OK
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="tnum px-4 font-sans text-xs text-[#A8A8A8]">{a.versions.length}</td>
+                    <td className="tnum px-4 font-sans text-[11px] leading-relaxed text-[#888888]">
+                      {formatBytes(a.published_bytes ?? 0)} · {formatBytes(a.extras_bytes ?? 0)}
                       {(a.staging_area_bytes ?? 0) > 0 && (
-                        <span>{" • "}Upload staging: {formatBytes(a.staging_area_bytes ?? 0)}</span>
+                        <span> · {formatBytes(a.staging_area_bytes ?? 0)}</span>
                       )}
-                    </div>
-                  )}
-                  {a.versions.some((v) => v.source_size_bytes != null && v.source_size_bytes > 0 && !v.source_exists) && (
-                    <div className="mt-0.5 font-mono text-[10px] text-text-tertiary">
-                      Original upload ({formatBytes(Math.max(...a.versions.map((v) => v.source_size_bytes ?? 0)))}) reclaimed after publishing — normal.
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handlePurgeAsset(a.id, a.title)}
-                  disabled={!!actionLoading}
-                  className="flex items-center gap-1.5 rounded border border-status-failed-border/60 bg-status-failed-bg/30 px-3 py-1.5 font-mono text-xs text-status-failed-light transition-colors hover:bg-status-failed-bg"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span>Purge Asset & Files</span>
-                </button>
-              </div>
-            ))
+                    </td>
+                    <td className="tnum px-4 font-sans text-xs text-[#A8A8A8]">{formatBytes(a.estimated_size_bytes)}</td>
+                    <td className="px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handlePurgeAsset(a.id, a.title)}
+                        disabled={!!actionLoading}
+                        className="sr-focusable h-8 rounded-md border border-[#FF4D4D]/40 px-2.5 font-sans text-xs font-medium text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10 disabled:opacity-40"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
         </div>
       </div>
 
-      {/* Section 4: SQLite Database Maintenance Suite */}
-      <div className="card-architectural p-5">
-        <div className="border-b border-architectural-subtle pb-3">
-          <h3 className="text-sm font-semibold tracking-display text-white">
-            SQLite Maintenance & Storage Optimization
-          </h3>
-          <p className="mt-0.5 text-xs text-text-secondary">
-            Low-level SQLite database operations and log truncation.
-          </p>
-        </div>
+      <div className="rounded-xl border border-[#FF4D4D]/40 bg-[#181818] p-5">
+        <h3 className="font-sans text-[15px] font-semibold text-white">
+          Maintenance
+        </h3>
+        <p className="mt-0.5 font-sans text-xs text-[#A8A8A8]">
+          Low-level SQLite ops. Irreversible actions ask first.
+        </p>
 
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded border border-architectural-subtle bg-surface p-4 flex flex-col justify-between">
+          <div className="flex flex-col justify-between rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
             <div>
-              <div className="font-semibold text-xs text-white">Reclaim Space (VACUUM)</div>
-              <p className="mt-1 text-[11px] text-text-secondary">
-                Rebuilds database file, defragmenting pages and shrinking `cinema.db` on disk.
+              <p className="font-sans text-xs font-semibold text-white">Vacuum</p>
+              <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
+                Reclaim space.
               </p>
             </div>
             <button
               type="button"
               onClick={handleVacuum}
               disabled={!!actionLoading}
-              className="mt-4 rounded border border-architectural-subtle bg-obsidian py-1.5 font-mono text-xs text-text-secondary transition-colors hover:border-architectural hover:text-white"
+              className="sr-focusable mt-4 h-9 w-full rounded-md border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
             >
-              Run VACUUM
+              Run
             </button>
           </div>
 
-          <div className="rounded border border-architectural-subtle bg-surface p-4 flex flex-col justify-between">
+          <div className="flex flex-col justify-between rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
             <div>
-              <div className="font-semibold text-xs text-white">Integrity Verification</div>
-              <p className="mt-1 text-[11px] text-text-secondary">
-                Executes `PRAGMA integrity_check` to verify B-trees, index consistency, and corruption.
+              <p className="font-sans text-xs font-semibold text-white">Integrity</p>
+              <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
+                Check for corruption.
               </p>
             </div>
             <button
               type="button"
               onClick={handleIntegrityCheck}
               disabled={!!actionLoading}
-              className="mt-4 rounded border border-architectural-subtle bg-obsidian py-1.5 font-mono text-xs text-text-secondary transition-colors hover:border-architectural hover:text-white"
+              className="sr-focusable mt-4 h-9 w-full rounded-md border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
             >
-              Check Integrity
+              Check
             </button>
           </div>
 
-          <div className="rounded border border-architectural-subtle bg-surface p-4 flex flex-col justify-between">
+          <div className="flex flex-col justify-between rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
             <div>
-              <div className="font-semibold text-xs text-white">Truncate Logs</div>
-              <p className="mt-1 text-[11px] text-text-secondary">
-                Deletes all {stats?.counts.logs.toLocaleString() ?? "0"} historical telemetry lines from `job_logs`.
+              <p className="font-sans text-xs font-semibold text-white">Logs</p>
+              <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
+                Delete log history.
               </p>
             </div>
             <button
               type="button"
               onClick={handleClearLogs}
               disabled={!!actionLoading}
-              className="mt-4 rounded border border-architectural-subtle bg-obsidian py-1.5 font-mono text-xs text-text-secondary transition-colors hover:border-architectural hover:text-white"
+              className="sr-focusable mt-4 h-9 w-full rounded-md border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
             >
-              Clear Logs Table
+              Clear
             </button>
           </div>
 
-          <div className="rounded border border-status-failed-border/40 bg-status-failed-bg/20 p-4 flex flex-col justify-between">
+          <div className="flex flex-col justify-between rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
             <div>
-              <div className="font-semibold text-xs text-status-failed-light">Nuclear Database Reset</div>
-              <p className="mt-1 text-[11px] text-text-secondary">
-                Clears all assets, versions, jobs, and stages while preserving schema.
+              <p className="font-sans text-xs font-semibold text-white">Reset database</p>
+              <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
+                Delete all titles and jobs.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setShowResetConfirm(true)}
-              className="mt-4 rounded border border-status-failed-border bg-status-failed-bg py-1.5 font-mono text-xs font-semibold text-status-failed-light transition-colors hover:bg-status-failed/30"
+              className="sr-focusable mt-4 h-9 w-full rounded-md bg-[#FF4D4D] font-sans text-[13px] font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#D43D3D]"
             >
-              Reset Database
+              Reset…
             </button>
           </div>
         </div>
       </div>
 
-      {/* CUSTOM STUDIO-GRADE CONFIRMATION MODALS */}
       <ConfirmationModal
         isOpen={showCleanOrphansConfirm}
-        title={`Clean ${orphans.length} Orphaned Record${orphans.length === 1 ? "" : "s"}`}
-        description="This removes only the broken database rows listed above — records whose playable or processing files are genuinely gone from disk. Titles that still play are never flagged and are never touched by this cleanup."
+        title={`Clean ${orphans.length} ${orphans.length === 1 ? "record" : "records"}?`}
+        description="Removes broken records only. Playable titles are not touched."
         details={orphans.map((o) => `${o.asset_title} (v${o.version_number})`).join("\n") || undefined}
-        confirmLabel="Clean Broken Records"
+        confirmLabel="Clean"
         variant="danger"
         isLoading={!!actionLoading}
         onConfirm={executeCleanOrphans}
@@ -710,10 +674,10 @@ export function DatabaseManager({
 
       <ConfirmationModal
         isOpen={!!cleanTarget}
-        title={`Clean Orphan Record: ${cleanTarget?.title ?? ""}`}
-        description={`Remove the broken "${cleanTarget?.title}" database record whose files are gone from disk? Only stale database rows are deleted — playable titles are never affected, and no movie files are touched because the files are already gone.`}
+        title="Clean record?"
+        description={`Remove the broken "${cleanTarget?.title}" record? Playable titles are not touched.`}
         details={cleanTarget ? `Asset ID: ${cleanTarget.id}` : undefined}
-        confirmLabel="Clean Record"
+        confirmLabel="Clean"
         variant="danger"
         isLoading={!!actionLoading}
         onConfirm={executeCleanSingleOrphan}
@@ -722,10 +686,10 @@ export function DatabaseManager({
 
       <ConfirmationModal
         isOpen={!!purgeTarget}
-        title={`Purge Asset: ${purgeTarget?.title ?? ""}`}
-        description={`Are you sure you want to permanently delete "${purgeTarget?.title}"? All multi-bitrate HLS/DASH renditions, audio stems, thumbnails, and SQLite database entries will be erased from disk.`}
+        title={purgeTarget ? `Delete "${purgeTarget.title}"?` : "Delete title?"}
+        description={purgeTarget ? `Deletes all files and records for "${purgeTarget.title}".` : "Deletes all files and records."}
         details={purgeTarget ? `Asset ID: ${purgeTarget.id}` : undefined}
-        confirmLabel="Permanently Delete"
+        confirmLabel="Delete"
         variant="danger"
         isLoading={!!actionLoading}
         onConfirm={executePurgeAsset}
@@ -734,12 +698,12 @@ export function DatabaseManager({
 
       <ConfirmationModal
         isOpen={showResetConfirm}
-        title="Nuclear Database Reset"
-        description="This will completely wipe all assets, versions, jobs, stages, and logs from the SQLite database. All database entries will be erased while preserving the database schema. This action is irreversible."
-        confirmLabel="Wipe & Reset Database"
+        title="Reset database?"
+        description="Deletes all titles, jobs, and logs. Cannot be undone."
+        confirmLabel="Reset"
         variant="danger"
         isLoading={!!actionLoading}
-        onConfirm={handleNuclearReset}
+        onConfirm={handleReset}
         onCancel={() => setShowResetConfirm(false)}
       />
     </div>

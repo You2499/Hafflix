@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Clapperboard, Loader2, X } from "lucide-react";
+import { CheckRow } from "@/components/primitives/CheckRow";
 
 interface TmdbWizardProps {
   assetId: string;
@@ -44,7 +45,7 @@ const SECTIONS = [
   { id: "synopsis", label: "Synopsis", hint: "Overview text" },
   { id: "cast", label: "Cast", hint: "Top billed with headshots" },
   { id: "poster", label: "Poster", hint: "Replaces cover art" },
-  { id: "backdrop", label: "Backdrop", hint: "Cinematic still" },
+  { id: "backdrop", label: "Backdrop", hint: "Background" },
 ] as const;
 
 /** TMDB import wizard (Metadata tab only): find → preview → choose → import. */
@@ -197,13 +198,13 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
     <dialog
       ref={dialogRef}
       aria-labelledby="hx-tmdb-title"
-      className="open:animate-sr-dialog m-auto w-full max-w-[720px] rounded-2xl border border-white/10 bg-[#0B0B0C] text-white shadow-[0_32px_96px_rgba(0,0,0,0.85)] backdrop:bg-black/[0.72]"
+      className="open:animate-sr-dialog m-auto w-full max-w-[720px] rounded-2xl border border-[#222222] bg-[#181818] text-white backdrop:bg-black/70"
     >
       <div className="flex max-h-[86vh] flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[#222222] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <Clapperboard className="h-4 w-4 text-[#E50914]" aria-hidden="true" />
-            <h2 id="hx-tmdb-title" className="text-base font-bold tracking-tight">
+            <Clapperboard className="h-4 w-4 text-white" aria-hidden="true" />
+            <h2 id="hx-tmdb-title" className="font-sans text-[15px] font-semibold text-white">
               Import from TMDB
             </h2>
           </div>
@@ -211,7 +212,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
             type="button"
             onClick={onClose}
             aria-label="Close TMDB import"
-            className="sr-focusable flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
+            className="sr-focusable flex h-8 w-8 items-center justify-center rounded-full text-[#A8A8A8] transition-colors duration-150 ease-out hover:bg-[#222222] hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -219,7 +220,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
 
         <div className="space-y-4 overflow-y-auto p-5">
           {error && (
-            <p className="rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs text-red-300">{error}</p>
+            <p className="rounded-md border border-[#FF4D4D]/40 bg-[#FF4D4D]/10 px-3 py-2 font-sans text-xs text-white">{error}</p>
           )}
 
           <div className="flex gap-2">
@@ -232,7 +233,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
               }}
               placeholder="Movie title"
               aria-label="Movie title to search"
-              className="h-10 flex-1 rounded-lg border border-white/[0.12] bg-white/[0.06] px-3 text-sm text-white placeholder:text-white/35"
+              className="h-10 flex-1 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666]"
             />
             <input
               type="text"
@@ -241,15 +242,15 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
               onChange={(e) => setYear(e.target.value.replace(/\D/g, "").slice(0, 4))}
               placeholder="Year"
               aria-label="Release year"
-              className="h-10 w-20 rounded-lg border border-white/[0.12] bg-white/[0.06] px-3 font-mono text-sm text-white placeholder:text-white/35"
+              className="h-10 w-20 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans tnum text-[13px] text-white placeholder:text-[#666666]"
             />
             <button
               type="button"
               disabled={busy === "search" || !query.trim()}
               onClick={() => void handleSearch()}
-              className="sr-focusable flex h-10 items-center gap-2 rounded-lg bg-white px-4 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+              className="sr-focusable flex h-10 items-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
             >
-              {busy === "search" && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              {busy === "search" && <Loader2 className="h-3.5 w-3.5" aria-hidden="true" />}
               Find
             </button>
           </div>
@@ -263,34 +264,34 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
                   role="radio"
                   aria-checked={selectedId === hit.tmdb_id}
                   onClick={() => void handlePreview(hit.tmdb_id)}
-                  className={`sr-focusable flex w-full items-center gap-3 rounded-xl border p-3 text-left transition ${
+                  className={`sr-focusable flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors duration-150 ease-out ${
                     selectedId === hit.tmdb_id
-                      ? "border-[#E50914]/60 bg-[#E50914]/[.07]"
-                      : "border-white/[0.08] bg-white/[0.02] hover:border-white/25"
+                      ? "border-white bg-white/5"
+                      : "border-[#222222] bg-[#0F0F0F] hover:border-[#333333]"
                   }`}
                 >
                   {hit.poster_preview_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={hit.poster_preview_url} alt="" className="h-20 w-[53px] shrink-0 rounded-md object-cover" loading="lazy" />
                   ) : (
-                    <div className="flex h-20 w-[53px] shrink-0 items-center justify-center rounded-md bg-white/[0.06] font-mono text-[10px] text-white/40">
+                    <div className="flex h-20 w-[53px] shrink-0 items-center justify-center rounded-md bg-[#222222] font-sans tnum text-[10px] text-white/45">
                       No art
                     </div>
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-bold text-white">
                       {hit.title}
-                      {hit.release_date ? <span className="ml-2 font-mono text-xs font-normal text-white/50">{hit.release_date.slice(0, 4)}</span> : null}
+                      {hit.release_date ? <span className="ml-2 font-sans tnum text-xs font-normal text-white/60">{hit.release_date.slice(0, 4)}</span> : null}
                     </span>
                     <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-white/60">{hit.overview || "No synopsis."}</span>
                     {hit.vote_average > 0 && (
-                      <span className="mt-1 block font-mono text-[11px] text-[#E50914]">
-                        ★ {hit.vote_average.toFixed(1)} · {hit.vote_count} votes
+                      <span className="tnum mt-1 block font-sans text-[11px] text-white">
+                        {hit.vote_average.toFixed(1)} · {hit.vote_count} votes
                       </span>
                     )}
                   </span>
                   {busy === "preview" && selectedId === hit.tmdb_id && (
-                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-white/60" aria-hidden="true" />
+                    <Loader2 className="h-4 w-4 shrink-0 text-white/60" aria-hidden="true" />
                   )}
                 </button>
               ))}
@@ -298,8 +299,8 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
           )}
 
           {preview && selectedId != null && (
-            <p className="rounded-lg border border-[#E50914]/30 bg-[#E50914]/[.05] px-3 py-2 text-xs text-[#E50914]">
-              Previewing selection below — pick sections and import inside.
+            <p className="rounded-md border border-[#222222] bg-[#0F0F0F] px-3 py-2 font-sans text-xs text-[#A8A8A8]">
+              Choose sections, then import.
             </p>
           )}
         </div>
@@ -309,39 +310,39 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
       <dialog
         ref={previewDialogRef}
         aria-labelledby="hx-tmdb-preview-title"
-        className="open:animate-sr-dialog m-auto w-full max-w-[640px] rounded-2xl border border-white/10 bg-[#0B0B0C] text-white shadow-[0_32px_96px_rgba(0,0,0,0.85)] backdrop:bg-black/[0.8]"
+        className="open:animate-sr-dialog m-auto w-full max-w-[640px] rounded-2xl border border-[#222222] bg-[#181818] text-white backdrop:bg-black/70"
       >
         <div className="max-h-[84vh] space-y-3 overflow-y-auto p-5">
           <div className="flex items-center justify-between">
-            <h3 id="hx-tmdb-preview-title" className="text-base font-extrabold tracking-tight">
+            <h3 id="hx-tmdb-preview-title" className="font-sans text-[15px] font-semibold text-white">
               {preview?.title ?? "Preview"}
             </h3>
             <button
               type="button"
               onClick={() => setPreviewOpen(false)}
               aria-label="Back to results"
-              className="sr-focusable flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
+              className="sr-focusable flex h-8 w-8 items-center justify-center rounded-full text-[#A8A8A8] transition-colors duration-150 ease-out hover:bg-[#222222] hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
           {busy === "preview" && !preview ? (
-            <p className="flex items-center gap-2 text-sm text-white/60">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              Loading preview…
+            <p className="flex items-center gap-2 font-sans text-sm text-white/60">
+              <Loader2 className="h-4 w-4" aria-hidden="true" />
+              Loading…
             </p>
           ) : preview ? (
             <>
               <div>
-                {preview.tagline && <p className="text-[13px] italic text-white/55">{preview.tagline}</p>}
-                <p className="mt-1 font-mono text-xs tabular-nums text-white/50">
+                {preview.tagline && <p className="text-[13px] italic text-white/60">{preview.tagline}</p>}
+                <p className="mt-1 font-sans tnum text-xs tabular-nums text-white/60">
                   {[preview.release_date?.slice(0, 4), preview.runtime_min ? `${preview.runtime_min} min` : null, preview.genres.join(" · ")].filter(Boolean).join(" · ")}
                 </p>
                 <p className="mt-2 line-clamp-3 text-[13px] leading-relaxed text-white/70">{preview.overview}</p>
               </div>
               {preview.cast.length > 0 && (
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45">Top cast</p>
+                  <p className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-white/45">Cast</p>
                   <div className="scrollbar-none mt-2 flex gap-2.5 overflow-x-auto pb-1">
                     {preview.cast.slice(0, 8).map((member) => (
                       <div key={`${member.name}-${member.order}`} className="w-[68px] shrink-0 text-center">
@@ -349,50 +350,45 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={member.profile_preview_url} alt="" loading="lazy" className="h-[68px] w-[68px] rounded-full object-cover" />
                         ) : (
-                          <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-white/[0.07] font-mono text-sm text-white/40" aria-hidden="true">
+                          <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#222222] font-sans tnum text-sm text-white/45" aria-hidden="true">
                             {member.name.charAt(0)}
                           </div>
                         )}
                         <p className="mt-1 truncate text-[11px] font-semibold text-white">{member.name}</p>
-                        <p className="truncate text-[10px] text-white/50">{member.character}</p>
+                        <p className="truncate text-[10px] text-white/60">{member.character}</p>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
-              <div className="space-y-1.5 border-t border-white/[0.08] pt-3">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45">Import sections</p>
+              <div className="space-y-1.5 border-t border-[#222222] pt-3">
+                <p className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-white/45">Import sections</p>
                 {SECTIONS.map((section) => (
-                  <label key={section.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 transition hover:bg-white/[0.04]">
-                    <input
-                      type="checkbox"
-                      checked={!!checked[section.id]}
-                      onChange={() => toggle(section.id)}
-                      className="h-4 w-4 shrink-0 accent-[#E50914]"
-                    />
-                    <span className="flex-1">
-                      <span className="block text-[13px] font-semibold text-white">{section.label}</span>
-                      <span className="block text-[11px] text-white/45">{section.hint}</span>
-                    </span>
-                  </label>
+                  <CheckRow
+                    key={section.id}
+                    checked={!!checked[section.id]}
+                    onToggle={() => toggle(section.id)}
+                    title={section.label}
+                    desc={section.hint}
+                  />
                 ))}
               </div>
               <button
                 type="button"
                 disabled={busy === "import" || selectedId == null}
                 onClick={() => void handleImport()}
-                className="sr-focusable flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-white text-[15px] font-bold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+                className="sr-focusable flex h-10 w-full items-center justify-center gap-2 rounded-md bg-white font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
               >
-                {busy === "import" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                Import selected
+                {busy === "import" && <Loader2 className="h-4 w-4" aria-hidden="true" />}
+                Import
               </button>
               {result && (
-                <div className="rounded-lg border border-white/[0.08] bg-white/[0.03] p-3 text-xs">
-                  <p className="font-semibold text-emerald-300">
+                <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3 text-xs">
+                  <p className="font-sans font-semibold text-[#33D17A]">
                     Applied: {result.applied.length > 0 ? result.applied.join(", ") : "nothing"}
                   </p>
                   {result.warnings.map((warning) => (
-                    <p key={warning} className="mt-1 text-amber-200/90">{warning}</p>
+                    <p key={warning} className="mt-1 font-sans text-[#F59E0B]">{warning}</p>
                   ))}
                 </div>
               )}

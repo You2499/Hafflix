@@ -1,15 +1,15 @@
 "use client";
 
 import React, { useEffect } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Play, Star, X } from "lucide-react";
+import { Check, Star, X } from "lucide-react";
 import type { LibraryAsset } from "@/types/v3";
 import { useCapability } from "@/lib/capability";
 import { viewerDuration } from "@/lib/catalog-selectors";
 import { hrefForWatch } from "@/lib/watch-handoff";
 import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
+import { ActionButton } from "../primitives/ActionButton";
 import { DialogShell } from "../primitives/DialogShell";
 import { HeroArt } from "./HeroArt";
 import { FactRow, ModalChip, ModalClose, StaticBlock } from "./ModalBits";
@@ -34,7 +34,6 @@ function tierShort(quality: LibraryAsset["quality"]): string | null {
 function DeviceCapabilities() {
   const { capability, probing } = useCapability();
   if (probing || !capability) return null;
-  // Verified decode proofs, not MIME strings — same source the player uses.
   const rows: Array<{ label: string; ok: boolean | null; note?: string }> = [
     {
       label: "4K Ultra HD",
@@ -62,31 +61,31 @@ function DeviceCapabilities() {
   ];
   return (
     <div>
-      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45">
-        On this browser
+      <p className="font-sans text-caption-uppercase uppercase text-white/45">
+        This browser
       </p>
       <ul className="mt-1.5 space-y-1">
         {rows.map((row) => (
           <li
             key={row.label}
-            className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-[#D4D4D4]"
+            className="tnum flex items-center gap-1.5 font-sans text-[11px] text-[#D4D4D4]"
           >
             {row.ok == null ? (
-              <span className="h-3 w-3 rounded-full bg-white/20" aria-label="unknown" />
+              <span className="h-3 w-3 rounded-full bg-[#333333]" aria-label="unknown" />
             ) : row.ok ? (
-              <Check className="h-3 w-3 text-emerald-400" aria-label="supported" />
+              <Check className="h-3 w-3 text-[#33D17A]" aria-label="supported" />
             ) : (
-              <X className="h-3 w-3 text-white/30" aria-label="unsupported" />
+              <X className="h-3 w-3 text-[#666666]" aria-label="unsupported" />
             )}
-            <span className={row.ok === false ? "text-white/40" : undefined}>{row.label}</span>
+            <span className={row.ok === false ? "text-white/45" : undefined}>{row.label}</span>
             {row.note && row.ok === false ? (
-              <span className="text-white/40">· {row.note}</span>
+              <span className="text-white/45">· {row.note}</span>
             ) : null}
           </li>
         ))}
       </ul>
       {capability.qualified === false ? (
-        <p className="mt-1.5 font-mono text-[11px] text-amber-300">Probes incomplete — playing safe SDR.</p>
+        <p className="tnum mt-1.5 font-sans text-[11px] text-[#F59E0B]">Probes incomplete. Playing SDR.</p>
       ) : null}
     </div>
   );
@@ -101,7 +100,6 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
     }
   }, [isOpen, asset]);
 
-  // Hook order stays stable across open/close.
   const { capability, probing: capabilityProbing } = useCapability();
 
   if (!isOpen) return null;
@@ -117,9 +115,9 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
           <div className="h-[400px] w-full shrink-0 bg-black">
             <StaticBlock className="h-full w-full" />
           </div>
-          <div className="px-8 pb-8 pt-6" aria-hidden="true">
+          <div className="px-6 pb-6 pt-6" aria-hidden="true">
             <StaticBlock className="h-[13px] w-2/5 rounded-md" />
-            <div className="mt-5 grid gap-8 sm:grid-cols-[minmax(0,1fr)_230px]">
+            <div className="mt-5 grid gap-6 sm:grid-cols-[minmax(0,1fr)_230px]">
               <div className="space-y-2">
                 <StaticBlock className="h-[15px] w-full rounded-md" />
                 <StaticBlock className="h-[15px] w-3/5 rounded-md" />
@@ -171,26 +169,26 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
           treatmentDisplay={asset.titleTreatmentDisplay}
         />
 
-        <div className="-mt-px px-8 pb-8 pt-6">
+        <div className="-mt-px bg-[#181818] px-6 pb-6 pt-6">
           <div>
-            <Link
+            <ActionButton
+              variant="play"
+              size="lg"
+              label={resumeLabel ?? "Play"}
+              ariaLabel={resumeLabel ? `${resumeLabel}, ${asset.title}` : `Play ${asset.title}`}
               href={hrefForWatch(asset.id)}
-              autoFocus
-              aria-label={resumeLabel ? `${resumeLabel}, ${asset.title}` : `Play ${asset.title}`}
+              onPress={onClose}
               onPointerDown={prewarm}
               onFocus={prewarm}
-              onClick={onClose}
-              className="sr-focusable inline-flex h-[52px] min-w-[180px] items-center justify-center gap-2.5 rounded-full bg-white px-[30px] text-[17px] font-bold text-black transition-colors duration-150 hover:bg-[#E8E8E8] active:bg-[#D4D4D4]"
-            >
-              <Play className="h-5 w-5 fill-black" aria-hidden="true" />
-              {resumeLabel ?? "Play"}
-            </Link>
+              autoFocus
+              leadingIcon="play"
+            />
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
-            {meta && <p className="font-mono text-[13px] tabular-nums text-[#D4D4D4]">{meta}</p>}
+            {meta && <p className="tnum font-sans text-[13px] text-[#D4D4D4]">{meta}</p>}
             {asset.voteAverage != null && Number.isFinite(asset.voteAverage) && (
-              <span className="inline-flex items-center gap-1 font-mono text-[13px] tabular-nums text-[#D4D4D4]">
+              <span className="tnum inline-flex items-center gap-1 font-sans text-[13px] text-[#D4D4D4]">
                 <Star className="h-3.5 w-3.5 fill-[#E50914] text-[#E50914]" aria-hidden="true" />
                 {asset.voteAverage.toFixed(1)}
               </span>
@@ -209,10 +207,10 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
             {audioLabel && <ModalChip>{audioLabel}</ModalChip>}
           </div>
 
-          <div className="mt-5 grid gap-8 sm:grid-cols-[minmax(0,1fr)_230px]">
+          <div className="mt-5 grid gap-6 sm:grid-cols-[minmax(0,1fr)_230px]">
             <div>
               {asset.synopsis && (
-                <p id="hx-details-desc" className="max-w-[62ch] text-[15px] leading-[1.6] text-[#D4D4D4]">
+                <p id="hx-details-desc" className="max-w-[62ch] font-sans text-[15px] leading-[1.6] text-[#D4D4D4]">
                   {asset.synopsis}
                 </p>
               )}
@@ -240,7 +238,7 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
           </div>
 
           {cast.length > 0 && (
-            <div className="mt-7">
+            <div className="mt-6">
               <div className="scrollbar-none mt-2.5 flex gap-3 overflow-x-auto pb-1">
                 {cast.map((member) => (
                   <div key={`${member.name}-${member.order}`} className="w-[64px] shrink-0 text-center">
@@ -254,12 +252,12 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
                         className="h-[64px] w-[64px] rounded-full object-cover"
                       />
                     ) : (
-                      <div className="flex h-[64px] w-[64px] items-center justify-center rounded-full bg-white/[0.07] font-mono text-lg text-white/40" aria-hidden="true">
+                      <div className="tnum flex h-[64px] w-[64px] items-center justify-center rounded-full bg-[#222222] font-sans text-lg text-white/45" aria-hidden="true">
                         {member.name.charAt(0)}
                       </div>
                     )}
-                    <p className="mt-1.5 truncate text-xs font-semibold text-white">{member.name}</p>
-                    {member.character && <p className="truncate text-[11px] text-white/50">{member.character}</p>}
+                    <p className="mt-1.5 truncate font-sans text-xs font-semibold text-white">{member.name}</p>
+                    {member.character && <p className="truncate font-sans text-[11px] text-white/60">{member.character}</p>}
                   </div>
                 ))}
               </div>

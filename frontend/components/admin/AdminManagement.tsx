@@ -2,32 +2,42 @@
 
 import React, { useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Film, HardDrive, Layers, Terminal, Cpu, Database, Image as ImageIcon } from "lucide-react";
 import { IngestPanel } from "./IngestPanel";
 import { LiveProcessingDashboard } from "./LiveProcessingDashboard";
 import { QueueManager } from "./QueueManager";
 import { LibraryManager } from "./LibraryManager";
 import { MetadataManager } from "./MetadataManager";
 import { DatabaseManager } from "./DatabaseManager";
-import { SystemStatusPanel } from "./SystemStatusPanel";
 import { useAdminOperations } from "@/hooks/useAdminOperations";
 
 export type AdminTab = "ingest" | "processing" | "queue" | "library" | "metadata" | "database" | "system";
 
+type VisibleTab = "ingest" | "processing" | "library" | "database";
+
+const TAB_HEADERS: Record<VisibleTab, { title: string; desc: string }> = {
+  ingest: { title: "Ingest", desc: "Drop a master file or point at data/input/." },
+  processing: { title: "Processing", desc: "Jobs waiting and running. Select a job to inspect stages, metrics, and logs." },
+  library: { title: "Library", desc: "Playable titles and artwork. Delete removes files." },
+  database: { title: "Database", desc: "Records, storage, and maintenance." },
+};
+
+function normalizeTab(raw: string | null): VisibleTab {
+  if (raw === "processing" || raw === "queue") return "processing";
+  if (raw === "library" || raw === "metadata") return "library";
+  if (raw === "database") return "database";
+  return "ingest";
+}
+
 export function AdminManagement() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const rawTab = searchParams.get("tab") as AdminTab | null;
+  const rawTab = searchParams.get("tab");
   const initialJobId = searchParams.get("jobId");
 
-  const activeTab: AdminTab =
-    rawTab && ["ingest", "processing", "queue", "library", "metadata", "database", "system"].includes(rawTab)
-      ? rawTab
-      : "ingest";
+  const activeTab = normalizeTab(rawTab);
 
   const ops = useAdminOperations();
 
-  // If jobId is present in URL, select it in ops
   const { selectedJobId, setSelectedJobId } = ops;
   useEffect(() => {
     if (initialJobId && initialJobId !== selectedJobId) {
@@ -35,136 +45,31 @@ export function AdminManagement() {
     }
   }, [initialJobId, selectedJobId, setSelectedJobId]);
 
-  const setActiveTab = (tab: AdminTab) => {
+  const setActiveTab = (tab: VisibleTab) => {
     const params = new URLSearchParams(searchParams.toString());
     params.set("tab", tab);
     router.push(`/admin?${params.toString()}`);
   };
 
-  const activeJobsCount = ops.jobs.filter(
-    (j) => j.status === "RUNNING" || j.status === "QUEUED"
-  ).length;
+  const header = TAB_HEADERS[activeTab];
 
   return (
-    <div className="space-y-6">
-      {/* Tab Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-architectural-subtle pb-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab("ingest")}
-            className={`flex items-center gap-2 rounded px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "ingest"
-                ? "bg-card text-white border border-architectural-subtle"
-                : "text-text-secondary hover:text-white hover:bg-card-hover"
-            }`}
-          >
-            <HardDrive className="h-3.5 w-3.5" />
-            <span>Ingest</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("processing")}
-            className={`flex items-center gap-2 rounded px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "processing"
-                ? "bg-card text-white border border-architectural-subtle"
-                : "text-text-secondary hover:text-white hover:bg-card-hover"
-            }`}
-          >
-            <Terminal className="h-3.5 w-3.5" />
-            <span>Live Processing</span>
-            {activeJobsCount > 0 && (
-              <span className="badge-active rounded px-1.5 py-0.2 font-mono text-[10px] font-semibold tabular-nums">
-                {activeJobsCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("queue")}
-            className={`flex items-center gap-2 rounded px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "queue"
-                ? "bg-card text-white border border-architectural-subtle"
-                : "text-text-secondary hover:text-white hover:bg-card-hover"
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5" />
-            <span>Queue</span>
-            {ops.jobs.length > 0 && (
-              <span className="rounded border border-architectural-subtle bg-surface px-1.5 py-0.2 font-mono text-[10px] text-text-tertiary tabular-nums">
-                {ops.jobs.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("library")}
-            className={`flex items-center gap-2 rounded px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "library"
-                ? "bg-card text-white border border-architectural-subtle"
-                : "text-text-secondary hover:text-white hover:bg-card-hover"
-            }`}
-          >
-            <Film className="h-3.5 w-3.5" />
-            <span>Library</span>
-            <span className="rounded border border-architectural-subtle bg-surface px-1.5 py-0.2 font-mono text-[10px] text-text-tertiary tabular-nums">
-              {ops.library.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("metadata")}
-            className={`flex items-center gap-2 rounded px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "metadata"
-                ? "bg-card text-white border border-architectural-subtle"
-                : "text-text-secondary hover:text-white hover:bg-card-hover"
-            }`}
-          >
-            <ImageIcon className="h-3.5 w-3.5" />
-            <span>Metadata</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("database")}
-            className={`flex items-center gap-2 rounded px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "database"
-                ? "bg-card text-white border border-architectural-subtle"
-                : "text-text-secondary hover:text-white hover:bg-card-hover"
-            }`}
-          >
-            <Database className="h-3.5 w-3.5" />
-            <span>Database</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("system")}
-            className={`flex items-center gap-2 rounded px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "system"
-                ? "bg-card text-white border border-architectural-subtle"
-                : "text-text-secondary hover:text-white hover:bg-card-hover"
-            }`}
-          >
-            <Cpu className="h-3.5 w-3.5" />
-            <span>System Telemetry</span>
-          </button>
-        </div>
-
-        {/* Global Connection & Status Badge */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 font-mono text-xs text-text-secondary">
-            <span className="h-2 w-2 rounded-full bg-status-completed" />
-            <span>Engine Online</span>
-          </div>
-        </div>
+    <div className="space-y-6 font-sans">
+      {/* Docked title block: sticky under the nav so the section title can
+          never slide beneath the tabs — the two move as one solid unit and
+          everything below disappears behind opaque canvas. */}
+      <div
+        className="sticky top-[96px] z-30 bg-[#0F0F0F] py-4 md:top-16"
+        style={{ backgroundColor: "#0F0F0F", isolation: "isolate" }}
+      >
+        <h1 className="font-sans text-[20px] font-semibold tracking-[-0.02em] text-white">
+          {header.title}
+        </h1>
+        <p className="mt-1 hidden max-w-[72ch] font-sans text-[13px] text-[#A8A8A8] sm:block">
+          {header.desc}
+        </p>
       </div>
 
-      {/* Tab Panels */}
       {activeTab === "ingest" && (
         <IngestPanel
           localFiles={ops.localFiles}
@@ -175,55 +80,56 @@ export function AdminManagement() {
           uploadProgress={ops.uploadProgress}
           uploadSpeed={ops.uploadSpeed}
           statusMessage={ops.statusMessage}
+          isLoading={ops.isLoading}
           onSwitchToProcessing={() => setActiveTab("processing")}
         />
       )}
 
       {activeTab === "processing" && (
-        <LiveProcessingDashboard
-          activeJob={ops.activeJob}
-          jobs={ops.jobs}
-          stages={ops.stages}
-          onSelectJob={ops.setSelectedJobId}
-          logs={ops.logs}
-          metrics={ops.metrics}
-          isStreamPaused={ops.isStreamPaused}
-          onTogglePause={ops.togglePauseStream}
-          onClearLogs={ops.clearLogs}
-          onCancelJob={ops.cancelJob}
-          onRetryJob={ops.retryJob}
-          onResumeJob={ops.resumeJob}
-        />
-      )}
-
-      {activeTab === "queue" && (
-        <QueueManager
-          jobs={ops.jobs}
-          onSelectJob={(id) => {
-            ops.setSelectedJobId(id);
-            setActiveTab("processing");
-          }}
-          onCancelJob={ops.cancelJob}
-          onRetryJob={ops.retryJob}
-          onResumeJob={ops.resumeJob}
-          onClearCompleted={ops.clearCompletedJobs}
-        />
+        <div className="space-y-6">
+          <QueueManager
+            jobs={ops.jobs}
+            isLoading={ops.isLoading}
+            onSelectJob={(id) => {
+              ops.setSelectedJobId(id);
+            }}
+            onCancelJob={ops.cancelJob}
+            onRetryJob={ops.retryJob}
+            onResumeJob={ops.resumeJob}
+            onClearCompleted={ops.clearCompletedJobs}
+          />
+          <LiveProcessingDashboard
+            isLoading={ops.isLoading}
+            activeJob={ops.activeJob}
+            jobs={ops.jobs}
+            stages={ops.stages}
+            onSelectJob={ops.setSelectedJobId}
+            logs={ops.logs}
+            metrics={ops.metrics}
+            isStreamPaused={ops.isStreamPaused}
+            onTogglePause={ops.togglePauseStream}
+            onClearLogs={ops.clearLogs}
+            onCancelJob={ops.cancelJob}
+            onRetryJob={ops.retryJob}
+            onResumeJob={ops.resumeJob}
+          />
+        </div>
       )}
 
       {activeTab === "library" && (
-        <LibraryManager
-          library={ops.library}
-          onDeleteMovie={ops.deleteMovie}
-        />
+        <div className="space-y-6">
+          <LibraryManager
+            library={ops.library}
+            isLoading={ops.isLoading}
+            onDeleteMovie={ops.deleteMovie}
+          />
+          <MetadataManager />
+        </div>
       )}
-
-      {activeTab === "metadata" && <MetadataManager />}
 
       {activeTab === "database" && (
         <DatabaseManager onDataChanged={ops.refreshData} />
       )}
-
-      {activeTab === "system" && <SystemStatusPanel />}
     </div>
   );
 }

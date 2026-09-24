@@ -22,7 +22,7 @@ export function CatalogGrid({
 }: CatalogGridProps) {
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 gap-x-5 gap-y-9 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-hidden="true">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-hidden="true">
         {Array.from({ length: 6 }).map((_, i) => (
           <TileSkeleton key={i} layout="wide" />
         ))}
@@ -30,7 +30,7 @@ export function CatalogGrid({
     );
   }
   return (
-    <div className="grid grid-cols-1 gap-x-5 gap-y-9 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {assets.map((asset, index) => (
         <PosterCard
           key={asset.id}

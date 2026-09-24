@@ -13,8 +13,7 @@ interface PreparationTileProps {
   onOpen: (job: ProcessingJobCard) => void;
 }
 
-/** Preparing tile: cover + treatment overlay (when cut) + gold pill,
- *  progress rule below exactly like continue-watching. Never shows Play. */
+/** Preparing tile: dimmed cover, static pill, progress below. Never shows Play. */
 export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps) {
   const percent = Math.max(0, Math.min(100, Math.floor(job.progressPercent)));
   const eta = etaLabel(job.etaSeconds, percent);
@@ -27,9 +26,9 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
         type="button"
         onClick={() => onOpen(job)}
         aria-label={`${job.title}, preparing, ${percent} percent, ${eta}`}
-        className="sr-focusable block w-full rounded-[14px] text-left"
+        className="sr-focusable block w-full rounded-xl text-left"
       >
-        <div className="relative aspect-video w-full overflow-hidden rounded-[14px] bg-[#101012] transition-all duration-200 ease-out group-hover:-translate-y-1.5 group-hover:scale-[1.04] group-hover:border-white/[0.16]">
+        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#181818]">
           <div className="absolute inset-0 brightness-[0.82] saturate-[0.55]">
             <TitleArtwork src={posterUrl} title={job.title} layout="wide" />
           </div>
@@ -47,12 +46,12 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
                 decoding="async"
                 onLoad={() => setTreatmentLoaded(true)}
                 onError={() => setTreatmentFailed(true)}
-                className={`w-full drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] transition-opacity duration-200 ${treatmentLoaded ? "opacity-100" : "opacity-0"}`}
+                className={`w-full transition-opacity duration-150 ease-out ${treatmentLoaded ? "opacity-100" : "opacity-0"}`}
               />
             </div>
           ) : null}
           <div className="absolute left-[10px] top-[10px] z-20">
-            <span className="flex h-[22px] items-center rounded-full border border-[#E50914] bg-[#E50914]/[.16] px-2.5 text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#E50914]">
+            <span className="flex h-[22px] items-center rounded-full border border-[#E50914] bg-[#E50914]/15 px-2.5 font-sans text-[10px] font-bold uppercase tracking-[0.08em] text-[#FF5C5C]">
               Preparing
             </span>
           </div>
@@ -84,20 +83,20 @@ export function UnavailableTile({ title, onOpen }: UnavailableTileProps) {
         type="button"
         onClick={onOpen}
         aria-label={`${title}, not available`}
-        className="sr-focusable block w-full rounded-[14px] text-left"
+        className="sr-focusable block w-full rounded-xl text-left"
       >
-        <div className="relative aspect-video w-full overflow-hidden rounded-[14px] bg-[#101012] brightness-[0.6]">
+        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#181818] brightness-[0.6]">
           <div className="flex h-full w-full items-center justify-center p-3 text-center" aria-hidden="true">
-            <span className="line-clamp-2 text-sm font-semibold text-white">{title}</span>
+            <span className="line-clamp-2 font-sans text-sm font-semibold text-white">{title}</span>
           </div>
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/[0.55]" />
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/55" />
           <div className="absolute left-[10px] top-[10px] z-20">
-            <span className="flex h-[22px] items-center rounded-full bg-white/10 px-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#A8A8A8]">
+            <span className="flex h-[22px] items-center rounded-full bg-[#222222] px-2.5 font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#A8A8A8]">
               Not available
             </span>
           </div>
           <div className="pointer-events-none absolute inset-x-[12px] bottom-[12px] z-10">
-            <h3 className="truncate text-[15px] font-semibold text-white">{title}</h3>
+            <h3 className="truncate font-sans text-[15px] font-semibold text-white">{title}</h3>
           </div>
         </div>
       </button>

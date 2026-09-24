@@ -5,6 +5,7 @@ import { Film, Upload, Check, AlertCircle, Sparkles, Image as ImageIcon, Link2, 
 import { TitleTreatmentStudio } from "./TitleTreatmentStudio";
 import { TmdbCurrentPanel } from "./TmdbCurrentPanel";
 import { TmdbWizard } from "./TmdbWizard";
+import { Dropdown } from "@/components/primitives/Dropdown";
 import { formatDuration } from "@/lib/formatters";
 
 interface AssetItem {
@@ -115,7 +116,7 @@ export function MetadataManager() {
     }
   }, [selectedAsset, previewImage, refreshTick]);
 
-  // Handle Cover Image Upload
+  // Handle Cover
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedAsset) return;
@@ -191,27 +192,27 @@ export function MetadataManager() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-architectural-subtle pb-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-xl font-semibold text-white tracking-tight">Studio Metadata & Artwork Console</h2>
+          <h2 className="font-sans text-[15px] font-semibold text-white">Metadata</h2>
           <p className="text-xs text-text-secondary mt-1">
-            Manage high-resolution cover artwork, theatrical titles, release years, and narrative overviews.
+            Edit titles, art, and descriptions.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void loadAssets()}
-            className="flex items-center gap-1.5 self-start rounded border border-architectural-subtle bg-surface px-3 py-1.5 text-xs text-text-secondary hover:text-white hover:border-architectural-hover transition-colors"
+            className="sr-focusable flex h-9 items-center gap-1.5 self-start rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>Refresh Titles</span>
+            <span>Refresh</span>
           </button>
           <button
             type="button"
             disabled={!selectedAsset}
             onClick={() => setTmdbOpen(true)}
-            className="flex items-center gap-1.5 self-start rounded border border-[#E50914]/40 bg-[#E50914]/[.07] px-3 py-1.5 text-xs font-medium text-[#E50914] transition hover:border-[#E50914]/70 disabled:opacity-50"
+            className="sr-focusable flex h-9 items-center gap-1.5 self-start rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
           >
             <Clapperboard className="h-3.5 w-3.5" />
             <span>Import from TMDB</span>
@@ -220,51 +221,57 @@ export function MetadataManager() {
       </div>
 
       {isLoading ? (
-        <div className="flex min-h-[300px] items-center justify-center font-mono text-xs text-text-tertiary">
-          Loading catalog assets…
+        <div role="status" aria-busy="true" aria-label="Loading metadata">
+          <p className="sr-only">Loading…</p>
+          <div aria-hidden="true" className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-5">
+              <div className="h-10 rounded-md bg-[#222222]" />
+              <div className="aspect-video rounded-xl border border-[#222222] bg-[#181818]" />
+            </div>
+            <div className="space-y-4 lg:col-span-7">
+              <div className="h-[120px] rounded-xl border border-[#222222] bg-[#181818]" />
+              <div className="h-[220px] rounded-xl border border-[#222222] bg-[#181818]" />
+            </div>
+          </div>
         </div>
       ) : assets.length === 0 ? (
-        <div className="rounded-xl border border-architectural-subtle bg-surface/40 p-12 text-center text-text-secondary">
-          No assets registered yet. Ingest a master file in the Ingest tab to begin.
+        <div className="rounded-xl border border-[#222222] bg-[#181818] p-12 text-center font-sans text-sm text-[#888888]">
+          No titles yet. Ingest a file in Admin to get started.
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left Column: Asset Picker & Live Floating Card Preview (5 Cols) */}
-          <div className="lg:col-span-5 space-y-6">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+          {/* Left Column: Asset Picker & Preview (5 Cols) */}
+          <div className="space-y-4 lg:col-span-5">
             {/* Title Selector */}
             <div className="space-y-2">
-              <label className="font-mono text-xs text-text-secondary uppercase tracking-wider block">
-                Select Film to Edit ({assets.length})
+              <label className="block font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                Title ({assets.length})
               </label>
-              <select
+              <Dropdown
                 value={selectedAssetId || ""}
-                onChange={(e) => setSelectedAssetId(e.target.value)}
-                className="w-full rounded border border-architectural-subtle bg-surface px-3 py-2 text-xs text-white outline-none focus:border-white/40 cursor-pointer"
-              >
-                {assets.map((a) => (
-                  <option key={a.id} value={a.id} className="bg-obsidian text-white">
-                    {a.title} ({a.state})
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => setSelectedAssetId(next)}
+                ariaLabel="Title"
+                placeholder="No titles."
+                options={assets.map((a) => ({ value: a.id, label: a.title, hint: a.state }))}
+              />
             </div>
 
-            {/* Live Floating Card Preview Box */}
+            {/* Preview Box */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-text-tertiary">
-                  Live Floating Card Preview
+                <span className="font-sans tnum text-[11px] uppercase tracking-[0.08em] text-text-tertiary">
+                  Preview
                 </span>
-                <span className="font-mono text-[10px] text-status-active-light">
+                <span className="font-sans tnum text-[10px] text-white">
                   Borderless · Dynamic Shadow
                 </span>
               </div>
 
               {/* Cover preview — 16:9 rectangle matching the library card */}
-              <div className="flex justify-center p-6 rounded-2xl bg-[#08090A]">
+              <div className="flex justify-center rounded-xl bg-[#0F0F0F] p-4">
                 <div
-                  className="relative aspect-video w-full max-w-xl overflow-hidden rounded-xl bg-[#0F1116] shadow-[inset_0_0_0_1.5px_#0F1116,0_16px_36px_-8px_rgba(0,0,0,0.85),0_6px_20px_-4px_rgba(0,0,0,0.65)] transition-all duration-100 ease-out hover:-translate-y-1.5 hover:shadow-[inset_0_0_0_1.5px_#0F1116,0_28px_56px_-12px_rgba(0,0,0,0.98),0_14px_28px_-6px_rgba(0,0,0,0.8)] isolate [transform:translateZ(0)]"
-                  style={{ WebkitMaskImage: "-webkit-radial-gradient(white, black)" }}
+                  className="relative aspect-video w-full max-w-xl overflow-hidden rounded-xl bg-[#181818]"
+                  
                 >
                   {/* Poster Art */}
                   {previewImage ? (
@@ -275,36 +282,36 @@ export function MetadataManager() {
                       className="h-full w-full object-cover object-center"
                     />
                   ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center text-zinc-600 gap-2">
-                      <Film className="h-12 w-12 opacity-40" />
-                      <span className="font-mono text-[11px] text-zinc-500">No Cover Art</span>
+                    <div className="flex h-full w-full flex-col items-center justify-center text-[#666666] gap-2">
+                      <Film className="h-8 w-8 opacity-40" />
+                      <span className="font-sans tnum text-[11px] text-[#888888]">No Cover Art</span>
                     </div>
                   )}
 
                   {/* Top Badges */}
                   <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between z-10">
                     <div className="flex items-center gap-1">
-                      <span className="rounded bg-black/80 px-2 py-0.5 font-mono text-[9px] font-bold text-red-400 shadow-md">
+                      <span className="rounded bg-black/60 px-2 py-0.5 font-sans tnum text-[9px] font-bold text-white">
                         DV
                       </span>
-                      <span className="rounded bg-black/80 px-2 py-0.5 font-mono text-[9px] font-semibold text-zinc-300 shadow-md">
+                      <span className="rounded bg-black/60 px-2 py-0.5 font-sans tnum text-[9px] font-semibold text-white">
                         4K
                       </span>
                     </div>
                   </div>
 
                   {/* Bottom Scrim & Typography */}
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[65%] bg-gradient-to-t from-[#0F1116] via-[#0F1116]/85 via-35% to-transparent" />
+                  <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/60" />
                   <div className="absolute inset-x-0 bottom-0 p-4 z-10 space-y-1">
-                    <h3 className="truncate text-base font-semibold text-white leading-tight">
-                      {formTitle || selectedAsset?.title || "Untitled Film"}
+                    <h3 className="truncate font-sans text-[15px] font-semibold leading-tight text-white">
+                      {formTitle || selectedAsset?.title || "Untitled"}
                     </h3>
-                    <div className="flex items-center gap-2 font-mono text-[11px] text-zinc-400 tabular-nums">
-                      <span>{formYear || "2026"}</span>
+                    <div className="flex items-center gap-2 font-sans tnum text-[11px] text-[#A8A8A8] tabular-nums">
+                      <span>{formYear || "—"}</span>
                       {selectedAsset?.durationSeconds && (
                         <span>• {formatDuration(selectedAsset.durationSeconds)}</span>
                       )}
-                      <span>• 5.1</span>
+                      
                     </div>
                   </div>
                 </div>
@@ -312,44 +319,40 @@ export function MetadataManager() {
             </div>
 
             {/* Folder Containment Architecture Notice */}
-            <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3 text-[11px] text-zinc-400 space-y-1 leading-relaxed">
-              <div className="font-mono text-white text-[11px] font-semibold flex items-center gap-1.5">
+            <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3 text-[11px] text-[#A8A8A8] space-y-1 leading-relaxed">
+              <div className="font-sans tnum text-white text-[11px] font-semibold flex items-center gap-1.5">
                 <Check className="h-3.5 w-3.5 text-status-completed" />
-                Asset Folder Containment
+                Files
               </div>
               <p>
-                All uploaded artwork is written strictly to{" "}
-                <code className="rounded bg-white/[0.06] px-1 py-0.2 font-mono text-zinc-300">
-                  cinema/library/assets/{selectedAsset?.id || "{id}"}/
-                </code>
-                . Deleting this movie will clean up 100% of these files automatically.
+                Art is stored with the title and deleted with it.
               </p>
             </div>
           </div>
 
           {/* Right Column: Upload & Metadata Editing Form (7 Cols) */}
-          <div className="lg:col-span-7 space-y-6">
+          <div className="space-y-4 lg:col-span-7">
             {/* Status Alert Banner (with smooth 4.5s persistence and dismiss button) */}
             {statusMessage && (
               <div
-                className={`flex items-center justify-between rounded-lg border p-3.5 text-xs shadow-md transition-all duration-100 ${
+                className={`flex items-center justify-between rounded-md border p-3.5 text-xs transition-colors duration-150 ${
                   statusMessage.type === "success"
-                    ? "border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
-                    : "border-red-500/40 bg-red-950/40 text-red-300"
+                    ? "border-[#33D17A]/35 bg-[#33D17A]/10 text-white"
+                    : "border-[#FF4D4D]/40 bg-[#FF4D4D]/10 text-white"
                 }`}
               >
                 <div className="flex items-center gap-2.5">
                   {statusMessage.type === "success" ? (
-                    <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <Check className="h-4 w-4 shrink-0 text-[#33D17A]" />
                   ) : (
-                    <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+                    <AlertCircle className="h-4 w-4 shrink-0 text-[#FF5C5C]" />
                   )}
                   <span className="font-medium">{statusMessage.text}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setStatusMessage(null)}
-                  className="rounded p-1 text-zinc-400 hover:text-white transition-colors"
+                  className="sr-focusable rounded p-1 text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
                   aria-label="Dismiss message"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -357,17 +360,17 @@ export function MetadataManager() {
               </div>
             )}
 
-            {/* Cover Image Upload Card */}
-            <div className="rounded-xl border border-architectural-subtle bg-surface p-5 sm:p-6 space-y-4">
-              <div className="flex items-center gap-2 border-b border-architectural-subtle pb-3">
-                <ImageIcon className="h-4 w-4 text-text-tertiary" />
-                <h3 className="font-semibold text-sm text-white">Cover Image Upload</h3>
+            {/* Cover Card */}
+            <div className="rounded-xl border border-architectural-subtle bg-surface p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <ImageIcon className="h-4 w-4 text-[#888888]" />
+                <h3 className="font-sans text-[15px] font-semibold text-white">Cover</h3>
               </div>
 
               {/* Upload Drop Zone */}
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className="group flex flex-col items-center justify-center rounded-lg border border-dashed border-architectural-subtle bg-obsidian/60 p-6 text-center cursor-pointer transition-colors hover:border-white/40 hover:bg-obsidian/80"
+                className="group flex flex-col items-center justify-center rounded-md border border-dashed border-architectural-subtle bg-[#000000] p-6 text-center cursor-pointer transition-colors hover:border-[#333333] hover:bg-[#000000]"
               >
                 <input
                   ref={fileInputRef}
@@ -376,27 +379,27 @@ export function MetadataManager() {
                   onChange={handleFileChange}
                   className="hidden"
                 />
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.04] text-text-tertiary group-hover:text-white transition-colors">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#222222] text-[#888888] transition-colors duration-150 ease-out group-hover:text-white">
                   <Upload className="h-5 w-5" />
                 </div>
                 <p className="mt-2 text-xs font-medium text-white">
-                  Click to browse or drop high-res cover image
+                  Choose or drop a cover
                 </p>
-                <p className="mt-1 font-mono text-[10px] text-text-tertiary">
-                  Recommended: 16:9 landscape cover · WebP, JPEG, PNG
+                <p className="mt-1 font-sans tnum text-[10px] text-text-tertiary">
+                  16:9 · WebP, JPEG, PNG
                 </p>
                 {isUploading && (
-                  <p className="mt-2 font-mono text-xs text-status-active-light animate-pulse">
-                    Uploading image into asset container…
+                  <p className="mt-2 font-sans tnum text-xs text-white">
+                    Uploading…
                   </p>
                 )}
               </div>
 
               {/* URL Alternative */}
               <div className="space-y-1.5 pt-2">
-                <label className="flex items-center gap-1.5 font-mono text-[11px] text-text-secondary">
+                <label className="flex items-center gap-1.5 font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
                   <Link2 className="h-3 w-3" />
-                  <span>Or Set Artwork Path / URL</span>
+                  <span>Or paste image URL</span>
                 </label>
                 <input
                   type="text"
@@ -406,12 +409,12 @@ export function MetadataManager() {
                     setPreviewImage(e.target.value || null);
                   }}
                   placeholder="/media/.../thumbnails/poster.webp or https://..."
-                  className="w-full rounded border border-architectural-subtle bg-obsidian px-3 py-2 font-mono text-xs text-white placeholder-text-tertiary outline-none focus:border-white/40"
+                  className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-white"
                 />
               </div>
             </div>
 
-            {/* Title Treatment Overlay Studio */}
+            {/* Title art Studio */}
             {selectedAsset && (
               <TitleTreatmentStudio
                 assetId={selectedAsset.id}
@@ -422,28 +425,28 @@ export function MetadataManager() {
             )}
 
             {/* Core Metadata Form */}
-            <form onSubmit={handleSave} className="rounded-xl border border-architectural-subtle bg-surface p-5 sm:p-6 space-y-4">
-              <div className="flex items-center gap-2 border-b border-architectural-subtle pb-3">
-                <Sparkles className="h-4 w-4 text-text-tertiary" />
-                <h3 className="font-semibold text-sm text-white">Theatrical Details</h3>
+            <form onSubmit={handleSave} className="rounded-xl border border-architectural-subtle bg-surface p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[#888888]" />
+                <h3 className="font-sans text-[15px] font-semibold text-white">Details</h3>
               </div>
 
               {/* Title & Year */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2 space-y-1.5">
-                  <label className="font-mono text-xs text-text-secondary">Film Title</label>
+                  <label className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">Title</label>
                   <input
                     type="text"
                     value={formTitle}
                     onChange={(e) => setFormTitle(e.target.value)}
                     required
-                    placeholder="e.g. Tony"
-                    className="w-full rounded border border-architectural-subtle bg-obsidian px-3 py-2 text-xs text-white placeholder-text-tertiary outline-none focus:border-white/40"
+                    placeholder="e.g. Dune"
+                    className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-white"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="font-mono text-xs text-text-secondary">Release Year</label>
+                  <label className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">Year</label>
                   <input
                     type="number"
                     value={formYear}
@@ -451,20 +454,20 @@ export function MetadataManager() {
                     placeholder="2026"
                     min="1900"
                     max="2100"
-                    className="w-full rounded border border-architectural-subtle bg-obsidian px-3 py-2 font-mono text-xs text-white placeholder-text-tertiary outline-none focus:border-white/40"
+                    className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-white"
                   />
                 </div>
               </div>
 
               {/* Synopsis / Overview */}
               <div className="space-y-1.5">
-                <label className="font-mono text-xs text-text-secondary">Narrative Synopsis / Overview</label>
+                <label className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">Description</label>
                 <textarea
                   rows={4}
                   value={formSynopsis}
                   onChange={(e) => setFormSynopsis(e.target.value)}
-                  placeholder="Mastered in original theatrical scope and reference high dynamic range..."
-                  className="w-full rounded border border-architectural-subtle bg-obsidian p-3 text-xs leading-relaxed text-white placeholder-text-tertiary outline-none focus:border-white/40"
+                  placeholder="A quiet drama about…"
+                  className="sr-focusable w-full rounded-md border border-[#333333] bg-[#000000] p-3 font-sans text-[13px] leading-relaxed text-white placeholder:text-[#666666] outline-none focus:border-white"
                 />
               </div>
 
@@ -473,24 +476,18 @@ export function MetadataManager() {
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className={`flex items-center gap-2 rounded px-6 py-2.5 text-xs font-semibold transition-all duration-100 outline-none ${
+                  className={`flex items-center gap-2 rounded px-6 py-2.5 text-xs font-semibold transition-colors duration-150 outline-none ${
                     justSaved
-                      ? "bg-emerald-500 text-black shadow-lg"
-                      : "bg-white text-black hover:bg-zinc-200"
+                      ? "bg-white text-black"
+                      : "bg-white text-black hover:bg-[#E8E8E8]"
                   } disabled:opacity-50`}
                 >
                   {isSaving ? (
-                    <>
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      <span>Saving Changes…</span>
-                    </>
+                    <span>Saving…</span>
                   ) : justSaved ? (
-                    <>
-                      <Check className="h-4 w-4 stroke-[3]" />
-                      <span>Changes Saved</span>
-                    </>
+                    <span>Saved</span>
                   ) : (
-                    <span>Save Changes</span>
+                    <span>Save changes</span>
                   )}
                 </button>
               </div>

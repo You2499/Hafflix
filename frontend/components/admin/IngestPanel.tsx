@@ -14,6 +14,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { LocalFileCandidate } from "@/hooks/useAdminOperations";
+import { Dropdown } from "@/components/primitives/Dropdown";
 
 interface IngestPanelProps {
   localFiles: LocalFileCandidate[];
@@ -35,6 +36,7 @@ interface IngestPanelProps {
   uploadProgress: number;
   uploadSpeed: string | null;
   statusMessage: string | null;
+  isLoading?: boolean;
   onSwitchToProcessing?: () => void;
 }
 
@@ -47,6 +49,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
   uploadProgress,
   uploadSpeed,
   statusMessage,
+  isLoading = false,
   onSwitchToProcessing,
 }) => {
   const [activeMode, setActiveMode] = useState<"local" | "upload">("local");
@@ -154,129 +157,140 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Mode Selector Tabs */}
-      <div className="flex border-b border-cinema-border">
+      <div className="flex gap-1 border-b border-[#222222]">
         <button
           type="button"
           onClick={() => setActiveMode("local")}
-          className={`flex items-center gap-2 px-6 py-3 text-sm font-semibold border-b-2 transition ${
+          className={`flex h-11 items-center gap-2 px-4 text-[13px] font-medium border-b-2 transition-colors duration-150 ease-out ${
             activeMode === "local"
               ? "border-white text-white"
-              : "border-transparent text-cinema-muted hover:text-white"
+              : "border-transparent text-[#A8A8A8] hover:text-white"
           }`}
         >
           <HardDrive className="h-4 w-4" />
-          <span>Local Filesystem (data/input/)</span>
-          <span className="rounded-full bg-status-running/20 px-2 py-0.5 font-mono text-[10px] text-status-running border border-status-running/40">
-            Instant CoW
-          </span>
+          <span>Local files</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveMode("upload")}
-          className={`flex items-center gap-2 px-6 py-3 text-sm font-semibold border-b-2 transition ${
+          className={`flex h-11 items-center gap-2 px-4 text-[13px] font-medium border-b-2 transition-colors duration-150 ease-out ${
             activeMode === "upload"
               ? "border-white text-white"
-              : "border-transparent text-cinema-muted hover:text-white"
+              : "border-transparent text-[#A8A8A8] hover:text-white"
           }`}
         >
           <UploadCloud className="h-4 w-4" />
-          <span>Browser Upload</span>
+          <span>Upload</span>
         </button>
       </div>
 
+      {isLoading ? (
+        <div role="status" aria-busy="true" aria-label="Loading ingest" className="rounded-xl border border-[#222222] bg-[#181818] p-5">
+          <p className="sr-only">Loading ingest…</p>
+          <div aria-hidden="true" className="space-y-4">
+            <div className="h-[13px] w-24 rounded bg-[#222222]" />
+            <div className="h-10 rounded-md bg-[#222222]" />
+            <div className="h-[13px] w-24 rounded bg-[#222222]" />
+            <div className="h-10 rounded-md bg-[#222222]" />
+            <div className="h-[110px] rounded-md bg-[#222222]" />
+            <div className="h-10 w-48 rounded-md bg-[#222222]" />
+          </div>
+        </div>
+      ) : (
+      <>
       {/* MODE 1: LOCAL FILESYSTEM INGEST */}
       {activeMode === "local" && (
-        <div className="rounded-xl border border-cinema-border bg-cinema-surface p-6 space-y-5">
+        <div className="rounded-xl border border-[#222222] bg-[#181818] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="font-semibold text-lg text-white">
-                Instant Local Intake
+              <h3 className="font-sans text-[15px] font-semibold text-white">
+                Local files
               </h3>
               <p className="mt-1 text-xs text-cinema-muted">
-                Picks up files already placed in <code className="text-zinc-300 font-mono">data/input/</code> using zero-cost APFS Copy-on-Write without browser network transfer.
+                Use files already in <code className="text-[#D4D4D4] font-sans tnum">data/input/</code>. No upload needed.
               </p>
             </div>
             <button
               type="button"
               onClick={onRefreshLocal}
-              className="flex items-center gap-1.5 rounded-lg border border-cinema-border bg-cinema-black px-3 py-1.5 text-xs font-medium text-cinema-muted hover:text-white transition"
+              className="flex items-center gap-1.5 rounded-md border border-cinema-border bg-cinema-black px-3 py-1.5 text-xs font-medium text-cinema-muted hover:text-white transition-colors duration-150 ease-out"
               title="Refresh Files in data/input/"
             >
               <FolderSync className="h-3.5 w-3.5" />
-              <span>Scan Folder</span>
+              <span>Scan folder</span>
             </button>
           </div>
 
           {localFiles.length === 0 ? (
-            <div className="rounded-lg border border-cinema-border/60 bg-cinema-black p-8 text-center">
-              <FileVideo className="h-8 w-8 text-cinema-muted/50 mx-auto mb-2" />
-              <p className="text-sm text-cinema-muted">No video files discovered in data/input/</p>
-              <p className="mt-1 text-xs text-cinema-muted/70">
-                Drop .mkv, .mp4, or .mov files into the <code className="font-mono text-zinc-300">data/input/</code> directory, or switch to the Browser Upload tab.
+            <div className="rounded-md border border-[#222222] bg-cinema-black p-8 text-center">
+              <FileVideo className="h-8 w-8 text-[#888888] mx-auto mb-2" />
+              <p className="text-sm text-cinema-muted">No files in data/input/.</p>
+              <p className="mt-1 text-xs text-[#888888]">
+                Add .mkv, .mp4, or .mov files to data/input/.
               </p>
             </div>
           ) : (
             <div className="space-y-4">
               {/* File Selector Dropdown */}
               <div>
-                <label className="block text-xs font-mono uppercase text-cinema-muted mb-1.5">
-                  Select Source Movie File
+                <label className="mb-1.5 block font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                  File
                 </label>
-                <select
+                <Dropdown
                   value={selectedLocalFile || activeCandidate?.filename || ""}
-                  onChange={(e) => handleSelectLocalFile(e.target.value)}
-                  className="w-full rounded-lg border border-cinema-border bg-cinema-black px-4 py-3 font-mono text-sm text-white outline-none focus:border-white/40"
-                >
-                  {localFiles.map((file) => (
-                    <option key={file.filename} value={file.filename}>
-                      {file.filename} ({file.size_formatted}) {file.already_ingested ? "[Already Ingested]" : ""}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(next) => handleSelectLocalFile(next)}
+                  ariaLabel="File"
+                  placeholder="No files in data/input/."
+                  options={localFiles.map((file) => ({
+                    value: file.filename,
+                    label: `${file.filename} (${file.size_formatted})${file.already_ingested ? " [Ingested]" : ""}`,
+                  }))}
+                />
               </div>
 
               {/* Title Input */}
               <div>
-                <label className="block text-xs font-mono uppercase text-cinema-muted mb-1.5">
-                  Movie Title (Auto-Cleaned)
+                <label className="mb-1.5 block font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                  Title
                 </label>
                 <input
                   type="text"
                   value={localTitle || activeCandidate?.clean_title || ""}
                   onChange={(e) => setLocalTitle(e.target.value)}
                   placeholder="e.g. Project Hail Mary"
-                  className="w-full rounded-lg border border-cinema-border bg-cinema-black px-4 py-3 text-sm text-white outline-none focus:border-white/40"
+                  className="w-full h-10 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white outline-none focus:border-white"
                 />
               </div>
 
-              {/* Companion Subtitle */}
+              {/* Subtitles */}
               <div>
-                <label className="block text-xs font-mono uppercase text-cinema-muted mb-1.5">
-                  Companion Subtitle (.srt / .vtt)
+                <label className="mb-1.5 block font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                  Subtitles (.srt / .vtt)
                 </label>
-                <select
+                <Dropdown
                   value={selectedLocalSub || activeCandidate?.companion_subtitle || ""}
-                  onChange={(e) => setSelectedLocalSub(e.target.value)}
-                  className="w-full rounded-lg border border-cinema-border bg-cinema-black px-4 py-2.5 font-mono text-xs text-white outline-none focus:border-white/40"
-                >
-                  <option value="">No external subtitle (or use embedded stream)</option>
-                  {activeCandidate?.all_subtitles_found.map((sub) => (
-                    <option key={sub} value={sub}>
-                      {sub} {sub === activeCandidate.companion_subtitle ? "(Auto-Paired)" : ""}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(next) => setSelectedLocalSub(next)}
+                  ariaLabel="Subtitles"
+                  placeholder="No subtitles"
+                  options={[
+                    { value: "", label: "No subtitles" },
+                    ...(activeCandidate?.all_subtitles_found ?? []).map((sub) => ({
+                      value: sub,
+                      label: `${sub}${sub === activeCandidate?.companion_subtitle ? " (Auto)" : ""}`,
+                    })),
+                  ]}
+                />
               </div>
 
-              {/* Poster Artwork Section */}
+              {/* Poster Section */}
               <div>
-                <label className="block text-xs font-mono uppercase text-cinema-muted mb-1.5">
-                  Poster Artwork (Shows immediately during processing)
+                <label className="mb-1.5 block font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                  Poster
                 </label>
-                <div className="flex flex-col sm:flex-row items-start gap-3.5 rounded-lg border border-cinema-border bg-cinema-black p-3.5">
+                <div className="flex flex-col sm:flex-row items-start gap-3 rounded-md border border-cinema-border bg-cinema-black p-3">
                   {/* Poster Thumbnail */}
-                  <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded border border-cinema-border bg-cinema-surface flex items-center justify-center">
+                  <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded border border-[#222222] bg-[#181818] flex items-center justify-center">
                     {localCustomPosterFile && localPosterPreviewUrl ? (
                       <img
                         src={localPosterPreviewUrl}
@@ -293,7 +307,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                         }}
                       />
                     ) : (
-                      <ImageIcon className="h-6 w-6 text-cinema-muted/40" />
+                      <ImageIcon className="h-6 w-6 text-[#888888]" />
                     )}
                   </div>
 
@@ -302,7 +316,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                     {localCustomPosterFile ? (
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="rounded bg-status-running/20 px-1.5 py-0.5 font-mono text-[10px] text-status-running border border-status-running/40">
+                          <span className="rounded bg-[#222222] px-1.5 py-0.5 font-sans tnum text-[10px] text-[#A8A8A8] border border-[#333333]">
                             Custom Upload
                           </span>
                           <span className="truncate text-xs font-medium text-white">
@@ -310,13 +324,13 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                           </span>
                         </div>
                         <p className="text-[11px] text-cinema-muted mt-0.5">
-                          {(localCustomPosterFile.size / 1024).toFixed(0)} KB · Will be assigned as primary poster
+                          {(localCustomPosterFile.size / 1024).toFixed(0)} KB · Used as poster
                         </p>
                       </div>
                     ) : selectedLocalPoster ? (
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 border border-white/20">
+                          <span className="rounded bg-[#222222] px-1.5 py-0.5 font-sans tnum text-[10px] text-[#D4D4D4] border border-[#333333]">
                             Auto-Detected
                           </span>
                           <span className="truncate text-xs font-medium text-white">
@@ -324,18 +338,18 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                           </span>
                         </div>
                         <p className="text-[11px] text-cinema-muted mt-0.5">
-                          Discovered in data/input/ matching video filename
+                          Found in data/input/.
                         </p>
                       </div>
                     ) : (
                       <p className="text-xs text-cinema-muted">
-                        No companion poster discovered. Upload a poster image now to show on the movie card as soon as processing starts.
+                        No poster found. Upload one now.
                       </p>
                     )}
 
                     <div className="flex items-center gap-2 pt-1">
-                      <label className="cursor-pointer rounded border border-cinema-border bg-cinema-surface px-2.5 py-1 text-xs font-medium text-white hover:bg-cinema-elevated transition">
-                        {localCustomPosterFile || selectedLocalPoster ? "Replace Poster" : "Choose Poster"}
+                      <label className="cursor-pointer rounded border border-cinema-border bg-cinema-surface px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2A2A2A] transition-colors duration-150 ease-out">
+                        {localCustomPosterFile || selectedLocalPoster ? "Replace" : "Choose file"}
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
@@ -355,7 +369,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                             setLocalCustomPosterFile(null);
                             setSelectedLocalPoster("");
                           }}
-                          className="rounded border border-cinema-border px-2.5 py-1 text-xs text-cinema-muted hover:text-white transition"
+                          className="sr-focusable flex h-8 items-center rounded-md border border-[#333333] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
                         >
                           Clear
                         </button>
@@ -367,26 +381,26 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
 
               {/* Metadata Preview */}
               {activeCandidate?.media_info && (
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-cinema-border/60">
-                  <span className="font-mono text-xs text-cinema-muted">Probed Specs:</span>
-                  <span className="rounded bg-cinema-black px-2 py-0.5 font-mono text-[11px] text-white border border-cinema-border">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-sans tnum text-xs text-cinema-muted">Details:</span>
+                  <span className="rounded bg-cinema-black px-2 py-0.5 font-sans tnum text-[11px] text-white border border-cinema-border">
                     {activeCandidate.media_info.width}x{activeCandidate.media_info.height}
                   </span>
-                  <span className="rounded bg-cinema-black px-2 py-0.5 font-mono text-[11px] text-white border border-cinema-border uppercase">
+                  <span className="rounded bg-cinema-black px-2 py-0.5 font-sans tnum text-[11px] text-white border border-cinema-border uppercase">
                     {activeCandidate.media_info.video_codec}
                   </span>
                   {activeCandidate.media_info.fps && (
-                    <span className="rounded bg-cinema-black px-2 py-0.5 font-mono text-[11px] text-white border border-cinema-border">
+                    <span className="rounded bg-cinema-black px-2 py-0.5 font-sans tnum text-[11px] text-white border border-cinema-border">
                       {activeCandidate.media_info.fps.toFixed(1)} fps
                     </span>
                   )}
                   {activeCandidate.media_info.audio_tracks?.length ? (
-                    <span className="rounded bg-cinema-black px-2 py-0.5 font-mono text-[11px] text-white border border-cinema-border">
+                    <span className="rounded bg-cinema-black px-2 py-0.5 font-sans tnum text-[11px] text-white border border-cinema-border">
                       {activeCandidate.media_info.audio_tracks[0].channels}ch {activeCandidate.media_info.audio_tracks[0].codec.toUpperCase()}
                     </span>
                   ) : null}
                   {activeCandidate.media_info.dolby_vision && (
-                    <span className="rounded bg-status-pending/20 px-2 py-0.5 font-mono text-[11px] text-status-pending border border-status-pending/40 font-semibold">
+                    <span className="rounded bg-[#222222] px-2 py-0.5 font-sans tnum text-[11px] text-[#A8A8A8] border border-[#333333] font-semibold">
                       Dolby Vision
                     </span>
                   )}
@@ -398,10 +412,10 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                 type="button"
                 disabled={isSubmittingLocal}
                 onClick={() => void handleStartLocalIngest()}
-                className="mt-4 flex items-center justify-center gap-2 rounded-lg bg-white px-6 py-3 font-semibold text-cinema-black hover:bg-zinc-200 transition disabled:opacity-50"
+                className="mt-4 flex h-10 items-center justify-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black hover:bg-[#E8E8E8] transition-colors duration-150 ease-out disabled:opacity-40"
               >
                 <Zap className="h-4 w-4 fill-cinema-black" />
-                <span>{isSubmittingLocal ? "Staging File…" : "Queue & Start Hardware Pipeline"}</span>
+                <span>{isSubmittingLocal ? "Ingesting…" : "Ingest"}</span>
               </button>
             </div>
           )}
@@ -410,25 +424,25 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
 
       {/* MODE 2: BROWSER DRAG-AND-DROP UPLOAD */}
       {activeMode === "upload" && (
-        <div className="rounded-xl border border-cinema-border bg-cinema-surface p-6 space-y-5">
+        <div className="rounded-xl border border-[#222222] bg-[#181818] p-5 space-y-4">
           <div>
-            <h3 className="font-semibold text-lg text-white">Browser Direct Upload</h3>
+            <h3 className="font-sans text-[15px] font-semibold text-white">Upload</h3>
             <p className="mt-1 text-xs text-cinema-muted">
-              Streams chunks directly to the Cinema backend with single-pass SHA-256 calculation.
+              Uploads directly to Hafflix.
             </p>
           </div>
 
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-mono uppercase text-cinema-muted mb-1.5">
-                Movie Title
+              <label className="mb-1.5 block font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                Title
               </label>
               <input
                 type="text"
                 value={uploadTitle}
                 onChange={(e) => setUploadTitle(e.target.value)}
                 placeholder="e.g. Blade Runner 2049"
-                className="w-full rounded-lg border border-cinema-border bg-cinema-black px-4 py-3 text-sm text-white outline-none focus:border-white/40"
+                className="w-full h-10 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white outline-none focus:border-white"
               />
             </div>
 
@@ -453,21 +467,21 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                 if (sub) setSubtitleFile(sub);
                 if (img) setUploadPosterFile(img);
               }}
-              className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 transition ${
+              className={`flex flex-col items-center justify-center rounded-xl border border-dashed p-6 transition-colors duration-150 ease-out ${
                 isDragging
                   ? "border-white bg-white/5"
-                  : "border-cinema-border bg-cinema-black hover:border-cinema-muted"
+                  : "border-[#222222] bg-[#000000] hover:border-[#333333]"
               }`}
             >
-              <UploadCloud className="h-10 w-10 text-cinema-muted mb-2" />
+              <UploadCloud className="mb-2 h-6 w-6 text-[#888888]" />
               <p className="font-medium text-sm text-white">
-                Drag & drop your movie, subtitle, and poster files here
+                Drop files here
               </p>
               <p className="text-xs text-cinema-muted mt-1">
-                Supports MKV, MP4, MOV, WebM, companion SRT/VTT, and JPG/PNG/WebP posters
+                MKV, MP4, MOV, SRT, VTT, JPG, PNG, WebP.
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-                <label className="cursor-pointer rounded-lg bg-cinema-surface border border-cinema-border px-3 py-1.5 text-xs font-medium text-white hover:bg-cinema-elevated transition">
+                <label className="sr-focusable flex h-9 cursor-pointer items-center rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A]">
                   Choose Video
                   <input
                     type="file"
@@ -482,7 +496,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                     className="hidden"
                   />
                 </label>
-                <label className="cursor-pointer rounded-lg bg-cinema-surface border border-cinema-border px-3 py-1.5 text-xs font-medium text-white hover:bg-cinema-elevated transition">
+                <label className="sr-focusable flex h-9 cursor-pointer items-center rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A]">
                   Choose Subtitle
                   <input
                     type="file"
@@ -491,7 +505,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                     className="hidden"
                   />
                 </label>
-                <label className="cursor-pointer rounded-lg bg-cinema-surface border border-cinema-border px-3 py-1.5 text-xs font-medium text-white hover:bg-cinema-elevated transition">
+                <label className="sr-focusable flex h-9 cursor-pointer items-center rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A]">
                   Choose Poster
                   <input
                     type="file"
@@ -507,15 +521,15 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
             {(videoFile || subtitleFile || uploadPosterFile) && (
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 {videoFile && (
-                  <div className="flex items-center gap-2 rounded bg-cinema-black border border-cinema-border px-3 py-1.5 text-xs text-white">
-                    <FileVideo className="h-4 w-4 text-status-running" />
+                  <div className="flex items-center gap-2 rounded-md border border-[#222222] bg-[#000000] px-3 py-1.5 font-sans text-xs text-white">
+                    <FileVideo className="h-4 w-4 text-[#888888]" />
                     <span className="font-medium">{videoFile.name}</span>
                     <span className="text-cinema-muted">({(videoFile.size / (1024 * 1024)).toFixed(1)} MB)</span>
                   </div>
                 )}
                 {subtitleFile && (
-                  <div className="flex items-center gap-2 rounded bg-cinema-black border border-cinema-border px-3 py-1.5 text-xs text-white">
-                    <Subtitles className="h-4 w-4 text-status-pending" />
+                  <div className="flex items-center gap-2 rounded-md border border-[#222222] bg-[#000000] px-3 py-1.5 font-sans text-xs text-white">
+                    <Subtitles className="h-4 w-4 text-[#888888]" />
                     <span className="font-medium">{subtitleFile.name}</span>
                     <button
                       type="button"
@@ -527,7 +541,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                   </div>
                 )}
                 {uploadPosterFile && (
-                  <div className="flex items-center gap-2 rounded bg-cinema-black border border-cinema-border px-2.5 py-1 text-xs text-white">
+                  <div className="flex items-center gap-2 rounded-md border border-[#222222] bg-[#000000] px-2.5 py-1 font-sans text-xs text-white">
                     <div className="h-6 w-10 overflow-hidden rounded bg-cinema-surface shrink-0">
                       {uploadPosterPreviewUrl ? (
                         <img
@@ -555,14 +569,14 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
 
             {/* Upload Progress Bar */}
             {isUploading && (
-              <div className="space-y-2 rounded-lg border border-cinema-border bg-cinema-black p-4">
-                <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-white">Uploading: {uploadProgress}%</span>
-                  <span className="text-cinema-muted">{uploadSpeed || "Streaming…"}</span>
+              <div className="space-y-2 rounded-md border border-cinema-border bg-cinema-black p-4">
+                <div className="flex items-center justify-between text-xs font-sans tnum">
+                  <span className="text-white">Uploading {uploadProgress}%</span>
+                  <span className="text-cinema-muted">{uploadSpeed || "Uploading…"}</span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-cinema-surface">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#222222]">
                   <div
-                    className="h-full w-full bg-status-running origin-left will-change-transform transition-transform duration-200 ease-linear"
+                    className="h-full w-full bg-white origin-left will-change-transform transition-transform duration-150 ease-linear"
                     style={{ transform: `scaleX(${Math.max(0, Math.min(100, uploadProgress)) / 100})` }}
                   />
                 </div>
@@ -574,18 +588,21 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
               type="button"
               disabled={!videoFile || isUploading}
               onClick={() => void handleStartUpload()}
-              className="flex items-center justify-center gap-2 rounded-lg bg-white px-6 py-3 font-semibold text-cinema-black hover:bg-zinc-200 transition disabled:opacity-50"
+              className="flex h-10 items-center justify-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black hover:bg-[#E8E8E8] transition-colors duration-150 ease-out disabled:opacity-40"
             >
               <Play className="h-4 w-4 fill-cinema-black" />
-              <span>{isUploading ? "Uploading Chunks…" : "Start Direct Upload & Ingest"}</span>
+              <span>{isUploading ? "Uploading…" : "Upload and ingest"}</span>
             </button>
           </div>
         </div>
       )}
 
+      </>
+      )}
+
       {/* Status Alert */}
       {statusMessage && (
-        <div className="rounded-lg border border-cinema-border bg-cinema-surface/90 px-4 py-3 font-mono text-xs text-cinema-muted">
+        <div className="rounded-md border border-[#222222] bg-[#181818] px-4 py-3 font-sans text-xs text-[#A8A8A8]">
           {statusMessage}
         </div>
       )}

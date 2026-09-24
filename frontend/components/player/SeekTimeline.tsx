@@ -237,13 +237,13 @@ export function SeekTimeline({
       {/* Floating 384x216 Preview Card */}
       {isHovering && duration > 0 && activeCue && (
         <div
-          className="pointer-events-none absolute bottom-9 z-50 flex flex-col items-center -translate-x-1/2 transition-transform duration-75"
+          className="pointer-events-none absolute bottom-9 z-50 flex flex-col items-center -translate-x-1/2"
           style={{
             left: `calc(clamp(${cardWidth / 2}px, ${hoverPercent}%, calc(100% - ${cardWidth / 2}px)))`,
           }}
         >
           <div
-            className="overflow-hidden rounded border border-architectural-subtle bg-surface"
+            className="overflow-hidden rounded border border-[#222222] bg-[#181818]"
             style={{
               width: `${cardWidth}px`,
               height: `${cardHeight}px`,
@@ -259,14 +259,14 @@ export function SeekTimeline({
               }}
             />
           </div>
-          <span className="mt-1 rounded border border-architectural-subtle bg-surface px-2 py-0.5 font-mono text-[10px] text-white tabular-nums">
+          <span className="tnum mt-1 rounded border border-[#222222] bg-[#181818] px-2 py-0.5 font-sans text-[10px] text-white">
             {formatTime(hoverTime)}
           </span>
         </div>
       )}
 
       {/* Scrub Bar Track */}
-      <div className="relative h-1.5 w-full rounded bg-white/20">
+      <div className="relative h-1.5 w-full rounded-full bg-white/20">
         {/* Buffered Ranges */}
         {duration > 0 &&
           buffered.map((range, i) => {
@@ -275,11 +275,10 @@ export function SeekTimeline({
             return (
               <div
                 key={i}
-                className="absolute top-0 h-full rounded bg-white/45"
+                className="absolute top-0 h-full rounded-full bg-white/45"
                 style={{
                   left: `${left}%`,
                   width: `${width}%`,
-                  boxShadow: "0 0 6px rgba(255,255,255,0.25)",
                 }}
               />
             );
@@ -288,20 +287,20 @@ export function SeekTimeline({
         {/* Hover Highlight */}
         {isHovering && (
           <div
-            className="absolute top-0 h-full rounded bg-white/40"
+            className="absolute top-0 h-full rounded-full bg-white/40"
             style={{ width: `${hoverPercent}%` }}
           />
         )}
 
         {/* Playhead Progress */}
         <div
-          className="absolute top-0 h-full rounded bg-white transition-[width] duration-75"
+          className="absolute top-0 h-full rounded-full bg-white"
           style={{ width: `${currentPercent}%` }}
         />
 
         {/* Playhead Thumb */}
         <div
-          className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 h-3 w-3 rounded-full bg-white transition-opacity duration-150 opacity-0 group-hover:opacity-100"
+          className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100"
           style={{ left: `${currentPercent}%` }}
         />
       </div>

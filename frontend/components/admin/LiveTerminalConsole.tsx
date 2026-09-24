@@ -122,20 +122,20 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
   };
 
   return (
-    <div className="flex flex-col rounded-xl border border-cinema-border bg-cinema-black overflow-hidden shadow-2xl">
+    <div className="flex flex-col overflow-hidden rounded-xl border border-[#222222] bg-[#000000] font-sans">
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cinema-border bg-cinema-surface px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#222222] bg-[#181818] px-4 py-3">
         <div className="flex items-center gap-2">
-          <Terminal className="h-4 w-4 text-status-running" />
-          <span className="font-mono text-xs font-semibold text-white">
-            {jobTitle ? `Live Pipeline Terminal — ${jobTitle}` : "Live Pipeline Terminal"}
+          <Terminal className="h-4 w-4 text-white" />
+          <span className="font-sans text-xs font-semibold text-white">
+            {jobTitle ? `Logs — ${jobTitle}` : "Logs"}
           </span>
-          <span className="rounded bg-cinema-black px-2 py-0.5 font-mono text-[11px] text-cinema-muted border border-cinema-border tabular-nums">
+          <span className="tnum rounded bg-[#000000] border border-[#222222] px-2 py-0.5 font-sans text-[11px] text-[#A8A8A8]">
             {logs.length} lines {filteredLogs.length !== logs.length && `(${filteredLogs.length} filtered)`}
           </span>
           {isStreamPaused && (
-            <span className="rounded bg-status-pending/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-status-pending border border-status-pending/40">
-              BUFFERING (PAUSED)
+            <span className="rounded bg-[#222222] px-2 py-0.5 font-sans text-[10px] font-semibold text-[#A8A8A8]">
+              Paused
             </span>
           )}
         </div>
@@ -146,12 +146,12 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
           <button
             type="button"
             onClick={onTogglePause}
-            className={`flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium border transition ${
+            className={`sr-focusable flex h-8 items-center gap-1 rounded-md border px-2.5 font-sans text-xs font-medium transition-colors duration-150 ease-out ${
               isStreamPaused
-                ? "border-status-running bg-status-running/10 text-status-running hover:bg-status-running/20"
-                : "border-cinema-border bg-cinema-black text-cinema-muted hover:text-white"
+                ? "border-[#333333] bg-[#222222] text-white hover:bg-[#2A2A2A]"
+                : "border-[#333333] bg-[#000000] text-[#A8A8A8] hover:text-white"
             }`}
-            title={isStreamPaused ? "Resume Live Stream" : "Pause Stream"}
+            title={isStreamPaused ? "Resume" : "Pause"}
           >
             {isStreamPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
             <span>{isStreamPaused ? "Resume" : "Pause"}</span>
@@ -161,19 +161,19 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
           <button
             type="button"
             onClick={copyLogs}
-            className="flex items-center gap-1 rounded border border-cinema-border bg-cinema-black px-2.5 py-1 text-xs font-medium text-cinema-muted hover:text-white transition"
-            title="Copy Filtered Logs"
+            className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#333333] bg-[#000000] px-2.5 font-sans text-xs font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
+            title="Copy"
           >
-            {hasCopied ? <Check className="h-3 w-3 text-status-success" /> : <Copy className="h-3 w-3" />}
-            <span>{hasCopied ? "Copied!" : "Copy"}</span>
+            {hasCopied ? <Check className="h-3 w-3 text-[#33D17A]" /> : <Copy className="h-3 w-3" />}
+            <span>{hasCopied ? "Copied" : "Copy"}</span>
           </button>
 
           {/* Download */}
           <button
             type="button"
             onClick={downloadLogs}
-            className="flex items-center gap-1 rounded border border-cinema-border bg-cinema-black px-2.5 py-1 text-xs font-medium text-cinema-muted hover:text-white transition"
-            title="Download Full Log File"
+            className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#333333] bg-[#000000] px-2.5 font-sans text-xs font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
+            title="Export"
           >
             <Download className="h-3 w-3" />
             <span className="hidden sm:inline">Export</span>
@@ -183,8 +183,8 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
           <button
             type="button"
             onClick={onClearLogs}
-            className="rounded border border-cinema-border bg-cinema-black p-1 text-cinema-muted hover:text-status-error hover:border-status-error/40 transition"
-            title="Clear Display"
+            className="sr-focusable rounded-md border border-[#333333] bg-[#000000] p-2 text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-[#FF5C5C]"
+            title="Clear"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -192,31 +192,31 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
       </div>
 
       {/* Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cinema-border/60 bg-cinema-surface/50 px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#222222] bg-[#181818] px-4 py-2">
         {/* Search */}
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-cinema-muted" />
+        <div className="relative min-w-[200px] max-w-sm flex-1">
+          <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#888888]" />
           <input
             type="text"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder="Search logs (regex/text)..."
-            className="w-full rounded border border-cinema-border bg-cinema-black pl-8 pr-3 py-1 font-mono text-xs text-white placeholder-cinema-muted outline-none focus:border-cinema-muted"
+            placeholder="Search logs"
+            className="sr-focusable h-8 w-full rounded-md border border-[#333333] bg-[#000000] py-1 pl-8 pr-3 font-sans text-xs text-white placeholder:text-[#666666]"
           />
         </div>
 
         {/* Category Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto">
-          <Filter className="h-3.5 w-3.5 text-cinema-muted" />
+          <Filter className="h-3.5 w-3.5 text-[#888888]" />
           {(["ALL", "VIDEO", "AUDIO", "VMAF", "QC", "ERRORS"] as CategoryFilter[]).map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setSelectedCategory(cat)}
-              className={`rounded px-2 py-0.5 font-mono text-[10px] font-medium border transition ${
+              className={`sr-focusable h-7 rounded-md border px-2 font-sans text-[10px] font-medium transition-colors duration-150 ease-out ${
                 selectedCategory === cat
-                  ? "border-white bg-white text-cinema-black font-semibold"
-                  : "border-cinema-border bg-cinema-black text-cinema-muted hover:text-white"
+                  ? "border-white bg-white font-semibold text-black"
+                  : "border-[#333333] bg-[#000000] text-[#A8A8A8] hover:text-white"
               }`}
             >
               {cat}
@@ -230,50 +230,50 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
         <div
           ref={terminalRef}
           onScroll={handleScroll}
-          className="h-[460px] overflow-y-auto p-3 font-mono text-xs select-text space-y-0.5 scrollbar-thin scrollbar-thumb-cinema-border scrollbar-track-cinema-black"
+          className="terminal h-[380px] select-text space-y-0.5 overflow-y-auto p-3 text-xs"
         >
           {visibleLogs.length === 0 ? (
-            <div className="flex h-full items-center justify-center text-cinema-muted">
-              <span>{logs.length === 0 ? "Awaiting worker pipeline events…" : "No logs match current filter."}</span>
+            <div className="flex h-full items-center justify-center font-sans text-[#888888]">
+              <span>{logs.length === 0 ? "Waiting for logs…" : "No matches. Clear search."}</span>
             </div>
           ) : (
             visibleLogs.map((entry) => {
               const lvl = (entry.level || "INFO").toUpperCase();
               let lvlColor = "text-cinema-muted";
-              let msgColor = "text-zinc-300";
+              let msgColor = "text-[#D4D4D4]";
 
               if (lvl === "ERROR") {
-                lvlColor = "text-status-error font-bold";
-                msgColor = "text-status-error font-medium bg-status-error/10 px-1 rounded";
+                lvlColor = "text-status-failed font-bold";
+                msgColor = "text-status-failed font-medium bg-status-failed/10 px-1 rounded";
               } else if (lvl === "WARN") {
-                lvlColor = "text-status-pending font-semibold";
-                msgColor = "text-status-pending";
+                lvlColor = "text-[#F59E0B] font-semibold";
+                msgColor = "text-[#F59E0B]";
               } else if (lvl === "SUCCESS") {
-                lvlColor = "text-status-success font-semibold";
-                msgColor = "text-status-success";
+                lvlColor = "text-status-completed font-semibold";
+                msgColor = "text-status-completed";
               }
 
               const stageColor =
                 entry.stage.includes("VIDEO")
-                  ? "text-status-running border-status-running/30 bg-status-running/10"
+                  ? "text-white border-[#333333] bg-[#222222]"
                   : entry.stage.includes("AUDIO")
-                  ? "text-status-pending border-status-pending/30 bg-status-pending/10"
+                  ? "text-[#F59E0B] border-[#F59E0B]/30 bg-[#F59E0B]/10"
                   : entry.stage.includes("QC")
-                  ? "text-status-success border-status-success/30 bg-status-success/10"
-                  : "text-cinema-muted border-cinema-border bg-cinema-surface";
+                  ? "text-[#33D17A] border-[#33D17A]/30 bg-[#33D17A]/10"
+                  : "text-[#A8A8A8] border-[#222222] bg-[#181818]";
 
               return (
                 <div
                   key={entry.id ? `log-${entry.id}` : `log-${entry.timestamp}-${entry.message.slice(0, 20)}`}
-                  className="flex items-start gap-2 py-0.5 px-1.5 rounded hover:bg-cinema-surface/60 transition group leading-relaxed"
+                  className="flex items-start gap-2 rounded px-1.5 py-0.5 leading-relaxed"
                 >
-                  <span className="text-zinc-600 shrink-0 text-[11px] select-none">
+                  <span className="shrink-0 select-none font-sans text-[11px] text-[#666666]">
                     {entry.timestamp || "00:00:00"}
                   </span>
-                  <span className={`shrink-0 text-[10px] px-1 py-0.2 rounded border ${stageColor} select-none font-semibold`}>
+                  <span className={`shrink-0 select-none rounded border px-1 py-0.5 font-sans text-[10px] font-semibold ${stageColor}`}>
                     [{entry.stage}]
                   </span>
-                  <span className={`shrink-0 text-[11px] font-mono ${lvlColor} select-none`}>
+                  <span className={`shrink-0 select-none font-sans text-[11px] ${lvlColor}`}>
                     [{lvl}]
                   </span>
                   <span className={`break-all ${msgColor}`}>
@@ -290,10 +290,10 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
           <button
             type="button"
             onClick={scrollToBottom}
-            className="absolute bottom-3 right-4 flex items-center gap-1.5 rounded-full border border-cinema-border bg-cinema-surface/90 px-3 py-1 text-xs font-medium text-white shadow-lg backdrop-blur hover:bg-cinema-elevated transition"
+            className="sr-focusable absolute bottom-3 right-4 flex items-center gap-1.5 rounded-md border border-[#333333] bg-[#222222] px-3 py-1 font-sans text-xs font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A]"
           >
-            <ArrowDown className="h-3.5 w-3.5 text-status-running" />
-            <span>Scroll to bottom</span>
+            <ArrowDown className="h-3.5 w-3.5 text-white" />
+            <span>Jump to latest</span>
           </button>
         )}
       </div>

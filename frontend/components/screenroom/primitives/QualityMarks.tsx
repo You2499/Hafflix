@@ -12,7 +12,7 @@ interface QualityMarksProps {
 
 function Mark({ children }: { children: React.ReactNode }) {
   return (
-    <span className="flex h-[18px] items-center rounded border border-white/[0.22] bg-black/[0.72] px-1.5 text-[10px] font-bold uppercase tracking-[0.06em] text-white">
+    <span className="flex h-[18px] items-center rounded border border-[#333333] bg-black/70 px-1.5 font-sans text-micro uppercase text-white">
       {children}
     </span>
   );

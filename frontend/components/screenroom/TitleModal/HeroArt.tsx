@@ -14,12 +14,7 @@ interface HeroArtProps {
   treatmentDisplay?: { x?: number | null; y?: number | null; w?: number | null; scale?: number | null } | null;
 }
 
-/**
- * L2–L5: fixed 400px art, one legibility fade, title block.
- * The fade MUST be a smooth gradient (solid → transparent), never a flat
- * band: a flat overlay starts with a razor-sharp horizontal seam across
- * the artwork wherever bright meets darkened.
- */
+/** L0 flat canvas, L1 art, L2 flat dim, L3 title. No gradients. */
 export function HeroArt({ src, title, titleId, dimmed, treatmentUrl, treatmentDisplay }: HeroArtProps) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -32,7 +27,7 @@ export function HeroArt({ src, title, titleId, dimmed, treatmentUrl, treatmentDi
     (treatmentDisplay.x != null || treatmentDisplay.y != null || treatmentDisplay.w != null);
 
   return (
-    <div className="relative h-[400px] w-full shrink-0 overflow-hidden bg-[#0B0B0C]">
+    <div className="relative h-[400px] w-full shrink-0 overflow-hidden bg-[#0F0F0F]">
       {showArt ? (
         <Image
           src={src as string}
@@ -44,18 +39,16 @@ export function HeroArt({ src, title, titleId, dimmed, treatmentUrl, treatmentDi
           draggable={false}
           onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}
-          className={`object-cover object-[center_20%] transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"} ${
+          className={`object-cover object-[center_20%] transition-opacity duration-150 ease-out ${loaded ? "opacity-100" : "opacity-0"} ${
             dimmed ? "brightness-[0.6] saturate-[0.6]" : ""
           }`}
         />
       ) : (
         <div className="flex h-full w-full items-center justify-center" aria-hidden="true">
-          <Film className="h-16 w-16 text-zinc-700" strokeWidth={1.25} />
+          <Film className="h-16 w-16 text-[#333333]" strokeWidth={1.25} />
         </div>
       )}
-      {/* Seamless legibility fade for the title block: solid at the base
-          dissolving upward, so no edge can ever cut across the artwork. */}
-      <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-[#0B0B0C] via-[#0B0B0C]/[.45] to-transparent" />
+      <div aria-hidden="true" className="absolute inset-0 bg-black/45" />
       {treatmentUrl ? (
         <>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -67,7 +60,7 @@ export function HeroArt({ src, title, titleId, dimmed, treatmentUrl, treatmentDi
             decoding="async"
             onLoad={() => setTreatmentReady(true)}
             onError={() => setTreatmentBroken(true)}
-            className={`pointer-events-none absolute z-10 max-h-[32%] object-contain transition-opacity duration-300 ${
+            className={`pointer-events-none absolute z-10 max-h-[32%] object-contain transition-opacity duration-150 ease-out ${
               treatmentReady && !treatmentBroken ? "opacity-100" : "opacity-0"
             } ${placed ? "" : "bottom-8 left-8 w-[52%]"}`}
             style={
@@ -85,7 +78,7 @@ export function HeroArt({ src, title, titleId, dimmed, treatmentUrl, treatmentDi
       ) : (
         <h2
           id={titleId}
-          className="absolute inset-x-8 bottom-8 z-10 line-clamp-2 text-[32px] font-semibold leading-[1.1] tracking-[-0.01em] text-white"
+          className="absolute inset-x-8 bottom-8 z-10 line-clamp-2 font-sans text-[32px] font-semibold leading-[1.1] tracking-[-0.01em] text-white"
         >
           {title}
         </h2>

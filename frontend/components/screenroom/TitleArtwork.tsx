@@ -25,10 +25,10 @@ export function TitleArtwork({ src, title, layout, eager, dimmed }: TitleArtwork
 
   if (!src) {
     return (
-      <div className={`${layout === "hero" ? "absolute inset-0" : `relative ${aspect} w-full overflow-hidden`} flex items-center justify-center bg-[#14161C]`} aria-hidden="true">
+      <div className={`${layout === "hero" ? "absolute inset-0" : `relative ${aspect} w-full overflow-hidden`} flex items-center justify-center bg-[#181818]`} aria-hidden="true">
         <div className="flex flex-col items-center gap-2 p-3 text-center">
-          <Film className="h-6 w-6 text-[#2A2A2E]" strokeWidth={1.5} />
-          <span className="line-clamp-2 text-sm font-semibold text-white">{title}</span>
+          <Film className="h-6 w-6 text-[#333333]" strokeWidth={1.5} />
+          <span className="line-clamp-2 font-sans text-sm font-semibold text-white">{title}</span>
         </div>
       </div>
     );
@@ -46,14 +46,14 @@ export function TitleArtwork({ src, title, layout, eager, dimmed }: TitleArtwork
           fetchPriority="high"
           decoding="async"
           onLoad={() => setLoaded(true)}
-          className={`object-cover object-[center_20%] transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"}`}
+          className={`object-cover object-[center_20%] transition-opacity duration-150 ease-out ${loaded ? "opacity-100" : "opacity-0"}`}
         />
       </div>
     );
   }
 
   return (
-    <div className={`relative ${aspect} w-full overflow-hidden bg-[#14161C]`}>
+    <div className={`relative ${aspect} w-full overflow-hidden bg-[#181818]`}>
       <Image
         src={src}
         alt=""
@@ -63,7 +63,7 @@ export function TitleArtwork({ src, title, layout, eager, dimmed }: TitleArtwork
         fetchPriority={eager ? "high" : "auto"}
         decoding="async"
         onLoad={() => setLoaded(true)}
-        className={`object-cover object-center transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"} ${
+        className={`object-cover object-center transition-opacity duration-150 ease-out ${loaded ? "opacity-100" : "opacity-0"} ${
           dimmed ? "brightness-[0.82] saturate-[0.55]" : ""
         }`}
       />

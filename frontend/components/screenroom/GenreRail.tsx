@@ -43,9 +43,7 @@ function RailTiles({
   );
 }
 
-/** Homepage rows: one horizontal rail per TMDB genre. Titles without genre
- * metadata are intentionally hidden everywhere — admins add genres via
- * the TMDB wizard to earn a slot. */
+/** Homepage rows: one horizontal rail per TMDB genre. */
 export function GenreRails({
   rows,
   isLoading,
@@ -54,20 +52,17 @@ export function GenreRails({
   playingId,
 }: GenreRailsProps) {
   if (isLoading) {
-    // Skeleton rail: shimmer heading (never a "Loading…" text label) plus
-    // art-only tiles in the exact geometry of the real rails, so content
-    // swaps in with zero layout shift.
     return (
       <section className="mt-10" aria-busy="true" aria-label="Loading titles">
         <p role="status" className="sr-only">
           Loading titles
         </p>
-        <div className="mx-auto max-w-[1440px] px-5 lg:px-16" aria-hidden="true">
-          <div className="sr-skeleton h-[28px] w-44 rounded-lg" />
+        <div className="mx-auto max-w-[1280px] px-5 lg:px-6" aria-hidden="true">
+          <div className="sr-skeleton h-[28px] w-44 rounded-md" />
         </div>
         <div
           aria-hidden="true"
-          className="mt-5 flex gap-3 overflow-hidden px-5 pb-1 lg:pl-[max(4rem,calc((100vw-1440px)/2+4rem))] lg:pr-16"
+          className="mt-5 flex gap-3 overflow-hidden px-5 pb-1 lg:pl-[max(1.5rem,calc((100vw-1280px)/2+1.5rem))] lg:pr-6"
         >
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="w-[280px] shrink-0 md:w-[320px]">

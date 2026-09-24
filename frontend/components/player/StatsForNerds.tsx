@@ -22,9 +22,9 @@ function bps(v: number | null | undefined): string {
 
 function Row({ k, v, warn }: { k: string; v: string; warn?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-[2px] font-mono text-[11px] tabular-nums">
+    <div className="terminal flex items-baseline justify-between gap-3 py-[2px] text-[11px]">
       <span className="shrink-0 text-white/40">{k}</span>
-      <span className={`break-all text-right ${warn ? "text-amber-300" : "text-white/90"}`}>{v}</span>
+      <span className={`break-all text-right ${warn ? "text-[#F59E0B]" : "text-white/90"}`}>{v}</span>
     </div>
   );
 }
@@ -32,7 +32,7 @@ function Row({ k, v, warn }: { k: string; v: string; warn?: boolean }) {
 function Section({ t, children }: { t: string; children: React.ReactNode }) {
   return (
     <div className="mb-2.5 last:mb-0">
-      <div className="mb-0.5 border-b border-white/10 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/35">
+      <div className="mb-0.5 border-b border-[#222222] pb-0.5 font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-white/40">
         {t}
       </div>
       {children}
@@ -138,16 +138,16 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
   };
 
   return (
-    <div className="pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[300px] overflow-y-auto rounded-lg border border-white/10 bg-black/85 px-3 py-2.5 backdrop-blur-xl">
-      <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1.5">
-        <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-white/60">Stats</span>
+    <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[300px] overflow-y-auto rounded-lg border border-[#333333] bg-black/85 px-3 py-2.5">
+      <div className="mb-1.5 flex items-center justify-between border-b border-[#222222] pb-1.5">
+        <span className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-white/60">Stats</span>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close stats"
-          className="rounded px-1.5 py-0.5 text-sm leading-none text-white/40 hover:bg-white/10 hover:text-white"
+          className="sr-focusable rounded p-1 text-white/40 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
         >
-          ×
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -203,15 +203,15 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
 
 function CheckRow({ k, ok, cause }: { k: string; ok: boolean | null; cause?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-[2px] font-mono text-[11px] tabular-nums">
+    <div className="terminal flex items-baseline justify-between gap-3 py-[2px] text-[11px]">
       <span className="shrink-0 text-white/40">{k}</span>
-      <span className={`flex items-center gap-1.5 break-all text-right ${ok === false ? "text-amber-300" : "text-white/90"}`}>
+      <span className={`flex items-center gap-1.5 break-all text-right ${ok === false ? "text-[#F59E0B]" : "text-white/90"}`}>
         {ok == null ? (
-          <LoaderCircle className="h-3 w-3 animate-spin text-white/40" aria-label="probing" />
+          <LoaderCircle className="h-3 w-3 text-white/40" aria-label="probing" />
         ) : ok ? (
-          <Check className="h-3 w-3 text-emerald-400" aria-label="supported" />
+          <Check className="h-3 w-3 text-[#33D17A]" aria-label="supported" />
         ) : (
-          <X className="h-3 w-3 text-amber-300" aria-label="unsupported" />
+          <X className="h-3 w-3 text-[#F59E0B]" aria-label="unsupported" />
         )}
         {cause ? <span>{cause}</span> : null}
       </span>
@@ -289,7 +289,7 @@ function FamilyDecisionSection({
         v={report.family ? `${report.family} · rank ${rank >= 0 ? rank + 1 : "?"}/${FAMILY_PREFERENCE.length}` : "combined master"}
       />
       {report.demoted.length > 0 ? (
-        <Row k="Demoted" v={report.demoted.join(" → ")} warn />
+        <Row k="Demoted" v={report.demoted.join(" to ")} warn />
       ) : null}
       <Row k="Offered" v={report.available.length > 0 ? report.available.join(", ") : "—"} />
       {recommended != null && recommended >= 0 && levels[recommended] ? (

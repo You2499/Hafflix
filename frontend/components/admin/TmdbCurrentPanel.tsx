@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Database } from "lucide-react";
+import { Clapperboard } from "lucide-react";
 
 interface TmdbCurrentData {
   tmdb_id: number | null;
@@ -49,12 +49,12 @@ export function TmdbCurrentPanel({ assetId, refreshTick, onLoaded }: TmdbCurrent
   if (!hasAnything) return null;
 
   return (
-    <div className="rounded-xl border border-architectural-subtle bg-surface p-5 sm:p-6 space-y-4">
-      <div className="flex items-center gap-2 border-b border-architectural-subtle pb-3">
-        <Database className="h-4 w-4 text-text-tertiary" aria-hidden="true" />
-        <h3 className="font-semibold text-sm text-white">TMDB Data</h3>
+    <div className="space-y-4 rounded-xl border border-[#222222] bg-[#181818] p-5">
+      <div className="flex items-center gap-2">
+        <Clapperboard className="h-4 w-4 text-[#888888]" aria-hidden="true" />
+        <h3 className="font-sans text-[15px] font-semibold text-white">Details</h3>
         {data.tmdb_id != null && (
-          <span className="ml-auto font-mono text-[11px] text-text-tertiary">TMDB {data.tmdb_id}</span>
+          <span className="ml-auto font-sans tnum text-[11px] text-text-tertiary">TMDB {data.tmdb_id}</span>
         )}
       </div>
 
@@ -62,37 +62,37 @@ export function TmdbCurrentPanel({ assetId, refreshTick, onLoaded }: TmdbCurrent
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
           {data.tagline && (
             <div className="sm:col-span-2">
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-text-tertiary">Tagline</dt>
-              <dd className="mt-0.5 italic text-zinc-300">{data.tagline}</dd>
+              <dt className="font-sans tnum text-[10px] uppercase tracking-[0.08em] text-text-tertiary">Tagline</dt>
+              <dd className="mt-0.5 italic text-[#D4D4D4]">{data.tagline}</dd>
             </div>
           )}
           {data.runtime_min != null && (
             <div>
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-text-tertiary">Runtime</dt>
+              <dt className="font-sans tnum text-[10px] uppercase tracking-[0.08em] text-text-tertiary">Runtime</dt>
               <dd className="mt-0.5 text-white">{data.runtime_min} min</dd>
             </div>
           )}
           {(data.genres?.length ?? 0) > 0 && (
             <div>
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-text-tertiary">Genres</dt>
+              <dt className="font-sans tnum text-[10px] uppercase tracking-[0.08em] text-text-tertiary">Genres</dt>
               <dd className="mt-0.5 text-white">{(data.genres ?? []).join(" · ")}</dd>
             </div>
           )}
           {data.vote_average != null && data.vote_average > 0 && (
             <div>
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-text-tertiary">TMDB rating</dt>
-              <dd className="mt-0.5 font-mono text-[#E50914]">
-                ★ {data.vote_average.toFixed(1)}
+              <dt className="font-sans tnum text-[10px] uppercase tracking-[0.08em] text-text-tertiary">Rating</dt>
+              <dd className="tnum mt-0.5 font-sans text-white">
+                {data.vote_average.toFixed(1)}
                 {data.vote_count ? <span className="text-text-tertiary"> · {data.vote_count} votes</span> : null}
               </dd>
             </div>
           )}
           {data.backdrop_url && (
             <div>
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-text-tertiary">Backdrop</dt>
+              <dt className="font-sans tnum text-[10px] uppercase tracking-[0.08em] text-text-tertiary">Backdrop</dt>
               <dd className="mt-1.5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={data.backdrop_url} alt="" loading="lazy" className="aspect-video w-56 rounded-lg border border-architectural-subtle object-cover" />
+                <img src={data.backdrop_url} alt="" loading="lazy" className="aspect-video w-56 rounded-md border border-[#222222] object-cover" />
               </dd>
             </div>
           )}
@@ -101,7 +101,7 @@ export function TmdbCurrentPanel({ assetId, refreshTick, onLoaded }: TmdbCurrent
 
       {data.cast.length > 0 && (
         <div>
-          <p className="font-mono text-[10px] uppercase tracking-wider text-text-tertiary">
+          <p className="font-sans tnum text-[10px] uppercase tracking-[0.08em] text-text-tertiary">
             Cast · {data.cast.length}
           </p>
           <div className="scrollbar-none mt-2 flex gap-2.5 overflow-x-auto pb-1">
@@ -111,12 +111,12 @@ export function TmdbCurrentPanel({ assetId, refreshTick, onLoaded }: TmdbCurrent
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={member.profile_url} alt="" loading="lazy" className="h-[68px] w-[68px] rounded-full object-cover" />
                 ) : (
-                  <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-white/[0.07] font-mono text-sm text-white/40" aria-hidden="true">
+                  <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#222222] font-sans tnum text-sm text-white/45" aria-hidden="true">
                     {member.name.charAt(0)}
                   </div>
                 )}
                 <p className="mt-1 truncate text-[11px] font-semibold text-white">{member.name}</p>
-                {member.character && <p className="truncate text-[10px] text-white/50">{member.character}</p>}
+                {member.character && <p className="truncate text-[10px] text-white/60">{member.character}</p>}
               </div>
             ))}
           </div>

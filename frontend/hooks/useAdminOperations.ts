@@ -52,6 +52,7 @@ export function useAdminOperations() {
 
   const [stages, setStages] = useState<JobStageRecord[]>([]);
   const [isStreamPaused, setIsStreamPaused] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadSpeed, setUploadSpeed] = useState<string | null>(null);
@@ -156,8 +157,7 @@ export function useAdminOperations() {
   }, []);
 
   useEffect(() => {
-    void refreshData();
-    void refreshLocalFiles();
+    void Promise.all([refreshData(), refreshLocalFiles()]).finally(() => setIsLoading(false));
     const interval = window.setInterval(() => {
       void refreshData();
     }, 2500);
@@ -506,6 +506,7 @@ export function useAdminOperations() {
       uploadSpeed,
       statusMessage,
       setStatusMessage,
+      isLoading,
       refreshData,
       refreshLocalFiles,
       refreshStages,
@@ -529,6 +530,7 @@ export function useAdminOperations() {
       isStreamPaused,
       togglePauseStream,
       clearLogs,
+      isLoading,
       isUploading,
       uploadProgress,
       uploadSpeed,

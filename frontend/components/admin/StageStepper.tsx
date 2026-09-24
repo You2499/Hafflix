@@ -21,7 +21,6 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
 }) {
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
 
-  // Map database stage records by stage name
   const stageRecordMap = useMemo(() => {
     const map = new Map<string, JobStageRecord>();
     for (const record of stages) {
@@ -34,41 +33,34 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
   const isJobCompleted = status === "COMPLETED";
 
   return (
-    <div className="card-architectural p-5 space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-architectural-subtle pb-4">
+    <div className="rounded-xl border border-[#222222] bg-[#181818] p-5 font-sans">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-text-tertiary">
-              Pipeline Execution DAG
-            </span>
-            <span className="badge-active rounded px-1.5 py-0.2 font-mono text-[10px] tabular-nums">
-              21 Stages
-            </span>
-          </div>
-          <h3 className="mt-1 text-base font-semibold tracking-display text-white">
-            Sequential Processing Matrix
+          <p className="font-sans text-caption-uppercase uppercase text-[#888888]">
+            Progress
+          </p>
+          <h3 className="mt-1 font-sans text-[15px] font-semibold text-white">
+            21 steps
           </h3>
         </div>
 
         <button
           type="button"
           onClick={() => setShowTechnicalDetails((prev) => !prev)}
-          className="flex items-center gap-1.5 rounded border border-architectural-subtle bg-surface px-2.5 py-1 font-mono text-xs text-text-secondary transition-colors hover:border-architectural-hover hover:text-white"
+          className="sr-focusable flex h-9 items-center gap-1.5 rounded-md border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
         >
-          <span>{showTechnicalDetails ? "Simplified View" : "Technical Specs"}</span>
+          <span>{showTechnicalDetails ? "Simple" : "Details"}</span>
           {showTechnicalDetails ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
       </div>
 
-      {/* 6-Phase DAG Matrix */}
-      <div className="space-y-6">
+      <div className="mt-6 space-y-6">
         {PHASES.map((phase) => {
           return (
             <div key={phase.id} className="space-y-2">
-              <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-text-tertiary">
-                <span className="rounded border border-architectural-subtle bg-surface px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                  Phase {phase.id}
+              <div className="flex items-center gap-2 font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
+                <span className="rounded border border-[#333333] bg-[#222222] px-1.5 py-0.5 font-sans text-[10px] text-white">
+                  {phase.id}
                 </span>
                 <span>{phase.name}</span>
               </div>
@@ -89,70 +81,66 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
                   return (
                     <div
                       key={stgName}
-                      className={`card-architectural p-3 space-y-2 transition-colors ${
+                      className={`rounded-md border bg-[#181818] p-3 transition-colors duration-150 ease-out ${
                         isCurrent
-                          ? "border-status-active-border bg-status-active-bg/30 ring-1 ring-status-active-border/40"
-                          : isPassed
-                          ? "border-architectural-subtle bg-surface"
-                          : "border-architectural-subtle/50 bg-surface/50 opacity-60"
+                          ? "border-white"
+                          : "border-[#222222]"
                       }`}
                     >
-                      {/* Top Row: Index, Name, Status Pill */}
                       <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-mono text-[10px] text-text-tertiary tabular-nums shrink-0">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="tnum shrink-0 font-sans text-[10px] text-[#888888]">
                             #{info.index < 9 ? `0${info.index + 1}` : info.index + 1}
                           </span>
-                          <span className="truncate font-medium text-xs text-white">
+                          <span className="truncate font-sans text-xs font-medium text-white">
                             {info.title}
                           </span>
                         </div>
 
                         {isPassed ? (
-                          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-status-completed-bg text-status-completed-light border border-status-completed-border shadow-sm">
+                          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#33D17A]/10 text-[#33D17A]">
                             <Check className="h-3 w-3" />
                           </div>
                         ) : isCurrent ? (
-                          <span className="badge-active rounded px-1.5 py-0.2 font-mono text-[9px] font-semibold uppercase tracking-wider shrink-0 shadow-sm">
-                            Active
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[#222222] px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-white">
+                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                            Current
                           </span>
                         ) : isFailed ? (
-                          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-status-failed-bg text-status-failed-light border border-status-failed-border shadow-sm">
+                          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#FF4D4D]/10 text-[#FF5C5C]">
                             <AlertCircle className="h-3 w-3" />
                           </div>
                         ) : (
-                          <span className="h-2 w-2 rounded-full bg-text-tertiary shrink-0" />
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#333333]" />
                         )}
                       </div>
 
-                      {/* Plain-English Non-Technical Descriptor */}
-                      <p className="text-[11px] leading-relaxed text-text-secondary line-clamp-2">
+                      <p className="mt-1.5 line-clamp-2 font-sans text-[11px] leading-relaxed text-[#A8A8A8]">
                         {showTechnicalDetails ? info.technicalDetails : info.descriptor}
                       </p>
 
-                      {/* Progress Bar with hardware-accelerated GPU scaleX transform */}
                       {isCurrent ? (
                         <div className="space-y-1 pt-1">
-                          <div className="flex items-center justify-between font-mono text-[10px] text-status-active-text tabular-nums">
-                            <span>In Progress</span>
+                          <div className="tnum flex items-center justify-between font-sans text-[10px] text-white">
+                            <span>Current</span>
                             <span>{Math.round(clampedProgress)}%</span>
                           </div>
-                          <div className="h-1 w-full overflow-hidden rounded bg-obsidian">
+                          <div className="h-1 w-full overflow-hidden rounded bg-[#222222]">
                             <div
-                              className="h-full w-full bg-status-active origin-left will-change-transform transition-transform duration-100 ease-linear"
+                              className="h-full w-full origin-left bg-white transition-transform duration-150 ease-linear"
                               style={{ transform: `scaleX(${clampedProgress / 100})` }}
                             />
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-center justify-between border-t border-architectural-subtle pt-1.5 font-mono text-[10px] text-text-tertiary tabular-nums">
+                        <div className="tnum mt-1 flex items-center justify-between font-sans text-[10px] text-[#888888]">
                           <span>{stgName}</span>
                           {record?.duration_seconds ? (
                             <span>{formatDuration(record.duration_seconds)}</span>
                           ) : isPassed ? (
-                            <span className="text-status-completed-light">PASSED</span>
+                            <span className="text-[#33D17A]">Done</span>
                           ) : (
-                            <span>STAGED</span>
+                            <span>Waiting</span>
                           )}
                         </div>
                       )}

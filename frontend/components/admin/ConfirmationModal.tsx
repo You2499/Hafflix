@@ -46,16 +46,16 @@ export function ConfirmationModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 font-sans"
     >
-      <div className="w-full max-w-md rounded-xl border border-architectural-subtle bg-surface p-6 shadow-2xl space-y-4">
+      <div className="w-full max-w-[440px] space-y-4 rounded-2xl border border-[#333333] bg-[#181818] p-6">
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-3">
             <div
-              className={`rounded-lg p-2.5 ${
+              className={`rounded-md p-2.5 ${
                 variant === "danger"
-                  ? "bg-status-failed-bg text-status-failed-light border border-status-failed-border"
-                  : "bg-status-active-bg text-status-active-light border border-status-active-border"
+                  ? "bg-[#FF4D4D]/10 text-[#FF4D4D]"
+                  : "bg-[#F59E0B]/10 text-[#F59E0B]"
               }`}
             >
               {variant === "danger" ? (
@@ -65,28 +65,26 @@ export function ConfirmationModal({
               )}
             </div>
             <div>
-              <h3 className="font-semibold text-base text-white">{title}</h3>
-              <p className="font-mono text-[11px] text-text-tertiary uppercase tracking-wider">
-                Action Confirmation
-              </p>
+              <h3 className="font-sans text-[15px] font-semibold text-white">{title}</h3>
             </div>
           </div>
           <button
             type="button"
             disabled={isLoading}
             onClick={onCancel}
-            className="rounded p-1 text-text-tertiary hover:text-white transition-colors"
+            aria-label="Close"
+            className="sr-focusable rounded p-1 text-[#888888] transition-colors duration-150 ease-out hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <p className="text-xs text-text-secondary leading-relaxed">
+        <p className="font-sans text-[13px] leading-relaxed text-[#A8A8A8]">
           {description}
         </p>
 
         {details && (
-          <div className="rounded border border-architectural-subtle bg-obsidian p-3 font-mono text-[11px] text-text-tertiary break-all">
+          <div className="terminal break-all rounded-md border border-[#222222] bg-[#000000] p-3 text-[11px] text-[#888888]">
             {details}
           </div>
         )}
@@ -96,7 +94,7 @@ export function ConfirmationModal({
             type="button"
             disabled={isLoading}
             onClick={onCancel}
-            className="rounded border border-architectural-subtle bg-obsidian px-4 py-2 font-mono text-xs text-text-secondary hover:border-architectural hover:text-white transition-colors"
+            className="sr-focusable h-10 rounded-md border border-[#333333] bg-[#222222] px-4 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:border-[#333333] hover:bg-[#2A2A2A] disabled:opacity-40"
           >
             {cancelLabel}
           </button>
@@ -104,13 +102,9 @@ export function ConfirmationModal({
             type="button"
             disabled={isLoading}
             onClick={onConfirm}
-            className={`rounded px-4 py-2 font-mono text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
-              variant === "danger"
-                ? "bg-status-failed hover:bg-status-failed-light"
-                : "bg-status-active hover:bg-status-active-light text-obsidian font-bold"
-            }`}
+            className="sr-focusable h-10 rounded-md bg-[#FF4D4D] px-4 font-sans text-[13px] font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#D43D3D] disabled:opacity-40"
           >
-            {isLoading ? "Executing..." : confirmLabel}
+            {isLoading ? "Working…" : confirmLabel}
           </button>
         </div>
       </div>

@@ -1,36 +1,44 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
-import { Cpu, HardDrive, Terminal, ChevronDown, ExternalLink } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { ChevronDown } from "lucide-react";
 import { useGlobalTelemetry } from "@/hooks/useGlobalTelemetry";
 import { getStageTitle } from "@/lib/stage-descriptors";
 import { formatDuration } from "@/lib/formatters";
 
+const TABS = [
+  { id: "ingest", label: "Ingest", href: "/admin?tab=ingest" },
+  { id: "processing", label: "Processing", href: "/admin?tab=processing" },
+  { id: "library", label: "Library", href: "/admin?tab=library" },
+  { id: "database", label: "Database", href: "/admin?tab=database" },
+] as const;
+
 export function AdminTopBar() {
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const currentTab = searchParams.get("tab") || "ingest";
   const { activeJob, systemStatus, isServerHealthy, latencyMs } = useGlobalTelemetry();
   const [showStatusPopover, setShowStatusPopover] = useState(false);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
 
-  // Suppress top bar on cinema playback routes to preserve zero-copy presentation
-  if (pathname.startsWith("/watch") || pathname.startsWith("/player")) {
-    return null;
-  }
-
-  const isPipelineActive = pathname.startsWith("/admin") && currentTab !== "system";
-  const isSystemActive = pathname.startsWith("/admin") && currentTab === "system";
+  const normalized =
+    currentTab === "queue" || currentTab === "processing"
+      ? "processing"
+      : currentTab === "metadata" || currentTab === "library"
+        ? "library"
+        : currentTab === "database"
+          ? "database"
+          : "ingest";
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-white/[0.08] bg-[#0A0C10]/[.86] backdrop-blur-2xl transition-colors">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10">
-        {/* Left: brand lockup + navigation tabs */}
-        <div className="flex min-w-0 items-center gap-5 lg:gap-8">
-          <Link href="/admin?tab=ingest" aria-label="Hafflix admin home" className="group flex shrink-0 items-center gap-2.5 rounded-md outline-none">
+    <header
+      className="sticky top-0 z-50 w-full bg-[#0F0F0F]"
+      style={{ backgroundColor: "#0F0F0F", isolation: "isolate" }}
+    >
+      <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-5 lg:px-6">
+        <div className="flex min-w-0 items-center gap-6">
+          <Link href="/admin?tab=ingest" aria-label="Hafflix admin home" className="flex shrink-0 items-center gap-2.5 rounded-md">
             <Image
               src="/hafflix-logo.png"
               alt="Hafflix"
@@ -38,169 +46,129 @@ export function AdminTopBar() {
               height={181}
               priority
               decoding="async"
-              className="h-6 w-auto transition-opacity group-hover:opacity-90"
+              className="h-6 w-auto"
             />
-            <span className="rounded border border-[#E50914]/40 bg-[#E50914]/10 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-[0.14em] text-[#FF4D55]">
-              OPS
-            </span>
+            <span className="font-sans text-[13px] font-semibold text-white">Admin</span>
           </Link>
 
-          {/* Section Tabs */}
-          <nav className="hidden min-w-0 items-center gap-1 text-xs font-medium md:flex">
-            <Link
-              href="/"
-              prefetch={false}
-              className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-text-secondary transition-colors hover:bg-card-hover hover:text-white"
-            >
-              <span>Hafflix Library</span>
-              <ExternalLink className="h-3 w-3 opacity-60" />
-            </Link>
-
-            <Link
-              href="/admin?tab=ingest"
-              className={`rounded-full px-3 py-1.5 transition-colors ${
-                isPipelineActive
-                  ? "bg-card text-white border border-architectural-subtle"
-                  : "text-text-secondary hover:bg-card-hover hover:text-white"
-              }`}
-            >
-              Ingest & Pipeline
-            </Link>
-
-            <Link
-              href="/admin?tab=metadata"
-              className={`rounded-full px-3 py-1.5 transition-colors ${
-                currentTab === "metadata"
-                  ? "bg-card text-white border border-architectural-subtle"
-                  : "text-text-secondary hover:bg-card-hover hover:text-white"
-              }`}
-            >
-              Metadata & Artwork
-            </Link>
-
-            <Link
-              href="/admin?tab=system"
-              className={`rounded-full px-3 py-1.5 transition-colors ${
-                isSystemActive
-                  ? "bg-card text-white border border-architectural-subtle"
-                  : "text-text-secondary hover:bg-card-hover hover:text-white"
-              }`}
-            >
-              System Status
-            </Link>
+          <nav className="hidden min-w-0 items-center gap-1 md:flex" aria-label="Admin sections">
+            {TABS.map((t) => {
+              const active = normalized === t.id;
+              return (
+                <Link
+                  key={t.id}
+                  href={t.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex h-16 items-center border-b-2 px-3 font-sans text-[13px] font-medium transition-colors duration-150 ease-out ${
+                    active
+                      ? "border-white text-white"
+                      : "border-transparent text-[#A8A8A8] hover:text-white"
+                  }`}
+                >
+                  {t.label}
+                </Link>
+              );
+            })}
           </nav>
         </div>
 
-        {/* Right: Active Job Ticker & Server Health Badge */}
         <div className="flex items-center gap-3">
           {activeJob ? (
             <Link
               href={`/admin?tab=processing&jobId=${activeJob.id}`}
-              className="group relative flex items-center gap-2.5 overflow-hidden rounded border border-status-active-border bg-status-active-bg px-3 py-1 text-xs text-text-primary transition-colors hover:bg-status-active-bg/80"
-              title={`Stage: ${activeJob.currentStage} · Click to open live console`}
+              className="sr-focusable relative flex h-9 items-center gap-2.5 overflow-hidden rounded-md border border-[#333333] bg-[#181818] px-3 transition-colors duration-150 ease-out hover:border-[#333333] hover:bg-[#222222]"
+              title={`Open job in admin`}
             >
-              <span className="h-2 w-2 rounded-full bg-status-active" />
-
-              <span className="max-w-[140px] truncate font-medium text-white sm:max-w-[180px]">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[#E50914]" />
+              <span className="max-w-[140px] truncate font-sans text-xs font-medium text-white sm:max-w-[180px]">
                 {activeJob.title}
               </span>
-
-              <span className="font-mono text-[11px] font-semibold text-status-active-text tabular-nums">
+              <span className="tnum font-sans text-[11px] font-semibold text-white">
                 {getStageTitle(activeJob.currentStage)} {Math.round(activeJob.progressPercent)}%
               </span>
-
-              {activeJob.etaSeconds && (
-                <span className="hidden sm:inline font-mono text-[10px] text-text-secondary tabular-nums">
-                  • ETA {formatDuration(activeJob.etaSeconds)}
+              {activeJob.etaSeconds ? (
+                <span className="tnum hidden font-sans text-[11px] text-[#888888] sm:inline">
+                  {formatDuration(activeJob.etaSeconds)}
                 </span>
-              )}
-
-              {/* 2px Micro-Progress Bar on bottom edge */}
-              <div
-                className="absolute bottom-0 left-0 right-0 h-[2px] bg-status-active origin-left will-change-transform transition-transform duration-100 ease-linear"
+              ) : null}
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 left-0 right-0 h-[2px] origin-left bg-white transition-transform duration-150 ease-linear"
                 style={{ transform: `scaleX(${Math.max(0, Math.min(100, activeJob.progressPercent)) / 100})` }}
               />
             </Link>
           ) : (
-            <div className="hidden lg:flex items-center gap-1.5 rounded border border-architectural-subtle bg-card px-2.5 py-1 text-[11px] text-text-tertiary font-mono">
-              <span className="h-1.5 w-1.5 rounded-full bg-text-tertiary" />
-              <span>Pipeline Idle</span>
+            <div className="tnum hidden h-9 items-center gap-1.5 rounded-md border border-[#222222] bg-[#181818] px-2.5 font-sans text-[11px] text-[#888888] lg:flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#888888]" />
+              <span>Idle</span>
             </div>
           )}
 
-          {/* Server Health & Hardware Badge */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setShowStatusPopover((prev) => !prev)}
-              className="flex items-center gap-2 rounded border border-architectural-subtle bg-card px-2.5 py-1.5 text-xs text-text-secondary transition-colors hover:border-architectural-hover hover:bg-card-hover hover:text-white"
+              className="sr-focusable flex h-9 items-center gap-2 rounded-md border border-[#222222] bg-[#181818] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:border-[#333333] hover:text-white"
               aria-expanded={showStatusPopover}
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  isServerHealthy ? "bg-status-completed" : "bg-status-failed"
+                  isServerHealthy ? "bg-[#33D17A]" : "bg-[#FF4D4D]"
                 }`}
               />
-              <span className="hidden sm:inline font-mono text-[11px] tabular-nums">
-                {isServerHealthy ? "M2 VideoToolbox Ready" : "Server Disconnected"}
+              <span className="tnum hidden font-sans text-[11px] sm:inline">
+                {isServerHealthy ? "Ready" : "Disconnected"}
               </span>
-              <ChevronDown className="h-3 w-3 text-text-secondary" />
+              <ChevronDown className="h-3 w-3" />
             </button>
 
-            {/* Health & Storage Telemetry Popover */}
             {showStatusPopover && (
-              <div
-                ref={popoverRef}
-                className="absolute right-0 mt-2 w-72 rounded-card border border-architectural-subtle bg-surface p-4 text-xs z-50 animate-fade-in"
-              >
-                <div className="flex items-center justify-between border-b border-architectural-subtle pb-2">
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-text-tertiary">Engine Telemetry</span>
-                  <span className="font-mono text-[10px] text-status-completed-light tabular-nums">
-                    {latencyMs !== null ? `${latencyMs}ms latency` : "HTTP/2 Ready"}
+              <div className="absolute right-0 z-50 mt-2 w-72 rounded-xl border border-[#333333] bg-[#2A2A2A] p-4 font-sans">
+                <div className="flex items-center justify-between border-b border-[#333333] pb-2">
+                  <span className="font-sans text-caption-uppercase uppercase text-[#888888]">Status</span>
+                  <span className="tnum font-sans text-[11px] text-[#A8A8A8]">
+                    {latencyMs !== null ? `${latencyMs} ms` : "Ready"}
                   </span>
                 </div>
-
-                <div className="mt-3 space-y-2.5">
+                <div className="mt-3 space-y-2.5 font-sans text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-text-secondary">
-                      <Cpu className="h-3.5 w-3.5 text-text-tertiary" /> Hardware Engine
-                    </span>
-                    <span className="font-mono text-white text-[11px]">M2 VideoToolbox</span>
+                    <span className="text-[#A8A8A8]">Engine</span>
+                    <span className="text-white">Ready</span>
                   </div>
-
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-text-secondary">
-                      <HardDrive className="h-3.5 w-3.5 text-text-tertiary" /> Media Storage
-                    </span>
-                    <span className="font-mono text-white text-[11px]">
+                    <span className="text-[#A8A8A8]">Storage</span>
+                    <span className="tnum text-white">
                       {systemStatus.storage.freeFormatted}
                     </span>
                   </div>
-
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-text-secondary">
-                      <Terminal className="h-3.5 w-3.5 text-text-tertiary" /> Engine Claim
-                    </span>
-                    <span className="font-mono text-white text-[11px]">
-                      {systemStatus.worker.claimedBy || "Engine Active"}
+                    <span className="text-[#A8A8A8]">Worker</span>
+                    <span className="tnum text-white">
+                      {systemStatus.worker.claimedBy || "Active"}
                     </span>
                   </div>
-                </div>
-
-                <div className="mt-3 border-t border-architectural-subtle pt-2 text-right">
-                  <Link
-                    href="/admin?tab=system"
-                    onClick={() => setShowStatusPopover(false)}
-                    className="font-mono text-[11px] text-status-active-light hover:underline"
-                  >
-                    View System Telemetry & Leases →
-                  </Link>
                 </div>
               </div>
             )}
           </div>
         </div>
       </div>
+      <nav className="flex items-center gap-1 overflow-x-auto px-5 md:hidden" aria-label="Admin sections mobile">
+        {TABS.map((t) => (
+          <Link
+            key={t.id}
+            href={t.href}
+            aria-current={normalized === t.id ? "page" : undefined}
+            className={`whitespace-nowrap border-b-2 px-3 py-2 font-sans text-[13px] font-medium transition-colors duration-150 ease-out ${
+              normalized === t.id
+                ? "border-white text-white"
+                : "border-transparent text-[#A8A8A8]"
+            }`}
+          >
+            {t.label}
+          </Link>
+        ))}
+      </nav>
     </header>
   );
 }

@@ -78,10 +78,10 @@ export function QualityMenu({
       : "Quality";
 
   const rowClass = (isSelected: boolean) =>
-    `flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${
+    `flex w-full items-center justify-between rounded-md px-3 py-2 text-left font-sans text-sm transition-colors duration-150 ease-out ${
       isSelected
         ? "bg-white font-medium text-black"
-        : "text-white/75 hover:bg-white/8 hover:text-white"
+        : "text-white/75 hover:bg-white/10 hover:text-white"
     }`;
 
   return (
@@ -89,7 +89,7 @@ export function QualityMenu({
       <button
         type="button"
         onClick={onToggle}
-        className="flex items-center gap-1.5 rounded-full px-2.5 py-2 text-xs font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+        className="sr-focusable flex items-center gap-1.5 rounded-md px-2.5 py-2 font-sans text-xs font-medium text-white/80 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
         aria-label="Video quality"
         aria-expanded={open}
       >
@@ -106,7 +106,7 @@ export function QualityMenu({
             onClick={onClose}
             className="fixed inset-0 z-40 cursor-default"
           />
-          <div className="absolute bottom-full right-0 z-50 mb-3 w-60 overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/95 shadow-2xl backdrop-blur-xl">
+          <div className="absolute bottom-full right-0 z-50 mb-3 w-60 overflow-hidden rounded-xl border border-[#333333] bg-[#181818]">
             <div className="max-h-80 space-y-0.5 overflow-y-auto p-2">
               <button
                 type="button"
@@ -125,9 +125,9 @@ export function QualityMenu({
                 if (levels.length === 0) return null;
                 return (
                   <div key={family} className="pt-1.5">
-                    <p className="px-3 pb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-white/40">
+                    <p className="tnum px-3 pb-1 font-sans text-[10px] uppercase tracking-[0.08em] text-white/40">
                       {familyLabel(family)}
-                      {family === currentFamily ? " · playing" : ""}
+                      {family === currentFamily ? " · Playing" : ""}
                     </p>
                     {levels.map((level) => {
                       const selected =
@@ -144,7 +144,7 @@ export function QualityMenu({
                         >
                           <span className="flex items-baseline gap-2">
                             <span>{labelFor(family, level)}</span>
-                            <span className="font-mono text-[10px] text-white/40">{costFor(level)}</span>
+                            <span className="tnum font-sans text-[10px] text-white/40">{costFor(level)}</span>
                           </span>
                           {selected && <Check className="h-4 w-4" />}
                         </button>

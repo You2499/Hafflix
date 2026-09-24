@@ -228,55 +228,38 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
   const stagePct = memoryRef.current.stagePct;
 
   return (
-    <div className="card-architectural p-5 space-y-5">
-      <div className="flex items-center justify-between border-b border-architectural-subtle pb-3">
+    <div className="card-architectural p-5 space-y-4">
+      <div className="flex items-center justify-between">
         <div>
-          <span className="font-mono text-xs uppercase tracking-wider text-text-tertiary">
-            Multi-Bitrate Ladder · live
+          <span className="font-sans tnum text-[11px] font-semibold uppercase tracking-[0.08em] text-text-tertiary">
+            Versions · live
           </span>
-          <h3 className="mt-0.5 text-base font-semibold tracking-display text-white">
-            {videoRungs.length}-Rung Adaptive Encoding Matrix
+          <h3 className="mt-0.5 font-sans text-[15px] font-semibold text-white">
+            {videoRungs.length}-Rung
             {audioCount > 0 && (
-              <span className="ml-2 font-mono text-xs font-normal text-text-tertiary">
+              <span className="tnum ml-2 font-sans text-xs font-normal text-text-tertiary">
                 + {audioCount} audio
               </span>
             )}
           </h3>
         </div>
-        <div className="flex items-center gap-2 font-mono text-xs text-text-secondary tabular-nums">
+        <div className="tnum flex items-center gap-2 font-sans text-xs tabular-nums text-text-secondary">
           <span>
             {isVideoStage && isRunning
               ? `${activeCount} active · parallel${stagePct > 0 ? ` · stage ${formatPercent(stagePct, 0)}` : ""}`
               : `${doneCount}/${videoRungs.length} done`}
           </span>
-          <span>•</span>
-          <span>Apple M2 Hardware</span>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {(() => {
           const mid = Math.ceil(rungs.length / 2);
-          const groups = [
-            { title: "Lower rungs", items: rungs.slice(0, mid) },
-            { title: "Upper rungs", items: rungs.slice(mid) },
-          ];
-          return groups.map((group) => (
-            <div key={group.title} className="space-y-2">
-              <div className="flex items-center justify-between border-b border-architectural-subtle pb-1.5">
-                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                  {group.title}
-                </span>
-                <span className="font-mono text-[10px] text-text-tertiary">
-                  {(() => {
-                    const v = group.items.filter((r) => !isAudioRow(r)).length;
-                    const a = group.items.length - v;
-                    return `${v} rung${v === 1 ? "" : "s"}${a > 0 ? ` · ${a} audio` : ""}`;
-                  })()}
-                </span>
-              </div>
+          const groups = [rungs.slice(0, mid), rungs.slice(mid)];
+          return groups.map((items, gi) => (
+            <div key={gi} className="space-y-2">
               <div className="space-y-2">
-                {group.items.map((rung) => {
+                {items.map((rung) => {
                   const [w, h] = parseDims(rung.name);
                   const label = formatRenditionLabel(w || null, h || null, rung.codec);
                   const res = w > 0 ? `${w}x${h}` : rung.name;
@@ -286,22 +269,20 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
                   return (
                     <div
                       key={rung.index}
-                      className={`relative overflow-hidden card-architectural flex items-center justify-between p-3 transition-colors ${
+                      className={`relative overflow-hidden card-architectural flex items-center justify-between p-3 transition-colors duration-150 ease-out ${
                         isCurrent
-                          ? "border-status-active-border bg-status-active-bg/30 ring-1 ring-status-active-border/50"
-                          : isPast
-                          ? "border-architectural-subtle bg-surface"
-                          : "border-architectural-subtle/40 bg-surface/40 opacity-50"
+                          ? "border-white bg-white/5"
+                          : "border-[#222222] bg-[#181818]"
                       }`}
                     >
                       {isCurrent && (
                         <div
-                          className="absolute inset-0 bg-status-active/10 origin-left pointer-events-none transition-transform duration-100 ease-linear"
+                          className="absolute inset-0 origin-left pointer-events-none bg-white/5 transition-transform duration-150 ease-linear"
                           style={{ transform: `scaleX(${clamped / 100})` }}
                         />
                       )}
                       <div className="relative z-10 flex items-center gap-3">
-                        <span className="font-mono text-[10px] text-text-tertiary tabular-nums w-4">
+                        <span className="font-sans tnum text-[10px] text-text-tertiary tabular-nums w-4">
                           {rung.index}
                         </span>
                         <div>
@@ -310,10 +291,10 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
                               {h > 0 ? `${label.tierName} · ${label.codecLabel}` : rung.name}
                             </span>
                             {h > 0 && (
-                              <span className="font-mono text-[10px] text-text-secondary">({res})</span>
+                              <span className="font-sans tnum text-[10px] text-text-secondary">({res})</span>
                             )}
                           </div>
-                          <div className="mt-0.5 font-mono text-[10px] text-text-tertiary tabular-nums">
+                          <div className="mt-0.5 font-sans tnum text-[10px] text-text-tertiary tabular-nums">
                             {rung.targetKbps ? `Target ${formatBitrate(rung.targetKbps)}` : null}
                             {rung.targetKbps && rung.bitrateKbps ? " · " : null}
                             {rung.bitrateKbps ? `Now ${formatBitrate(rung.bitrateKbps)}` : null}
@@ -325,17 +306,17 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
                       </div>
                       <div className="relative z-10">
                         {isPast ? (
-                          <div className="flex h-5 w-5 items-center justify-center rounded-full border border-status-completed-border bg-status-completed-bg text-status-completed-light shadow-sm">
+                          <div className="flex h-5 w-5 items-center justify-center rounded-full bg-[#33D17A]/10 text-[#33D17A]">
                             <Check className="h-3 w-3" />
                           </div>
                         ) : isCurrent ? (
-                          <div className="text-right font-mono text-xs tabular-nums">
-                            <span className="badge-active rounded px-2 py-0.5 text-[9px] font-semibold uppercase shadow-sm">
+                          <div className="text-right font-sans tnum text-xs tabular-nums">
+                            <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
                               {formatPercent(clamped, 1)}
                             </span>
                           </div>
                         ) : (
-                          <span className="font-mono text-[10px] text-text-tertiary">PENDING</span>
+                          <span className="font-sans tnum text-[10px] text-text-tertiary">Waiting</span>
                         )}
                       </div>
                     </div>

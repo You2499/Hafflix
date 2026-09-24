@@ -96,7 +96,7 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
       {/* 1. Quality & Throughput */}
       <div className="card-architectural p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between text-text-tertiary">
-          <span className="font-mono text-xs uppercase tracking-wider">
+          <span className="font-sans tnum text-[11px] font-semibold uppercase tracking-[0.08em]">
             {isQualitySearch
               ? "VMAF Optimization"
               : isComplexity
@@ -113,42 +113,42 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
               ? "Deep QC Rate"
               : isBrowserQc
               ? "Playback Harness"
-              : "Transcode Speed"}
+              : "Speed"}
           </span>
-          {isQualitySearch ? <CheckCircle2 className="h-4 w-4 text-status-completed-light" /> : <Gauge className="h-4 w-4" />}
+          {isQualitySearch ? <CheckCircle2 className="h-4 w-4 text-[#33D17A]" /> : <Gauge className="h-4 w-4 text-[#888888]" />}
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           {isQualitySearch ? (
             <>
-              <span className="font-mono text-2xl font-semibold text-status-completed-light tabular-nums">
+              <span className="font-sans tnum text-2xl font-semibold text-status-completed tabular-nums">
                 {metrics?.vmaf != null ? metrics.vmaf.toFixed(1) : "93.0"}
               </span>
-              <span className="font-mono text-xs text-text-tertiary">/ 100 VMAF</span>
+              <span className="font-sans tnum text-xs text-text-tertiary">/ 100 VMAF</span>
             </>
           ) : (
             <>
               <span
-                className={`font-mono text-2xl font-semibold tabular-nums ${
+                className={`font-sans tnum text-2xl font-semibold tabular-nums ${
                   !isRunning
                     ? "text-text-secondary"
                     : displaySpeedFloat >= 2.0
-                    ? "text-status-completed-light"
+                    ? "text-status-completed"
                     : displaySpeedFloat >= 1.0
-                    ? "text-status-active-text"
+                    ? "text-white"
                     : "text-text-secondary"
                 }`}
               >
                 {isCustomSpeedStr ? speedStr : `${displaySpeedFloat.toFixed(2)}x`}
               </span>
               {metrics?.fps && !isCustomSpeedStr ? (
-                <span className="font-mono text-xs text-text-tertiary tabular-nums">
+                <span className="font-sans tnum text-xs text-text-tertiary tabular-nums">
                   {formatFps(metrics.fps)}
                 </span>
               ) : null}
             </>
           )}
         </div>
-        <p className="mt-1 text-[11px] text-text-secondary truncate font-mono">
+        <p className="mt-1 text-[11px] text-text-secondary truncate font-sans tnum">
           {isQualitySearch
             ? metrics?.bitrate_kbps
               ? `Testing @ ${formatBitrate(metrics.bitrate_kbps)}`
@@ -158,40 +158,40 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
             : isThumbnails
             ? "WebP sprite generation"
             : isRunning && displaySpeedFloat >= 1.0
-            ? "Faster than realtime"
+            ? "—"
             : isRunning
-            ? "Processing frames"
-            : "Worker idle"}
+            ? "—"
+            : "—"}
         </p>
       </div>
 
-      {/* 2. Honest Elapsed & Dynamic ETA */}
+      {/* 2. Honest Elapsed & Time left */}
       <div className="card-architectural p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between text-text-tertiary">
-          <span className="font-mono text-xs uppercase tracking-wider">Dynamic ETA</span>
-          <Clock className="h-4 w-4" />
+          <span className="font-sans tnum text-[11px] font-semibold uppercase tracking-[0.08em]">Time left</span>
+          <Clock className="h-4 w-4 text-[#888888]" />
         </div>
         <div className="mt-2 flex items-baseline gap-2">
-          <span className="font-mono text-2xl font-semibold text-white tabular-nums">
+          <span className="font-sans tnum text-2xl font-semibold text-white tabular-nums">
             {isRunning ? formatDuration(effectiveEta) : status === "COMPLETED" ? "Completed" : "--"}
           </span>
           {isRunning && effectiveEta !== null && (
-            <span className="font-mono text-xs text-status-active-text tabular-nums">remaining</span>
+            <span className="font-sans tnum text-xs text-white tabular-nums">remaining</span>
           )}
         </div>
-        <p className="mt-1 text-[11px] text-text-secondary truncate font-mono tabular-nums">
+        <p className="mt-1 text-[11px] text-text-secondary truncate font-sans tnum tabular-nums">
           Elapsed: {formatDuration(effectiveElapsed)} · Stage: {getStageTitle(currentStage)}
         </p>
       </div>
 
-      {/* 3. Hardware Engine Acceleration & Active Rendition */}
+      {/* 3. Engine Acceleration & Active Rendition */}
       <div className="card-architectural p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between text-text-tertiary">
-          <span className="font-mono text-xs uppercase tracking-wider">Hardware Engine</span>
-          <Cpu className="h-4 w-4" />
+          <span className="font-sans tnum text-[11px] font-semibold uppercase tracking-[0.08em]">Engine</span>
+          <Cpu className="h-4 w-4 text-[#888888]" />
         </div>
         <div className="mt-2 flex items-center gap-1.5">
-          <Zap className="h-4 w-4 text-status-active-light shrink-0" />
+          <Zap className="h-4 w-4 text-white shrink-0" />
           <span className="font-semibold text-sm text-white truncate">
             {isComplexity
               ? "OpenCV SIMD / Accelerate"
@@ -206,7 +206,7 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
               : "M2 VideoToolbox"}
           </span>
         </div>
-        <p className="mt-1 text-[11px] text-text-secondary truncate font-mono">
+        <p className="mt-1 text-[11px] text-text-secondary truncate font-sans tnum">
           {metrics?.stream
             ? `${metrics.stream} (${metrics.stream_index ?? 1}/${metrics.stream_total ?? 1})`
             : metrics?.rendition
@@ -225,14 +225,14 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
             ? `Segment: ${Number(metrics.frame).toLocaleString()} / ${Number(metrics.frames_total ?? 0).toLocaleString()}`
             : isBrowserQc && metrics?.family
             ? `Family: ${metrics.family}`
-            : "Apple Silicon Hardware ASIC"}
+            : "Ready"}
         </p>
       </div>
 
       {/* 4. Stream Telemetry & Progress */}
       <div className="card-architectural p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between text-text-tertiary">
-          <span className="font-mono text-xs uppercase tracking-wider">
+          <span className="font-sans tnum text-[11px] font-semibold uppercase tracking-[0.08em]">
             {isComplexity
               ? "Motion & Detail"
               : isThumbnails
@@ -243,10 +243,10 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
               ? "Trickplay Segment"
               : "Active Telemetry"}
           </span>
-          <Activity className="h-4 w-4" />
+          <Activity className="h-4 w-4 text-[#888888]" />
         </div>
         <div className="mt-2 flex items-baseline gap-2">
-          <span className="font-mono text-xl font-semibold text-white truncate tabular-nums">
+          <span className="font-sans tnum text-xl font-semibold text-white truncate tabular-nums">
             {isComplexity && metrics?.motion_score != null
               ? `M: ${metrics.motion_score.toFixed(2)} · D: ${(metrics.detail_score ?? 0).toFixed(2)}`
               : isThumbnails && metrics?.frame
@@ -260,22 +260,22 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
               : metrics?.time || "--"}
           </span>
           {isThumbnails && metrics?.frames_total ? (
-            <span className="font-mono text-xs text-text-tertiary tabular-nums">
+            <span className="font-sans tnum text-xs text-text-tertiary tabular-nums">
               / {metrics.frames_total}
             </span>
           ) : isPackage && metrics?.fragments_total ? (
-            <span className="font-mono text-xs text-text-tertiary tabular-nums">
+            <span className="font-sans tnum text-xs text-text-tertiary tabular-nums">
               / {Number(metrics.fragments_total).toLocaleString()}
             </span>
           ) : isTrickplay && metrics?.frames_total ? (
-            <span className="font-mono text-xs text-text-tertiary tabular-nums">
+            <span className="font-sans tnum text-xs text-text-tertiary tabular-nums">
               / {Number(metrics.frames_total).toLocaleString()}
             </span>
           ) : null}
         </div>
-        <p className="mt-1 text-[11px] text-text-secondary truncate font-mono tabular-nums">
+        <p className="mt-1 text-[11px] text-text-secondary truncate font-sans tnum tabular-nums">
           {metrics?.step ||
-            (metrics?.frame ? `Frame #${metrics.frame.toLocaleString()}` : "Zero-loss fMP4 stream")}
+            (metrics?.frame ? `Frame #${metrics.frame.toLocaleString()}` : "—")}
         </p>
       </div>
     </div>

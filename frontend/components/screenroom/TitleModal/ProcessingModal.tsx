@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useMemo } from "react";
-import Link from "next/link";
-import { Play, X } from "lucide-react";
+import { X } from "lucide-react";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 import { etaLabel } from "@/lib/catalog-selectors";
 import { formatDuration } from "@/lib/formatters";
 import { hrefForWatch } from "@/lib/watch-handoff";
 import { useJobStages } from "@/hooks/useJobStages";
+import { ActionButton } from "../primitives/ActionButton";
 import { DialogShell } from "../primitives/DialogShell";
 import { ProgressRule } from "../primitives/ProgressRule";
 import { HeroArt } from "./HeroArt";
@@ -36,19 +36,19 @@ function PhaseList({ states }: { states: PhaseState[] }) {
         return (
           <li
             key={phase.id}
-            className={`flex items-baseline gap-2.5 text-[13px] ${
+            className={`flex items-baseline gap-2.5 font-sans text-[13px] ${
               state === "current"
                 ? "text-white"
                 : state === "done"
                   ? "text-white/60"
-                  : "text-white/40"
+                  : "text-white/45"
             }`}
           >
-            <span className="w-12 shrink-0 font-mono text-[11px] tabular-nums text-white/40">
+            <span className="tnum w-12 shrink-0 font-sans text-[11px] text-white/45">
               {phase.id} / 6
             </span>
             <span>{phase.name}</span>
-            <span className="text-white/40">— {state === "done" ? "done" : state === "current" ? "current" : "waiting"}</span>
+            <span className="text-white/45">— {state === "done" ? "done" : state === "current" ? "current" : "waiting"}</span>
           </li>
         );
       })}
@@ -108,14 +108,14 @@ export function ProcessingModal({ job, posterUrl, isOpen, onClose, finishedAsset
           treatmentDisplay={treatmentHolder?.titleTreatmentDisplay}
         />
 
-        <div className="-mt-px px-8 pb-8 pt-6">
+        <div className="-mt-px bg-[#181818] px-6 pb-6 pt-6">
           {!ready && job ? (
             <>
               <div
                 role="status"
                 aria-label={`Preparing ${job.title}, ${percent} percent${eta ? `, ${eta}` : ""}`}
               >
-                <p className="text-[13px] text-[#D4D4D4]">
+                <p className="font-sans text-[13px] text-[#D4D4D4]">
                   Step {phaseForStage(job.currentStage)} of 6 · {plain?.title}
                 </p>
                 <div className="mt-3">
@@ -127,38 +127,38 @@ export function ProcessingModal({ job, posterUrl, isOpen, onClose, finishedAsset
                     height={6}
                   />
                 </div>
-                <div className="mt-2 flex items-baseline justify-between font-mono text-xs tabular-nums">
-                  <span className="font-bold text-white">{percent}%</span>
+                <div className="tnum mt-2 flex items-baseline justify-between font-sans text-xs">
+                  <span className="font-semibold text-white">{percent}%</span>
                   {eta && <span className="text-white/60">{eta}</span>}
                 </div>
               </div>
 
-              <p className="mt-4 max-w-[62ch] text-[15px] leading-[1.6] text-[#D4D4D4]">
+              <p className="mt-4 max-w-[62ch] font-sans text-[15px] leading-[1.6] text-[#D4D4D4]">
                 {plain?.line}
               </p>
 
               <PhaseList states={states} />
 
-              <div className="mt-5 space-y-2.5">
+              <div className="mt-5 space-y-2">
                 {elapsed && <FactRow label="Elapsed">{elapsed}</FactRow>}
-                {eta && <FactRow label="Left">{eta}</FactRow>}
+                {eta && <FactRow label="Time left">{eta}</FactRow>}
               </div>
 
-              <p className="mt-4 text-[13px] text-white/45">You can keep browsing. This closes when ready.</p>
+              <p className="mt-4 font-sans text-[13px] text-white/45">You can keep browsing. This closes when done.</p>
             </>
           ) : finishedAsset ? (
             <div>
-              <Link
+              <ActionButton
+                variant="play"
+                size="lg"
+                label="Play"
+                ariaLabel={`Play ${finishedAsset.title}`}
                 href={hrefForWatch(finishedAsset.id)}
+                onPress={onClose}
                 autoFocus
-                onClick={onClose}
-                aria-label={`Play ${finishedAsset.title}`}
-                className="sr-focusable inline-flex h-[52px] min-w-[180px] items-center justify-center gap-2.5 rounded-full bg-white px-[30px] text-[17px] font-bold text-black transition-colors duration-150 hover:bg-[#E8E8E8] active:bg-[#D4D4D4]"
-              >
-                <Play className="h-5 w-5 fill-black" aria-hidden="true" />
-                Play
-              </Link>
-              <p className="mt-4 text-[15px] leading-[1.6] text-[#D4D4D4]">Ready to play.</p>
+                leadingIcon="play"
+              />
+              <p className="mt-4 font-sans text-[15px] leading-[1.6] text-[#D4D4D4]">Ready to play.</p>
             </div>
           ) : (
             <StaticBlock className="h-[15px] w-2/5 rounded-md" />
@@ -181,13 +181,13 @@ export function UnavailableDialog({
   if (!isOpen || !title) return null;
   return (
     <DialogShell open labelledBy="sr-unavail-title" width="sm" onClose={onClose}>
-      <div className="p-5">
+      <div className="bg-[#181818] p-6">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A8A8A8]">
+            <p className="font-sans text-caption-uppercase uppercase text-[#A8A8A8]">
               Not available
             </p>
-            <h3 id="sr-unavail-title" className="mt-1 text-[18px] font-bold text-white">
+            <h3 id="sr-unavail-title" className="mt-1 font-sans text-[18px] font-semibold text-white">
               {title}
             </h3>
           </div>
@@ -196,22 +196,24 @@ export function UnavailableDialog({
             autoFocus
             aria-label="Close"
             onClick={onClose}
-            className="sr-focusable flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
+            className="sr-focusable flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#A8A8A8] transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
-        <p className="mt-3 text-[15px] leading-[1.55] text-[#D4D4D4]">
+        <p className="mt-3 font-sans text-[15px] leading-[1.55] text-[#D4D4D4]">
           This title can’t play right now. Pick something else.
         </p>
-        <p className="mt-1 text-[13px] text-[#737373]">Nothing to do on your end.</p>
-        <button
-          type="button"
-          onClick={onClose}
-          className="sr-focusable mt-4 h-11 w-full rounded-[10px] bg-white/[0.10] text-[15px] font-semibold text-white transition hover:bg-white/[0.16]"
-        >
-          Choose something else
-        </button>
+        <div className="mt-4">
+          <ActionButton
+            variant="secondary"
+            size="lg"
+            fullWidth
+            label="Browse titles"
+            ariaLabel="Browse titles"
+            onPress={onClose}
+          />
+        </div>
       </div>
     </DialogShell>
   );

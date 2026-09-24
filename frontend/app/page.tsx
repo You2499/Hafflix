@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Masthead } from "@/components/screenroom/Masthead";
 import { Spotlight } from "@/components/screenroom/Spotlight";
+import { SpotlightSkeleton } from "@/components/screenroom/SpotlightSkeleton";
 import { CatalogGrid } from "@/components/screenroom/CatalogGrid";
 import { ResumeRail } from "@/components/screenroom/ResumeRail";
 import { GenreRails } from "@/components/screenroom/GenreRail";
@@ -24,10 +25,10 @@ import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 
 function friendlyError(message: string): { title: string; body: string } {
   if (/processing/i.test(message)) {
-    return { title: "Not ready yet", body: "This title is still being prepared. Check back soon." };
+    return { title: "Not ready yet", body: "This title is still being prepared." };
   }
   if (/HTTP 4\d\d/.test(message)) {
-    return { title: "That title is not here", body: "It may have been removed. Pick something else." };
+    return { title: "Not found", body: "It may have been removed. Pick something else." };
   }
   return { title: "Couldn’t load titles", body: "Check your connection and try again." };
 }
@@ -71,7 +72,7 @@ export default function HafflixPage() {
     })
       .catch(() => undefined)
       .finally(() => reloadContinue());
-    setToast({ message: "Back in continue watching" });
+    setToast({ message: "Restored to continue watching" });
   }, [reloadContinue]);
 
   const restoreRef = useRef<(() => void) | null>(null);
@@ -196,7 +197,7 @@ export default function HafflixPage() {
   const showContinue = continueItems.length > 0 && !isSearching;
 
   return (
-    <div className="min-h-screen bg-[#07080B] text-white">
+    <div className="min-h-screen bg-[#0F0F0F] font-sans text-white">
       <Masthead searchQuery={search} onSearchChange={setSearch} />
 
       {catalog.active.length > 0 && (
@@ -208,8 +209,11 @@ export default function HafflixPage() {
         />
       )}
 
-      {showHero && catalog.heroPick && (
-        <Spotlight asset={catalog.heroPick} onOpenDetails={openDetails} />
+      {isLoading && !catalog.heroPick ? (
+        <SpotlightSkeleton />
+      ) : (
+        showHero &&
+        catalog.heroPick && <Spotlight asset={catalog.heroPick} onOpenDetails={openDetails} />
       )}
 
       {showContinue && (
@@ -234,7 +238,7 @@ export default function HafflixPage() {
       )}
 
       {isSearching ? (
-        <main className="mx-auto max-w-[1440px] px-5 py-10 lg:px-16">
+        <main className="mx-auto max-w-[1280px] px-5 py-10 lg:px-6">
           <span className="sr-only" role="status" aria-live="polite">
             {`${catalog.counts.total} titles`}
           </span>
@@ -281,7 +285,7 @@ export default function HafflixPage() {
             playingId={measuringId}
           />
           {error && (
-            <main className="mx-auto max-w-[1440px] px-5 py-10 lg:px-16">
+            <main className="mx-auto max-w-[1280px] px-5 py-10 lg:px-6">
               {(() => {
                 const friendly = friendlyError(error);
                 return (
@@ -295,7 +299,7 @@ export default function HafflixPage() {
             </main>
           )}
           {!isLoading && !error && library.length === 0 && (
-            <main className="mx-auto max-w-[1440px] px-5 py-10 lg:px-16">
+            <main className="mx-auto max-w-[1280px] px-5 py-10 lg:px-6">
               <EmptyStage
                 kind={catalog.active.length > 0 ? "preparing" : "library"}
                 onReset={undefined}
@@ -303,7 +307,7 @@ export default function HafflixPage() {
             </main>
           )}
           {!isLoading && !error && library.length > 0 && catalog.genreRows.length === 0 && (
-            <main className="mx-auto max-w-[1440px] px-5 py-10 lg:px-16">
+            <main className="mx-auto max-w-[1280px] px-5 py-10 lg:px-6">
               <EmptyStage kind="unenriched" onReset={undefined} />
             </main>
           )}

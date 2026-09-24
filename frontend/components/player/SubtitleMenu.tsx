@@ -31,10 +31,10 @@ export function SubtitleMenu({
   const off = !tracks.some((t) => t.active && t.index !== -1);
 
   const rowClass = (isSelected: boolean) =>
-    `flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${
+    `flex w-full items-center justify-between rounded-md px-3 py-2 text-left font-sans text-sm transition-colors duration-150 ease-out ${
       isSelected
         ? "bg-white font-medium text-black"
-        : "text-white/75 hover:bg-white/8 hover:text-white"
+        : "text-white/75 hover:bg-white/10 hover:text-white"
     }`;
 
   const pick = (index: number) => {
@@ -47,7 +47,7 @@ export function SubtitleMenu({
       <button
         type="button"
         onClick={onToggle}
-        className="flex items-center gap-1.5 rounded-full px-2.5 py-2 text-xs font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+        className="sr-focusable flex items-center gap-1.5 rounded-md px-2.5 py-2 font-sans text-xs font-medium text-white/80 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
         aria-label="Subtitles"
         aria-expanded={open}
       >
@@ -64,7 +64,7 @@ export function SubtitleMenu({
             onClick={onClose}
             className="fixed inset-0 z-40 cursor-default"
           />
-          <div className="absolute bottom-full right-0 z-50 mb-3 w-60 overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/95 shadow-2xl backdrop-blur-xl">
+          <div className="absolute bottom-full right-0 z-50 mb-3 w-60 overflow-hidden rounded-xl border border-[#333333] bg-[#181818]">
             <div className="max-h-48 space-y-0.5 overflow-y-auto p-2">
               <button type="button" onClick={() => pick(-1)} className={rowClass(off)}>
                 Off
@@ -84,34 +84,34 @@ export function SubtitleMenu({
               ))}
             </div>
 
-            <div className="border-t border-white/8 p-2">
-              <div className="flex items-center justify-between px-1 text-[11px] text-white/40">
+            <div className="border-t border-[#222222] p-2">
+              <div className="flex items-center justify-between px-1 font-sans text-[11px] text-white/40">
                 <span>Sync</span>
-                <span className="font-mono tabular-nums text-white/70">
-                  {offsetMs > 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
+                <span className="tnum font-sans text-white/70">
+                  {offsetMs > 0 ? `+${offsetMs} ms` : `${offsetMs} ms`}
                 </span>
               </div>
               <div className="mt-1.5 flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => onOffsetChange(offsetMs - 50)}
-                  className="flex-1 rounded-lg bg-white/5 py-1.5 text-center font-mono text-xs text-white/75 transition hover:bg-white/10 hover:text-white"
+                  className="tnum flex-1 rounded-md bg-[#222222] py-1.5 text-center font-sans text-xs text-white/75 transition-colors duration-150 ease-out hover:bg-[#2A2A2A] hover:text-white"
                 >
-                  −50
+                  -50 ms
                 </button>
                 <button
                   type="button"
                   onClick={() => onOffsetChange(0)}
-                  className="rounded-lg bg-white/5 px-2.5 py-1.5 text-center font-mono text-xs text-white/75 transition hover:bg-white/10 hover:text-white"
+                  className="rounded-md bg-[#222222] px-2.5 py-1.5 text-center font-sans text-xs text-white/75 transition-colors duration-150 ease-out hover:bg-[#2A2A2A] hover:text-white"
                 >
                   Reset
                 </button>
                 <button
                   type="button"
                   onClick={() => onOffsetChange(offsetMs + 50)}
-                  className="flex-1 rounded-lg bg-white/5 py-1.5 text-center font-mono text-xs text-white/75 transition hover:bg-white/10 hover:text-white"
+                  className="tnum flex-1 rounded-md bg-[#222222] py-1.5 text-center font-sans text-xs text-white/75 transition-colors duration-150 ease-out hover:bg-[#2A2A2A] hover:text-white"
                 >
-                  +50
+                  +50 ms
                 </button>
               </div>
             </div>

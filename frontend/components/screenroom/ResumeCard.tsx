@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Image from "next/image";
-import { Film, Play } from "lucide-react";
+import { Film, Play, X } from "lucide-react";
 import type { LibraryAsset } from "@/types/v3";
 import { treatmentOverlayStyle } from "@/lib/treatment";
 import { ProgressRule } from "./primitives/ProgressRule";
@@ -24,7 +24,7 @@ interface ResumeCardProps {
   eager?: boolean;
 }
 
-/** Clean-cover resume tile. Cover → details. Play circle → direct resume. */
+/** Clean-cover resume tile. Progress below tile, never overlaid. */
 export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, eager }: ResumeCardProps) {
   const { asset, fraction, percent, remaining, resumeAt } = item;
   const [posterLoaded, setPosterLoaded] = useState(false);
@@ -32,8 +32,6 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
   const [treatmentLoaded, setTreatmentLoaded] = useState(false);
   const [treatmentFailed, setTreatmentFailed] = useState(false);
   const busy = playingId === asset.id;
-  // Atomic paint: blank tile until BOTH cover and treatment are ready, then
-  // they appear in the same commit — never sequenced on cold loads.
   const hasTreatment = !!asset.titleTreatmentUrl;
   const posterSettled = posterLoaded || posterFailed || !asset.posterUrl;
   const treatmentSettled = treatmentLoaded || treatmentFailed || !hasTreatment;
@@ -41,7 +39,7 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
   const showTreatment = ready && posterLoaded && treatmentLoaded;
   return (
     <article className="group relative w-full">
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#14161C] transition-all duration-200 ease-out group-hover:-translate-y-1.5 group-hover:scale-[1.04] group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.80)]">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#181818]">
         <button
           type="button"
           onClick={() => onOpenDetails(asset)}
@@ -62,13 +60,13 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
             draggable={false}
             onLoad={() => setPosterLoaded(true)}
             onError={() => setPosterFailed(true)}
-            className={`object-cover object-center transition-opacity duration-300 ${ready && posterLoaded ? "opacity-100" : "opacity-0"}`}
+            className={`object-cover object-center transition-opacity duration-150 ease-out ${ready && posterLoaded ? "opacity-100" : "opacity-0"}`}
             data-loaded={posterLoaded}
           />
         ) : null}
         {(!asset.posterUrl || (ready && posterFailed)) && (
           <div className="flex h-full w-full items-center justify-center p-3 text-center" aria-hidden="true">
-            <Film className="h-8 w-8 text-[#2A2A2E]" strokeWidth={1.25} />
+            <Film className="h-8 w-8 text-[#333333]" strokeWidth={1.25} />
           </div>
         )}
         {asset.titleTreatmentUrl ? (
@@ -85,7 +83,7 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
               decoding="async"
               onLoad={() => setTreatmentLoaded(true)}
               onError={() => setTreatmentFailed(true)}
-              className={`w-full drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] transition-opacity duration-200 ${showTreatment ? "opacity-100" : "opacity-0"}`}
+              className={`w-full transition-opacity duration-150 ease-out ${showTreatment ? "opacity-100" : "opacity-0"}`}
             />
           </div>
         ) : null}
@@ -93,8 +91,8 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
           type="button"
           onClick={() => onPlay(asset, resumeAt)}
           disabled={busy}
-          aria-label={busy ? `Measuring connection for ${asset.title}` : `Resume ${asset.title}, ${remaining}`}
-          className="sr-focusable absolute inset-0 z-20 m-auto flex h-[52px] w-[52px] items-center justify-center rounded-full bg-white/95 opacity-0 shadow-[0_8px_32px_rgba(0,0,0,0.6)] transition-all duration-200 hover:scale-105 disabled:cursor-wait group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+          aria-label={busy ? `Loading ${asset.title}` : `Resume ${asset.title}, ${remaining}`}
+          className="sr-focusable absolute inset-0 z-20 m-auto flex h-[52px] w-[52px] items-center justify-center rounded-full bg-white/95 opacity-0 transition-opacity duration-150 ease-out disabled:cursor-wait group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Play className="ml-0.5 h-5 w-5 fill-black text-black" aria-hidden="true" />
         </button>
@@ -102,9 +100,9 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
           type="button"
           aria-label={`Remove ${asset.title} from continue watching`}
           onClick={() => onRemove(asset.id)}
-          className="sr-focusable absolute right-2.5 top-2.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white/70 opacity-0 transition hover:bg-black/80 hover:text-white group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+          className="sr-focusable absolute right-2.5 top-2.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 font-sans text-white/70 opacity-0 transition-colors duration-150 ease-out hover:bg-black/80 hover:text-white group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
         >
-          <span className="text-sm font-light leading-none" aria-hidden="true">×</span>
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
       <div className="mx-auto mt-2.5 w-[65%]">

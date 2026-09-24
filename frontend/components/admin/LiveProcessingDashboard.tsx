@@ -2,8 +2,9 @@
 
 import React, { memo } from "react";
 import Link from "next/link";
-import { Play, RotateCcw, StopCircle, Terminal } from "lucide-react";
+import { Play, RotateCcw, StopCircle } from "lucide-react";
 import { StageStepper } from "./StageStepper";
+import { Dropdown } from "@/components/primitives/Dropdown";
 import { MetricsHUD } from "./MetricsHUD";
 import { LiveTerminalConsole } from "./LiveTerminalConsole";
 import { RenditionLadderMonitor } from "./RenditionLadderMonitor";
@@ -11,6 +12,7 @@ import type { LogEntry } from "@/hooks/useJobLogs";
 import type { JobStageRecord, ProcessingJobCard, TelemetryMetrics } from "@/types/v3";
 
 interface LiveProcessingDashboardProps {
+  isLoading?: boolean;
   activeJob: ProcessingJobCard | null;
   jobs: ProcessingJobCard[];
   stages?: JobStageRecord[];
@@ -26,6 +28,7 @@ interface LiveProcessingDashboardProps {
 }
 
 export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = memo(function LiveProcessingDashboard({
+  isLoading = false,
   activeJob,
   jobs,
   stages = [],
@@ -40,12 +43,37 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
   onResumeJob,
 }) {
   if (!activeJob) {
+    if (isLoading) {
+      return (
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Loading processing"
+          className="space-y-6 font-sans"
+        >
+          <p className="sr-only">Loading processing…</p>
+          <div aria-hidden="true" className="space-y-6">
+            <div className="h-[76px] rounded-xl border border-[#222222] bg-[#181818]" />
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div key={i} className="h-[110px] rounded-md border border-[#222222] bg-[#181818]" />
+              ))}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="h-[100px] rounded-md border border-[#222222] bg-[#181818]" />
+              ))}
+            </div>
+            <div className="h-[380px] rounded-xl border border-[#222222] bg-[#000000]" />
+          </div>
+        </div>
+      );
+    }
     return (
-      <div className="flex flex-col items-center justify-center rounded-xl border border-cinema-border bg-cinema-surface/40 p-12 text-center">
-        <Terminal className="h-10 w-10 text-cinema-muted/50 mb-3" />
-        <h3 className="font-semibold text-lg text-white">No Active Processing Jobs</h3>
-        <p className="mt-1 max-w-md text-sm text-cinema-muted">
-          Select or drop a movie in the Ingest tab to initiate Apple Silicon hardware encoding and real-time QC.
+      <div className="flex flex-col items-center justify-center rounded-xl border border-[#222222] bg-[#181818] p-12 text-center font-sans">
+        <h3 className="font-sans text-[15px] font-semibold text-white">No jobs running.</h3>
+        <p className="mt-1 max-w-md font-sans text-sm text-[#A8A8A8]">
+          Ingest a file to start.
         </p>
       </div>
     );
@@ -56,43 +84,42 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
   const isDone = activeJob.status === "COMPLETED";
 
   return (
-    <div className="space-y-5">
-      {/* Active Job Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-cinema-border bg-cinema-surface p-5">
+    <div className="space-y-6 font-sans">
+      <div className="flex flex-col justify-between gap-4 rounded-xl border border-[#222222] bg-[#181818] p-4 sm:flex-row sm:items-center">
         <div>
           <div className="flex items-center gap-3">
-            <h2 className="font-semibold text-xl text-white truncate max-w-xl">
+            <h2 className="max-w-xl truncate font-sans text-[15px] font-semibold text-white">
               {activeJob.title}
             </h2>
             <span
-              className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold uppercase ${
+              className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-sans text-[11px] font-semibold uppercase ${
                 isDone
-                  ? "badge-completed"
+                  ? "bg-[#33D17A]/10 text-[#33D17A]"
                   : isFailed
-                  ? "badge-failed"
+                  ? "bg-[#FF4D4D]/10 text-[#FF5C5C]"
                   : isRunning
-                  ? "badge-active"
-                  : "badge-pending"
+                  ? "bg-white/10 text-white"
+                  : "bg-[#222222] text-[#888888]"
               }`}
             >
-              {activeJob.status}
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
+              {activeJob.status === "COMPLETED" ? "Done" : activeJob.status === "QUEUED" ? "Queued" : activeJob.status === "RUNNING" ? "Running" : activeJob.status === "FAILED" ? "Failed" : activeJob.status}
             </span>
           </div>
-          <p className="mt-1 font-mono text-xs text-cinema-muted">
-            Job ID: {activeJob.id} · Asset ID: {activeJob.assetId}
+          <p className="tnum mt-1 font-sans text-[11px] text-[#888888]">
+            {activeJob.id.slice(0, 8)}… · {activeJob.assetId.slice(0, 8)}…
           </p>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           {activeJob.status === "QUEUED" && onResumeJob && (
             <button
               type="button"
               onClick={() => onResumeJob(activeJob.id)}
-              className="flex items-center gap-1.5 rounded-lg border border-status-running/40 bg-status-running/10 px-4 py-2 text-xs font-semibold text-status-running hover:bg-status-running/20 transition"
+              className="sr-focusable flex h-9 items-center gap-1.5 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8]"
             >
-              <Play className="h-4 w-4 fill-status-running" />
-              <span>Resume Processing</span>
+              <Play className="h-4 w-4" />
+              <span>Resume</span>
             </button>
           )}
 
@@ -100,10 +127,10 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
             <button
               type="button"
               onClick={() => onCancelJob(activeJob.id)}
-              className="flex items-center gap-1.5 rounded-lg border border-status-error/40 bg-status-error/10 px-4 py-2 text-xs font-semibold text-status-error hover:bg-status-error/20 transition"
+              className="sr-focusable flex h-9 items-center gap-1.5 rounded-md border border-[#FF4D4D]/40 px-4 font-sans text-[13px] font-semibold text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10"
             >
               <StopCircle className="h-4 w-4" />
-              <span>Cancel Job</span>
+              <span>Cancel</span>
             </button>
           )}
 
@@ -111,40 +138,35 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
             <button
               type="button"
               onClick={() => (onResumeJob ? onResumeJob(activeJob.id) : onRetryJob(activeJob.id))}
-              className="flex items-center gap-1.5 rounded-lg border border-status-running/40 bg-status-running/10 px-4 py-2 text-xs font-semibold text-status-running hover:bg-status-running/20 transition"
+              className="sr-focusable flex h-9 items-center gap-1.5 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8]"
             >
               <RotateCcw className="h-4 w-4" />
-              <span>Resume from Checkpoint</span>
+              <span>Retry</span>
             </button>
           )}
 
           {isDone && activeJob.playable && (
             <Link
               href={`/watch/${activeJob.assetId}`}
-              className="flex items-center gap-1.5 rounded bg-white px-4 py-2 text-xs font-semibold text-obsidian hover:bg-zinc-200 transition-colors"
+              className="sr-focusable flex h-9 items-center rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8]"
             >
-              <span>Watch Now</span>
+              <span>Play</span>
             </Link>
           )}
 
-          {/* Job Selector Dropdown if multiple jobs */}
           {jobs.length > 1 && (
-            <select
-              value={activeJob.id}
-              onChange={(e) => onSelectJob(e.target.value)}
-              className="rounded-lg border border-cinema-border bg-cinema-black px-3 py-2 font-mono text-xs text-white outline-none focus:border-cinema-muted"
-            >
-              {jobs.map((j) => (
-                <option key={j.id} value={j.id}>
-                  {j.title} [{j.status}]
-                </option>
-              ))}
-            </select>
+            <div className="w-56">
+              <Dropdown
+                value={activeJob.id}
+                onChange={(next) => onSelectJob(next)}
+                ariaLabel="Select job"
+                options={jobs.map((j) => ({ value: j.id, label: j.title, hint: j.status }))}
+              />
+            </div>
           )}
         </div>
       </div>
 
-      {/* 1. Visual Stage Stepper */}
       <StageStepper
         currentStage={activeJob.currentStage}
         progressPercent={activeJob.progressPercent}
@@ -152,7 +174,6 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
         stages={stages}
       />
 
-      {/* 2. Metrics HUD */}
       <MetricsHUD
         metrics={metrics}
         etaSeconds={activeJob.etaSeconds}
@@ -161,7 +182,6 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
         status={activeJob.status}
       />
 
-      {/* 3. Multi-Rendition Ladder Monitor (live per-rung state from logs) */}
       <RenditionLadderMonitor
         jobId={activeJob.id}
         metrics={metrics}
@@ -170,7 +190,6 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
         status={activeJob.status}
       />
 
-      {/* 4. Live Monospace Terminal */}
       <LiveTerminalConsole
         logs={logs}
         isStreamPaused={isStreamPaused}

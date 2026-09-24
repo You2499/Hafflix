@@ -15,13 +15,8 @@ interface PosterCardProps {
 }
 
 /**
- * Floating cover — art only. No overlay, no badges, no text on the image.
- * Cover click → details modal. Play circle → measured direct play.
- *
- * Atomic paint: the tile stays blank until BOTH the cover and the title
- * treatment have loaded, then they appear in the same commit. On cold
- * loads the small treatment PNG otherwise wins the race against the
- * optimizer-routed poster and the two visibly pop in sequence.
+ * Art-only tile. L0 flat canvas, L1 art + treatment, L6 opacity-only play.
+ * No text, badges, progress, gradients, lift, or scale on this layer.
  */
 export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: PosterCardProps) {
   const [posterLoaded, setPosterLoaded] = useState(false);
@@ -37,7 +32,7 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
 
   return (
     <article className="group relative w-full">
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#14161C] transition-all duration-200 ease-out group-hover:-translate-y-1.5 group-hover:scale-[1.04] group-hover:shadow-[0_24px_48px_rgba(0,0,0,0.8)]">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#181818]">
         <button
           type="button"
           onClick={() => onOpenDetails(asset)}
@@ -58,14 +53,14 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
             draggable={false}
             onLoad={() => setPosterLoaded(true)}
             onError={() => setPosterFailed(true)}
-            className={`object-cover object-center transition-opacity duration-300 ${ready && posterLoaded ? "opacity-100" : "opacity-0"}`}
+            className={`object-cover object-center transition-opacity duration-150 ease-out ${ready && posterLoaded ? "opacity-100" : "opacity-0"}`}
             data-loaded={posterLoaded}
           />
         ) : null}
         {(!asset.posterUrl || (ready && posterFailed)) && (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center" aria-hidden="true">
-            <Film className="h-8 w-8 text-[#2A2A2E]" strokeWidth={1.25} />
-            <span className="line-clamp-3 text-xl font-extrabold leading-tight text-white">{asset.title}</span>
+            <Film className="h-8 w-8 text-[#333333]" strokeWidth={1.25} />
+            <span className="line-clamp-3 font-sans text-xl font-semibold leading-tight text-white">{asset.title}</span>
           </div>
         )}
         {asset.titleTreatmentUrl ? (
@@ -82,7 +77,7 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
               decoding="async"
               onLoad={() => setTreatmentLoaded(true)}
               onError={() => setTreatmentFailed(true)}
-              className={`w-full drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] transition-opacity duration-200 ${showTreatment ? "opacity-100" : "opacity-0"}`}
+              className={`w-full transition-opacity duration-150 ease-out ${showTreatment ? "opacity-100" : "opacity-0"}`}
             />
           </div>
         ) : null}
@@ -90,8 +85,8 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
           type="button"
           onClick={() => onPlay(asset)}
           disabled={busy}
-          aria-label={busy ? `Measuring connection for ${asset.title}` : `Play ${asset.title}`}
-          className="sr-focusable absolute inset-0 z-20 m-auto flex h-[72px] w-[72px] items-center justify-center rounded-full bg-white/95 opacity-0 shadow-[0_8px_32px_rgba(0,0,0,0.6)] transition-all duration-200 hover:scale-105 disabled:cursor-wait group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+          aria-label={busy ? `Loading ${asset.title}` : `Play ${asset.title}`}
+          className="sr-focusable absolute inset-0 z-20 m-auto flex h-[72px] w-[72px] items-center justify-center rounded-full bg-white/95 opacity-0 transition-opacity duration-150 ease-out disabled:cursor-wait group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Play className="ml-1 h-7 w-7 fill-black text-black" aria-hidden="true" />
         </button>

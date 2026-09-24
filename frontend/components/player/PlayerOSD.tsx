@@ -14,6 +14,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { SeekTimeline } from "./SeekTimeline";
+import { Slider } from "@/components/primitives/Slider";
 import { SubtitleMenu, type SubtitleTrackOption } from "./SubtitleMenu";
 import { QualityMenu, type LockedQuality, type QualityLevel } from "./QualityMenu";
 import type { MediaFamily } from "@/types/v3";
@@ -284,24 +285,26 @@ export function PlayerOSD({
     >
       <div className="absolute inset-0 z-0" onClick={onTogglePlay} />
       <div
-        className={`pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 via-black/30 to-transparent transition-opacity duration-300 ${
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-0 top-0 h-20 bg-black/55 transition-opacity duration-150 ease-out ${
           isVisible || !isPlaying ? "opacity-100" : "opacity-0"
         }`}
       />
       <div
-        className={`pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-black/90 via-black/45 to-transparent transition-opacity duration-300 ${
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-[120px] bg-black/65 transition-opacity duration-150 ease-out ${
           isVisible || !isPlaying ? "opacity-100" : "opacity-0"
         }`}
       />
 
       <div
-        className={`relative z-10 flex items-start justify-start px-6 pt-5 transition-opacity duration-300 ${
+        className={`relative z-10 flex items-start justify-start px-6 pt-5 transition-opacity duration-150 ease-out ${
           isVisible || !isPlaying ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 rounded-full bg-white/8 px-3 py-1.5 text-sm text-white/80 backdrop-blur-md transition hover:bg-white/14 hover:text-white"
+          className="sr-focusable inline-flex items-center gap-1.5 rounded-md bg-[#222222] px-3 py-1.5 font-sans text-[13px] font-medium text-white/80 transition-colors duration-150 ease-out hover:bg-[#2A2A2A] hover:text-white"
         >
           <ChevronLeft className="h-4 w-4" />
           Back
@@ -311,16 +314,16 @@ export function PlayerOSD({
       <button
         type="button"
         onClick={onTogglePlay}
-        className={`absolute left-1/2 top-1/2 z-10 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/12 text-white shadow-2xl backdrop-blur-md transition duration-300 hover:bg-white/20 ${
+        className={`absolute left-1/2 top-1/2 z-10 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-opacity duration-150 ease-out hover:bg-white/20 ${
           isPlaying && !isVisible ? "opacity-0 pointer-events-none" : "opacity-100"
-        } ${isPlaying ? "scale-95" : "scale-100"}`}
+        }`}
         aria-label={isPlaying ? "Pause" : "Play"}
       >
         {isPlaying ? <Pause className="h-8 w-8 fill-white" /> : <Play className="ml-1 h-8 w-8 fill-white" />}
       </button>
 
       <div
-        className={`relative z-10 px-6 pb-5 transition-opacity duration-300 ${
+        className={`relative z-10 px-6 pb-5 transition-opacity duration-150 ease-out ${
           isVisible || !isPlaying ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
@@ -333,14 +336,14 @@ export function PlayerOSD({
         />
 
         <div className="relative mt-3 flex items-center justify-between gap-4 text-white">
-          <div className="pointer-events-none absolute left-1/2 top-1/2 hidden max-w-[36%] -translate-x-1/2 -translate-y-1/2 truncate text-center text-sm font-medium tracking-wide text-white/90 sm:block">
+          <div className="pointer-events-none absolute left-1/2 top-1/2 hidden max-w-[36%] -translate-x-1/2 -translate-y-1/2 truncate text-center font-sans text-sm font-medium text-white/90 sm:block">
             {title}
           </div>
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={onTogglePlay}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-black transition hover:bg-white/90"
+              className="sr-focusable flex h-11 w-11 items-center justify-center rounded-full bg-white text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8]"
               aria-label={isPlaying ? "Pause" : "Play"}
             >
               {isPlaying ? (
@@ -353,28 +356,29 @@ export function PlayerOSD({
             <button
               type="button"
               onClick={() => handleSeek(Math.max(0, currentTime - 10))}
-              className="rounded-full p-2 text-white/75 transition hover:bg-white/10 hover:text-white"
-              title="Back 10s"
+              className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
+              title="Back 10 seconds"
             >
               <RotateCcw className="h-5 w-5" />
             </button>
             <button
               type="button"
               onClick={() => handleSeek(Math.min(duration, currentTime + 10))}
-              className="rounded-full p-2 text-white/75 transition hover:bg-white/10 hover:text-white"
-              title="Forward 10s"
+              className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
+              title="Forward 10 seconds"
             >
               <RotateCw className="h-5 w-5" />
             </button>
 
-            <div className="group/volume flex items-center gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
                   if (video) video.muted = !video.muted;
                 }}
-                className="rounded-full p-2 text-white/75 transition hover:bg-white/10 hover:text-white"
+                className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
                 title="Mute"
+                aria-label={isMuted ? "Unmute" : "Mute"}
               >
                 {isMuted || volume === 0 ? (
                   <VolumeX className="h-5 w-5" />
@@ -382,23 +386,25 @@ export function PlayerOSD({
                   <Volume2 className="h-5 w-5" />
                 )}
               </button>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={isMuted ? 0 : volume}
-                onChange={(e) => {
-                  if (video) {
-                    video.volume = parseFloat(e.target.value);
-                    video.muted = false;
-                  }
-                }}
-                className="h-1 w-0 cursor-pointer accent-white opacity-0 transition-all duration-200 group-hover/volume:w-24 group-hover/volume:opacity-100 [@media(hover:none)]:w-24 [@media(hover:none)]:opacity-100"
-              />
+              <div className="w-24">
+                <Slider
+                  value={isMuted ? 0 : volume}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  onChange={(next) => {
+                    if (video) {
+                      video.volume = next;
+                      video.muted = false;
+                    }
+                  }}
+                  ariaLabel="Volume"
+                  variant="overlay"
+                />
+              </div>
             </div>
 
-            <span className="ml-1 font-mono text-xs tabular-nums text-white/70">
+            <span className="tnum ml-1 font-sans text-xs text-white/70">
               {formatTime(currentTime)}
               <span className="text-white/35"> / {formatTime(duration)}</span>
             </span>
@@ -432,8 +438,8 @@ export function PlayerOSD({
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="rounded-full p-2 text-white/75 transition hover:bg-white/10 hover:text-white"
-              title="Fullscreen (F)"
+              className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
+              title="Fullscreen"
             >
               {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
             </button>

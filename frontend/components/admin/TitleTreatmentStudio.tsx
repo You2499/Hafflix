@@ -15,6 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { Slider } from "@/components/primitives/Slider";
 
 interface TitleBand {
   x: number;
@@ -713,21 +714,20 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
   // ---- shared bits ------------------------------------------------------
 
   const slider = (label: string, value: number, min: number, max: number, step: number, onChange: (v: number) => void, format: (v: number) => string) => (
-    <label className="block">
-      <span className="flex items-center justify-between font-mono text-[11px] text-text-secondary">
+    <div>
+      <span className="flex items-center justify-between font-sans tnum text-[11px] text-text-secondary">
         <span>{label}</span>
         <span className="text-white">{format(value)}</span>
       </span>
-      <input
-        type="range"
+      <Slider
+        value={value}
         min={min}
         max={max}
         step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="mt-1 w-full accent-white"
+        onChange={onChange}
+        ariaLabel={label}
       />
-    </label>
+    </div>
   );
 
   // Effective card-preview placement: explicit values win, otherwise the
@@ -795,20 +795,20 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
       disabled={!s.enabled || busy === "refine"}
       onClick={() => setStep(s.id)}
       aria-current={s.id === step ? "step" : undefined}
-      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-40 ${
         s.id === step ? "bg-white text-black" : "border border-architectural-subtle text-text-secondary hover:text-white"
       }`}
     >
-      <span className="font-mono tabular-nums">{s.n}</span>
+      <span className="font-sans tnum tabular-nums">{s.n}</span>
       {s.label}
     </button>
   );
 
   return (
-    <div className="rounded-xl border border-architectural-subtle bg-surface p-5 sm:p-6 space-y-4">
-      <div className="flex flex-wrap items-center gap-2 border-b border-architectural-subtle pb-3">
+    <div className="rounded-xl border border-architectural-subtle bg-surface p-5 space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
         <ScanText className="h-4 w-4 text-text-tertiary" />
-        <h3 className="font-semibold text-sm text-white">Title Treatment Overlay</h3>
+        <h3 className="font-sans text-[15px] font-semibold text-white">Title art</h3>
         <div className="ml-auto flex flex-wrap items-center gap-1.5" role="list" aria-label="Studio steps">
           {steps.map(stepButton)}
         </div>
@@ -821,13 +821,13 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
       </p>
 
       {error && (
-        <p className="rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs text-red-300">{error}</p>
+        <p className="rounded-md border border-[#FF4D4D]/40 bg-[#FF4D4D]/10 px-3 py-2 font-sans text-xs text-white">{error}</p>
       )}
 
       {step === "source" && (
         <div className="space-y-4">
           {currentUrl ? (
-            <div className="flex items-center gap-4 rounded-lg border border-architectural-subtle bg-obsidian/60 p-3">
+            <div className="flex items-center gap-4 rounded-md border border-architectural-subtle bg-[#000000] p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={currentUrl}
@@ -836,7 +836,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               />
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-white">Existing overlay detected</p>
-                <p className="mt-1 truncate font-mono text-[11px] text-text-secondary">
+                <p className="mt-1 truncate font-sans tnum text-[11px] text-text-secondary">
                   {savedParams &&
                   [savedParams.x, savedParams.y, savedParams.w, savedParams.h].every((v) => typeof v === "number")
                     ? `box ${Math.round((savedParams.x as number) * 100)}%/${Math.round((savedParams.y as number) * 100)}% ${Math.round((savedParams.w as number) * 100)}×${Math.round((savedParams.h as number) * 100)} · ${savedParams.mode ?? "keyed"} · size ${Math.round(displayScale * 100)}%${placementSummary}`
@@ -849,10 +849,10 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   disabled={busy === "apply" || !placementDirty}
                   onClick={() => void handleApplyPlacement()}
                   title={placementDirty ? "Apply current placement" : "Matches the saved placement"}
-                  className="flex items-center gap-1.5 rounded-lg border border-architectural-subtle px-3.5 py-2 text-xs font-semibold text-white transition hover:border-white/40 disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-md border border-architectural-subtle px-3.5 py-2 text-xs font-semibold text-white transition-colors duration-150 ease-out hover:border-[#333333] disabled:opacity-50"
                 >
                   {busy === "apply" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Loader2 className="h-3.5 w-3.5" />
                   ) : applyOk && !placementDirty ? (
                     <Check className="h-3.5 w-3.5" />
                   ) : null}
@@ -862,23 +862,23 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   type="button"
                   disabled={busy === "edit"}
                   onClick={() => void handleEditExisting()}
-                  className="flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+                  className="sr-focusable flex h-9 items-center gap-1.5 rounded-md bg-white px-3.5 font-sans text-xs font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
                 >
-                  {busy === "edit" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Pencil className="h-3.5 w-3.5" />}
+                  {busy === "edit" ? <Loader2 className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
                   Edit values
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleRemove()}
                   aria-label="Remove title treatment overlay"
-                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-architectural-subtle text-text-secondary transition hover:border-red-500/50 hover:text-red-400"
+                  className="flex h-10 w-10 items-center justify-center rounded-md border border-architectural-subtle text-text-secondary transition-colors duration-150 ease-out hover:border-[#333333] hover:text-white"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
             </div>
           ) : (
-            <p className="rounded-lg border border-dashed border-architectural-subtle px-4 py-3 text-xs text-text-secondary">
+            <p className="rounded-md border border-dashed border-architectural-subtle px-4 py-3 text-xs text-text-secondary">
               No overlay saved for this title yet — upload the vertical poster to cut one.
             </p>
           )}
@@ -899,17 +899,17 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
             <button
               type="button"
               onClick={() => verticalInputRef.current?.click()}
-              className="w-full rounded-lg border border-dashed border-architectural-subtle bg-obsidian/60 px-4 py-3 text-xs font-medium text-white transition hover:border-white/40"
+              className="w-full rounded-md border border-dashed border-architectural-subtle bg-[#000000] px-4 py-3 text-xs font-medium text-white transition-colors duration-150 ease-out hover:border-[#333333]"
             >
               {verticalFile ? verticalFile.name : "Choose vertical poster"}
             </button>
             {verticalPreview && (
-              <div className="relative overflow-hidden rounded-lg border border-architectural-subtle">
+              <div className="relative overflow-hidden rounded-md border border-architectural-subtle">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={verticalPreview} alt="Vertical poster" className="max-h-80 w-full object-contain bg-black" />
                 {imgSize && (
                   <div
-                    className="pointer-events-none absolute border-2 border-[#E50914]"
+                    className="pointer-events-none absolute border-2 border-white/60"
                     style={{
                       left: `${box.x * 100}%`,
                       top: `${box.y * 100}%`,
@@ -924,7 +924,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               type="button"
               disabled={!verticalFile || busy === "detect"}
               onClick={() => void handleDetect()}
-              className="relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-lg bg-white px-4 py-2.5 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+              className="sr-focusable relative flex h-10 w-full items-center justify-center gap-2 overflow-hidden rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
             >
               {busy === "detect" && detectProgress != null && (
                 <span
@@ -938,10 +938,10 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 />
               )}
               {busy === "detect" && detectAnalyzing && (
-                <span aria-hidden="true" className="sr-detect-shimmer absolute inset-y-0 w-1/3 bg-black/[0.14]" />
+                <span aria-hidden="true" className="absolute inset-0 bg-black/[0.14]" />
               )}
               <span className="relative z-10 flex items-center gap-2">
-                {busy === "detect" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {busy === "detect" && <Loader2 className="h-3.5 w-3.5" />}
                 {busy === "detect"
                   ? detectAnalyzing
                     ? "Detecting title…"
@@ -960,7 +960,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
       {step === "extract" && (
         <div className="space-y-4">
           {!token ? (
-            <p className="rounded-lg border border-dashed border-architectural-subtle px-4 py-3 text-xs text-text-secondary">
+            <p className="rounded-md border border-dashed border-architectural-subtle px-4 py-3 text-xs text-text-secondary">
               No extraction workspace — detect a poster from the Source step first, or open the saved overlay with Edit values.
             </p>
           ) : (
@@ -968,7 +968,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
             {/* The cut box, always visible: poster-backed when the upload is
                 present, proportional outline otherwise. Sliders move this
                 box live — no more guessing. */}
-            <div className="overflow-hidden rounded-lg border border-architectural-subtle bg-black">
+            <div className="overflow-hidden rounded-md border border-architectural-subtle bg-black">
               <div
                 className="relative mx-auto w-full max-w-sm"
                 style={
@@ -981,12 +981,12 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={verticalPreview} alt="Source poster with cut box" className="absolute inset-0 h-full w-full object-contain" />
                 ) : (
-                  <div className="absolute inset-0 flex items-center justify-center px-6 text-center font-mono text-[10px] leading-relaxed text-text-tertiary">
+                  <div className="absolute inset-0 flex items-center justify-center px-6 text-center font-sans tnum text-[10px] leading-relaxed text-text-tertiary">
                     Source poster not shown here — upload it in Source to see it under the box
                   </div>
                 )}
                 <div
-                  className="pointer-events-none absolute border-2 border-[#E50914] bg-[#E50914]/10"
+                  className="pointer-events-none absolute border-2 border-white/60 bg-white/5"
                   style={{
                     left: `${box.x * 100}%`,
                     top: `${box.y * 100}%`,
@@ -995,18 +995,18 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   }}
                 />
               </div>
-              <p className="border-t border-architectural-subtle px-3 py-2 font-mono text-[10px] tabular-nums text-text-secondary">
+              <p className="px-3 py-2 font-sans tnum text-[10px] tabular-nums text-text-secondary">
                 {`Cut box · left ${Math.round(box.x * 100)}% · top ${Math.round(box.y * 100)}% · ${Math.round(box.w * 100)}% × ${Math.round(box.h * 100)}%`}
               </p>
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-3">
-                <div className="flex min-h-40 items-center justify-center overflow-hidden rounded-lg border border-architectural-subtle bg-black p-3">
+                <div className="flex min-h-40 items-center justify-center overflow-hidden rounded-md border border-architectural-subtle bg-black p-3">
                   {previewUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={previewUrl} alt="Title treatment preview" className="max-h-48 object-contain" draggable={false} />
                   ) : (
-                    <span className="px-4 text-center font-mono text-[11px] leading-relaxed text-text-tertiary">
+                    <span className="px-4 text-center font-sans tnum text-[11px] leading-relaxed text-text-tertiary">
                       Move the box sliders — the preview refreshes live
                     </span>
                   )}
@@ -1027,43 +1027,41 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                       type="button"
                       aria-pressed={mode === m}
                       onClick={() => setMode(m)}
-                      className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                      className={`rounded-full px-3 py-1 text-xs font-medium transition-colors duration-150 ease-out ${
                         mode === m ? "bg-white text-black" : "border border-architectural-subtle text-text-secondary hover:text-white"
                       }`}
                     >
                       {m === "keyed" ? "Transparent" : "Flat crop"}
                     </button>
                   ))}
-                  <span className="ml-auto font-mono text-[11px] text-text-tertiary">Feather</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={4}
-                    step={1}
-                    value={feather}
-                    onChange={(e) => setFeather(Number(e.target.value))}
-                    className="w-20 accent-white"
-                    aria-label="Edge feather"
-                  />
+                  <span className="ml-auto font-sans tnum text-[11px] text-text-tertiary">Feather</span>
+                  <span className="w-20">
+                    <Slider
+                      value={feather}
+                      min={0}
+                      max={4}
+                      step={1}
+                      onChange={(next) => setFeather(next)}
+                      ariaLabel="Edge feather"
+                    />
+                  </span>
                 </div>
                 <div>
-                  <label className="block">
-                    <span className="flex items-center justify-between font-mono text-[11px] text-text-secondary">
+                  <div>
+                    <span className="flex items-center justify-between font-sans tnum text-[11px] text-text-secondary">
                       <span>Cleanup</span>
                       <span className="text-white">{cleanup == null ? "Auto" : Math.round(cleanup)}</span>
                     </span>
-                    <input
-                      type="range"
+                    <Slider
+                      value={cleanup ?? 120}
                       min={0}
                       max={400}
                       step={5}
-                      value={cleanup ?? 120}
-                      onChange={(e) => setCleanup(Number(e.target.value))}
-                      className="mt-1 w-full accent-white"
-                      aria-label="Background cleanup strength"
+                      onChange={(next) => setCleanup(next)}
+                      ariaLabel="Background cleanup strength"
                     />
-                  </label>
-                  <p className="mt-1 font-mono text-[10px] text-text-tertiary">Raise to dissolve background wash; letter cores survive longest</p>
+                  </div>
+                  <p className="mt-1 font-sans tnum text-[10px] text-text-tertiary">Raise to dissolve background wash; letter cores survive longest</p>
                 </div>
                 <div>
                   {slider(
@@ -1075,7 +1073,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                     setDeclutter,
                     (v) => DECLUTTER_LABELS[Math.round(v)] ?? `${Math.round(v)}`
                   )}
-                  <p className="mt-1 font-mono text-[10px] text-text-tertiary">
+                  <p className="mt-1 font-sans tnum text-[10px] text-text-tertiary">
                     Dissolves big background remnants the keyer keeps (wires, slabs, texture) — judged by letterform shape
                   </p>
                 </div>
@@ -1084,17 +1082,17 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                     type="button"
                     disabled={!previewUrl && !currentUrl}
                     onClick={() => setStep("refine")}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-architectural-subtle px-4 py-2.5 text-xs font-semibold text-white transition hover:border-white/40 disabled:opacity-50"
+                    className="flex flex-1 items-center justify-center gap-2 rounded-md border border-architectural-subtle px-4 py-2.5 text-xs font-semibold text-white transition-colors duration-150 ease-out hover:border-[#333333] disabled:opacity-50"
                   >
-                    Refine pixels →
+                    Refine pixels
                   </button>
                   <button
                     type="button"
                     disabled={!token || busy === "save"}
                     onClick={() => void handleSave()}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+                    className="sr-focusable flex h-10 flex-1 items-center justify-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
                   >
-                    {busy === "save" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {busy === "save" && <Loader2 className="h-3.5 w-3.5" />}
                     Save overlay
                   </button>
                 </div>
@@ -1117,7 +1115,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 type="button"
                 aria-pressed={refineTool === id}
                 onClick={() => setRefineTool(id)}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150 ease-out ${
                   refineTool === id ? "bg-white text-black" : "border border-architectural-subtle text-text-secondary hover:text-white"
                 }`}
               >
@@ -1132,7 +1130,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 onClick={undoStroke}
                 disabled={!canUndo}
                 aria-label="Undo brush stroke"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-architectural-subtle text-text-secondary transition hover:text-white disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-architectural-subtle text-text-secondary transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
               >
                 <Undo2 className="h-4 w-4" />
               </button>
@@ -1141,7 +1139,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 onClick={redoStroke}
                 disabled={!canRedo}
                 aria-label="Redo brush stroke"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-architectural-subtle text-text-secondary transition hover:text-white disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-architectural-subtle text-text-secondary transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
               >
                 <Redo2 className="h-4 w-4" />
               </button>
@@ -1150,7 +1148,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 onClick={() => setZoom((z) => Math.min(4, z * 2))}
                 disabled={zoom >= 4}
                 aria-label="Zoom in"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-architectural-subtle text-text-secondary transition hover:text-white disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-architectural-subtle text-text-secondary transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
               >
                 <ZoomIn className="h-4 w-4" />
               </button>
@@ -1159,7 +1157,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 onClick={() => setZoom(1)}
                 disabled={zoom <= 1}
                 aria-label="Reset zoom"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-architectural-subtle text-text-secondary transition hover:text-white disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-architectural-subtle text-text-secondary transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
               >
                 <ZoomOut className="h-4 w-4" />
               </button>
@@ -1169,7 +1167,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 aria-pressed={refineBg === "checker"}
                 title={refineBg === "poster" ? "Show transparency grid" : "Show poster behind"}
                 aria-label={refineBg === "poster" ? "Show transparency grid" : "Show poster behind"}
-                className={`flex h-8 w-8 items-center justify-center rounded-lg border transition hover:text-white ${
+                className={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-150 ease-out hover:text-white ${
                   refineBg === "checker" ? "border-white/40 text-white" : "border-architectural-subtle text-text-secondary"
                 }`}
               >
@@ -1177,25 +1175,25 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               </button>
             </div>
             <div className="ml-auto flex min-w-[160px] flex-1 items-center gap-2 sm:max-w-[240px]">
-              <span className="font-mono text-[11px] text-text-secondary">Brush</span>
-              <input
-                type="range"
-                min={6}
-                max={140}
-                step={2}
-                value={brushSize}
-                onChange={(e) => setBrushSize(Number(e.target.value))}
-                className="w-full accent-white"
-                aria-label="Brush size"
-              />
-              <span className="w-10 text-right font-mono text-[11px] tabular-nums text-white">{brushSize}px</span>
+              <span className="font-sans tnum text-[11px] text-text-secondary">Brush</span>
+              <span className="w-full">
+                <Slider
+                  value={brushSize}
+                  min={6}
+                  max={140}
+                  step={2}
+                  onChange={(next) => setBrushSize(next)}
+                  ariaLabel="Brush size"
+                />
+              </span>
+              <span className="w-10 text-right font-sans tnum text-[11px] tabular-nums text-white">{brushSize}px</span>
             </div>
           </div>
 
           {/* The stage shrink-wraps the canvas: backdrop layers share the
               canvas box exactly, so nothing renders at container size and
               the overlay can never look blown up. */}
-          <div className="max-h-[52vh] min-h-60 overflow-auto rounded-lg border border-architectural-subtle bg-black p-4">
+          <div className="max-h-[52vh] min-h-60 overflow-auto rounded-md border border-architectural-subtle bg-black p-4">
             <div className="relative mx-auto w-fit max-w-full">
               {refineBg === "poster" && posterUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -1209,18 +1207,12 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               ) : (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    backgroundImage:
-                      "linear-gradient(45deg, #1a1c22 25%, transparent 25%), linear-gradient(-45deg, #1a1c22 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1a1c22 75%), linear-gradient(-45deg, transparent 75%, #1a1c22 75%)",
-                    backgroundSize: "20px 20px",
-                    backgroundPosition: "0 0, 0 10px, 10px -10px, -10px 0",
-                  }}
+                  className="pointer-events-none absolute inset-0 bg-[#181818]"
                 />
               )}
             {busy === "refine" && !refineReady ? (
-              <div className="relative z-10 flex min-h-60 items-center justify-center gap-2 p-10 font-mono text-[11px] text-text-tertiary">
-                <Loader2 className="h-4 w-4 animate-spin" />
+              <div className="relative z-10 flex min-h-60 items-center justify-center gap-2 p-10 font-sans tnum text-[11px] text-text-tertiary">
+                <Loader2 className="h-4 w-4" />
                 Preparing canvas…
               </div>
             ) : (
@@ -1236,7 +1228,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
             )}
             </div>
           </div>
-          <p className="font-mono text-[10px] leading-relaxed text-text-tertiary">
+          <p className="font-sans tnum text-[10px] leading-relaxed text-text-tertiary">
             {refineTool === "erase"
               ? "Paint over background remnants to dissolve them. Poster shows through so misses are obvious."
               : "Paint over clipped letter edges to bring the original extraction back."}{" "}
@@ -1250,7 +1242,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               type="button"
               onClick={resetRefineCanvas}
               disabled={!refineReady}
-              className="rounded-lg border border-architectural-subtle px-4 py-2.5 text-xs font-medium text-text-secondary transition hover:text-white disabled:opacity-50"
+              className="rounded-md border border-architectural-subtle px-4 py-2.5 text-xs font-medium text-text-secondary transition-colors duration-150 ease-out hover:text-white disabled:opacity-50"
             >
               Reset canvas
             </button>
@@ -1258,9 +1250,9 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               type="button"
               disabled={!refineReady || !refineDirty || busy === "save"}
               onClick={() => void handleSaveRefined()}
-              className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+              className="sr-focusable flex h-10 flex-1 items-center justify-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
             >
-              {busy === "save" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busy === "save" && <Loader2 className="h-3.5 w-3.5" />}
               Save refined overlay
             </button>
           </div>
@@ -1274,7 +1266,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
             {slider("Overlay width", effPlacement.w, 10, 100, 0.5, (v) => setDisplayW(v), (v) => `${Math.round(v)}%`)}
           </div>
           <div className="mt-1 flex items-center justify-between">
-            <p className="font-mono text-[10px] text-text-tertiary">
+            <p className="font-sans tnum text-[10px] text-text-tertiary">
               Drag the logo on the card preview to place it ·{" "}
               {`left ${Math.round(effPlacement.x)}% · bottom ${Math.round(effPlacement.y)}%`}
             </p>
@@ -1286,7 +1278,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   setDisplayY(null);
                   setDisplayW(null);
                 }}
-                className="font-mono text-[10px] text-text-secondary underline-offset-2 hover:text-white hover:underline"
+                className="font-sans tnum text-[10px] text-text-secondary underline-offset-2 hover:text-white hover:underline"
               >
                 Reset position
               </button>
@@ -1295,7 +1287,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
 
           {(currentUrl || posterUrl) && (
             <div>
-              <p className="font-mono text-[11px] text-text-secondary">Card preview · drag the logo to place it</p>
+              <p className="font-sans tnum text-[11px] text-text-secondary">Card preview · drag the logo to place it</p>
               <div ref={previewBoxRef} className="relative mx-auto mt-2 aspect-video w-full max-w-md touch-none overflow-hidden rounded-xl bg-black">
                 {posterUrl && (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -1311,7 +1303,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                     onPointerMove={moveOverlayDrag}
                     onPointerUp={endOverlayDrag}
                     onPointerCancel={endOverlayDrag}
-                    className="absolute z-10 origin-bottom cursor-move touch-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]"
+                    className="absolute z-10 origin-bottom cursor-move touch-none drop-"
                     style={{
                       left: `${effPlacement.x}%`,
                       bottom: `${effPlacement.y}%`,
@@ -1331,10 +1323,10 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               disabled={busy === "apply" || !placementDirty}
               onClick={() => void handleApplyPlacement()}
               title={placementDirty ? "Apply current placement" : "Matches the saved placement"}
-              className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-architectural-subtle px-4 py-2.5 text-xs font-semibold text-white transition hover:border-white/40 disabled:opacity-50"
+              className="flex flex-1 items-center justify-center gap-2 rounded-md border border-architectural-subtle px-4 py-2.5 text-xs font-semibold text-white transition-colors duration-150 ease-out hover:border-[#333333] disabled:opacity-50"
             >
               {busy === "apply" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5" />
               ) : applyOk && !placementDirty ? (
                 <Check className="h-3.5 w-3.5" />
               ) : null}
@@ -1345,7 +1337,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 type="button"
                 onClick={() => void handleRemove()}
                 aria-label="Remove title treatment overlay"
-                className="flex h-10 w-10 items-center justify-center rounded-lg border border-architectural-subtle text-text-secondary transition hover:border-red-500/50 hover:text-red-400"
+                className="flex h-10 w-10 items-center justify-center rounded-md border border-architectural-subtle text-text-secondary transition-colors duration-150 ease-out hover:border-[#333333] hover:text-white"
               >
                 <Trash2 className="h-4 w-4" />
               </button>

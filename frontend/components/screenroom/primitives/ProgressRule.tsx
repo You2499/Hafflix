@@ -10,11 +10,11 @@ interface ProgressRuleProps {
   height?: number;
 }
 
-/** Shared linear progress: role + scaleX fill, truth-linear, no animation. */
+/** Shared linear progress: role + scaleX fill, no animation beyond fill. */
 export function ProgressRule({ fraction, label, valuetext, tone, height = 3 }: ProgressRuleProps) {
   const clamped = Math.max(0, Math.min(1, fraction));
   const fill =
-    tone === "signal" ? "bg-[#E50914]" : tone === "gilt" ? "bg-[#E50914]" : "bg-white/[0.85]";
+    tone === "signal" || tone === "gilt" ? "bg-[#E50914]" : "bg-white/85";
   return (
     <div
       role="progressbar"
@@ -23,7 +23,7 @@ export function ProgressRule({ fraction, label, valuetext, tone, height = 3 }: P
       aria-valuemax={100}
       aria-valuenow={Math.round(clamped * 100)}
       aria-valuetext={valuetext}
-      className="w-full overflow-hidden rounded-full bg-white/10"
+      className="w-full overflow-hidden rounded-full bg-[#222222]"
       style={{ height }}
     >
       <div

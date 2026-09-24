@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { Check, Info, Plus, X } from "lucide-react";
 
 interface CircleActionProps {
   kind: "save" | "remove" | "info";
@@ -22,14 +23,14 @@ export function CircleAction({ kind, title, saved, onPress }: CircleActionProps)
   const glyph =
     kind === "save" ? (
       saved ? (
-        <span className="text-sm font-semibold leading-none" aria-hidden="true">✓</span>
+        <Check className="h-4 w-4" aria-hidden="true" />
       ) : (
-        <span className="text-base font-light leading-none" aria-hidden="true">+</span>
+        <Plus className="h-4 w-4" aria-hidden="true" />
       )
     ) : kind === "remove" ? (
-      <span className="text-xs font-light leading-none" aria-hidden="true">×</span>
+      <X className="h-4 w-4" aria-hidden="true" />
     ) : (
-      <span className="text-sm font-light leading-none" aria-hidden="true">i</span>
+      <Info className="h-4 w-4" aria-hidden="true" />
     );
   return (
     <button
@@ -37,10 +38,10 @@ export function CircleAction({ kind, title, saved, onPress }: CircleActionProps)
       aria-label={label}
       aria-pressed={kind === "save" ? saved : undefined}
       onClick={onPress}
-      className={`sr-focusable flex h-[30px] w-[30px] items-center justify-center rounded-full border transition-colors duration-150 ${
+      className={`sr-focusable flex h-[30px] w-[30px] items-center justify-center rounded-full border transition-colors duration-150 ease-out ${
         kind === "save" && saved
-          ? "border-transparent bg-[#E50914] text-[#07080B]"
-          : "border-white/[0.28] bg-black/[0.62] text-white hover:border-white/[0.45]"
+          ? "border-transparent bg-[#E50914] text-white"
+          : "border-[#333333] bg-black/60 text-white hover:border-white"
       }`}
     >
       {glyph}
