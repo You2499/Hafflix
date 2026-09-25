@@ -138,14 +138,14 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
   };
 
   return (
-    <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[300px] overflow-y-auto rounded-lg border border-[#333333] bg-black/85 px-3 py-2.5">
-      <div className="mb-1.5 flex items-center justify-between border-b border-[#222222] pb-1.5">
-        <span className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-white/60">Stats</span>
+    <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[320px] overflow-y-auto custom-dark-scrollbar rounded-[16px] border border-[#333333] bg-[#141414]/95 backdrop-blur-md px-3.5 py-3 shadow-2xl">
+      <div className="mb-2 flex items-center justify-between border-b border-[#262626] pb-1.5">
+        <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#8E8E8E]">Stats For Nerds</span>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close stats"
-          className="sr-focusable rounded p-1 text-white/40 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
+          className="sr-focusable rounded-full p-1 text-white/50 transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>

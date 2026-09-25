@@ -1,10 +1,18 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Literal
 
 from app.encode.audio import plan_audio_delivery
-from app.encode.dolby_vision import build_dolby_vision_delivery
+from app.encode.dolby_vision import (
+    HDR10_FALLBACK_COLORS,
+    HLG_FALLBACK_COLORS,
+    build_dolby_vision_delivery,
+    dolby_vision_fallback_kind,
+    probe_dolby_vision_rpu,
+)
 from app.media.probe import SourceProbe
 
 VideoCodec = Literal["h264", "hevc", "av1"]
@@ -260,4 +268,93 @@ def build_plan(
         audio_deliveries=audio,
         preserve_hdr=source.video.hdr,
         preserve_dolby_vision=dv_delivery is not None,
+    )
+
+
+def build_verified_plan(
+    source: SourceProbe,
+    source_path: Path | str | None = None,
+    target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc"),
+    complexity_mean: float | None = None,
+    on_dolby_vision_fallback: Callable[[int, str], None] | None = None,
+) -> EncodingPlan:
+    """build_plan plus a Dolby Vision RPU guarantee.
+
+    A planned DV encode is a promise the decoder will hand libx265 per-frame
+    RPU side data — and some real-world Profile 8 MKVs (RPU in Matroska
+    BlockAdditions ffmpeg never surfaces) break that promise, killing the
+    encode on frame 0 with 'received frame without AV_FRAME_DATA_DOVI_
+    METADATA'. So when DV is planned, the first frames are decoded once and
+    checked for RPU side data (cached per source file):
+    - RPU present: unchanged DV plan.
+    - RPU absent, Profile 8: the HDR10-compatible base layer is planned as
+      genuine HDR10 (HLG when the compatibility ID says HLG). Same ladder,
+      same rungs, honest HDR tags, zero DV metadata anywhere.
+    - RPU absent, Profile 5: no compatible base exists, so every rung is
+      tone-mapped to SDR (the only color-correct automatic output).
+    - No source path (or any probe failure): treated as RPU-absent, because
+      gambling a multi-hour encode on unverified RPU is how jobs die.
+    """
+    delivery = build_dolby_vision_delivery(
+        source.video.dolby_vision_profile,
+        source.video.dolby_vision_level,
+        source.video.dolby_vision_compatibility_id,
+    )
+    if delivery is None:
+        return build_plan(source, target_codecs, complexity_mean)
+    rpu_ok = probe_dolby_vision_rpu(source_path) if source_path is not None else False
+    if rpu_ok:
+        return build_plan(source, target_codecs, complexity_mean)
+    profile = delivery.profile
+    fallback = dolby_vision_fallback_kind(
+        profile, source.video.dolby_vision_compatibility_id
+    ) or "hdr10"
+    if on_dolby_vision_fallback is not None:
+        on_dolby_vision_fallback(profile, fallback)
+    if fallback == "sdr":
+        sdr_video = replace(
+            source.video,
+            color_primaries="bt709",
+            transfer="bt709",
+            matrix="bt709",
+            hdr=False,
+            dolby_vision=False,
+            dolby_vision_profile=None,
+            dolby_vision_level=None,
+            dolby_vision_compatibility_id=None,
+        )
+        plan = build_plan(
+            replace(source, video=sdr_video), target_codecs, complexity_mean
+        )
+        return replace(
+            plan,
+            video_renditions=tuple(
+                replace(
+                    spec,
+                    tonemap_sdr=True,
+                    color_primaries="bt709",
+                    transfer="bt709",
+                    matrix="bt709",
+                )
+                for spec in plan.video_renditions
+            ),
+            preserve_hdr=False,
+            preserve_dolby_vision=False,
+        )
+    primaries, transfer, matrix = (
+        HLG_FALLBACK_COLORS if fallback == "hlg" else HDR10_FALLBACK_COLORS
+    )
+    hdr_video = replace(
+        source.video,
+        color_primaries=primaries,
+        transfer=transfer,
+        matrix=matrix,
+        hdr=True,
+        dolby_vision=False,
+        dolby_vision_profile=None,
+        dolby_vision_level=None,
+        dolby_vision_compatibility_id=None,
+    )
+    return build_plan(
+        replace(source, video=hdr_video), target_codecs, complexity_mean
     )

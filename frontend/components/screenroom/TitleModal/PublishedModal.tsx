@@ -1,18 +1,17 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Star, X } from "lucide-react";
+import { Check, Plus, Star } from "lucide-react";
 import type { LibraryAsset } from "@/types/v3";
-import { useCapability } from "@/lib/capability";
-import { viewerDuration } from "@/lib/catalog-selectors";
-import { hrefForWatch } from "@/lib/watch-handoff";
 import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
-import { ActionButton } from "../primitives/ActionButton";
+import { viewerDuration } from "@/lib/catalog-selectors";
+import { hrefForWatch } from "@/lib/watch-handoff";
 import { DialogShell } from "../primitives/DialogShell";
+import { ActionButton } from "../primitives/ActionButton";
 import { HeroArt } from "./HeroArt";
-import { FactRow, ModalChip, ModalClose, StaticBlock } from "./ModalBits";
+import { DeviceQualificationCard } from "./DeviceQualificationCard";
 
 interface PublishedModalProps {
   asset: LibraryAsset | null;
@@ -21,78 +20,54 @@ interface PublishedModalProps {
   resumeLabel: string | null;
 }
 
-function tierShort(quality: LibraryAsset["quality"]): string | null {
-  const tier = quality?.tierKey;
-  if (tier === "t2160") return "4K";
-  if (tier === "t1440") return "1440p";
-  if (tier === "t1080") return "1080p";
-  if (tier === "t720") return "720p";
-  if (tier === "t480") return "480p";
-  return quality?.resolution ?? null;
-}
-
-function DeviceCapabilities() {
-  const { capability, probing } = useCapability();
-  if (probing || !capability) return null;
-  const rows: Array<{ label: string; ok: boolean | null; note?: string }> = [
-    {
-      label: "4K Ultra HD",
-      ok: capability.maxWidth != null ? capability.maxWidth >= 3840 : null,
-    },
-    { label: "HDR display", ok: capability.hdr },
-    {
-      label: "Dolby Vision",
-      ok:
-        capability.dolbyVisionP5 || capability.dolbyVisionP8
-          ? true
-          : capability.dolbyVisionP5 === false && capability.dolbyVisionP8 === false
-            ? false
-            : null,
-    },
-    {
-      label: "HEVC",
-      ok: capability.hevcVerified ?? (capability.nativeHls ? capability.hevc : null),
-      note: capability.firefoxCapped ? "Firefox plays H.264" : undefined,
-    },
-    {
-      label: "AV1",
-      ok: capability.av1Verified ?? (capability.nativeHls ? (capability.av1 ?? null) : null),
-    },
-  ];
-  return (
-    <div>
-      <p className="font-sans text-caption-uppercase uppercase text-white/45">
-        This browser
-      </p>
-      <ul className="mt-1.5 space-y-1">
-        {rows.map((row) => (
-          <li
-            key={row.label}
-            className="tnum flex items-center gap-1.5 font-sans text-[11px] text-[#D4D4D4]"
-          >
-            {row.ok == null ? (
-              <span className="h-3 w-3 rounded-full bg-[#333333]" aria-label="unknown" />
-            ) : row.ok ? (
-              <Check className="h-3 w-3 text-[#33D17A]" aria-label="supported" />
-            ) : (
-              <X className="h-3 w-3 text-[#666666]" aria-label="unsupported" />
-            )}
-            <span className={row.ok === false ? "text-white/45" : undefined}>{row.label}</span>
-            {row.note && row.ok === false ? (
-              <span className="text-white/45">· {row.note}</span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      {capability.qualified === false ? (
-        <p className="tnum mt-1.5 font-sans text-[11px] text-[#F59E0B]">Probes incomplete. Playing SDR.</p>
-      ) : null}
-    </div>
-  );
-}
-
+/**
+ * Pure Single-Surface Title Details Modal:
+ * - NO tabs, NO sub-menus, NO stream specs ladder, NO metadata editor.
+ * - NO horizontal dividers at all (<hr>, border-b, border-t, divide-y).
+ * - Layer 0: 60% blur dark veil.
+ * - Layer 1: 32px rounded window, #141414 surface, elevation shadows.
+ * - Layer 2: Hero header with artwork, title treatment, Play CTA & Watchlist toggle.
+ * - Layer 3: Main content plane with 32px internal padding and generous vertical rhythm.
+ * - Device Playback Qualification Card integrated cleanly on main surface.
+ * - Self-explanatory sections (no redundant "Synopsis" or "Cast" visual labels; sr-only for WCAG).
+ * - Exact structural wireframe skeleton for CLS = 0.
+ */
 export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: PublishedModalProps) {
   const router = useRouter();
+  const [isSaved, setIsSaved] = useState(false);
+
+  useEffect(() => {
+    if (asset?.id) {
+      try {
+        const stored = localStorage.getItem("hafflix_watchlist");
+        if (stored) {
+          const ids: string[] = JSON.parse(stored);
+          setIsSaved(ids.includes(asset.id));
+        }
+      } catch {
+        // Ignore localStorage error
+      }
+    }
+  }, [asset?.id]);
+
+  const toggleWatchlist = () => {
+    if (!asset?.id) return;
+    try {
+      const stored = localStorage.getItem("hafflix_watchlist");
+      const ids: string[] = stored ? JSON.parse(stored) : [];
+      let next: string[];
+      if (ids.includes(asset.id)) {
+        next = ids.filter((id) => id !== asset.id);
+        setIsSaved(false);
+      } else {
+        next = [...ids, asset.id];
+        setIsSaved(true);
+      }
+      localStorage.setItem("hafflix_watchlist", JSON.stringify(next));
+    } catch {
+      setIsSaved(!isSaved);
+    }
+  };
 
   useEffect(() => {
     if (isOpen && asset) {
@@ -100,32 +75,52 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
     }
   }, [isOpen, asset]);
 
-  const { capability, probing: capabilityProbing } = useCapability();
-
   if (!isOpen) return null;
 
+  // Exact Structural Wireframe Skeleton (CLS = 0)
   if (!asset) {
     return (
       <DialogShell open labelledBy="hx-details-title" width="lg" onClose={onClose}>
-        <div className="relative flex max-h-[90vh] flex-col overflow-hidden overflow-y-auto scrollbar-none" aria-busy="true">
+        <div
+          className="relative flex max-h-[90vh] flex-col overflow-hidden overflow-y-auto scrollbar-none"
+          aria-busy="true"
+        >
           <p role="status" className="sr-only">
             Loading title details
           </p>
-          <ModalClose label="Close details" onClose={onClose} />
-          <div className="h-[400px] w-full shrink-0 bg-black">
-            <StaticBlock className="h-full w-full" />
+
+          {/* Hero Art wireframe */}
+          <div className="relative h-[240px] sm:h-[300px] md:h-[360px] w-full shrink-0 overflow-hidden bg-[#121212]">
+            <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-transparent to-transparent" />
           </div>
-          <div className="px-6 pb-6 pt-6" aria-hidden="true">
-            <StaticBlock className="h-[13px] w-2/5 rounded-md" />
-            <div className="mt-5 grid gap-6 sm:grid-cols-[minmax(0,1fr)_230px]">
-              <div className="space-y-2">
-                <StaticBlock className="h-[15px] w-full rounded-md" />
-                <StaticBlock className="h-[15px] w-3/5 rounded-md" />
+
+          {/* Modal content body skeleton (no dividers, overlaid on hero art) */}
+          <div className="relative z-10 -mt-24 sm:-mt-30 md:-mt-36 px-6 sm:px-8 pb-8 space-y-4 sm:space-y-5" aria-hidden="true">
+            {/* Title treatment and metadata group skeleton */}
+            <div className="space-y-2 sm:space-y-2.5">
+              <div className="h-10 sm:h-12 w-48 rounded bg-[#1C1C1C]" />
+              <div className="flex flex-wrap gap-2">
+                <div className="h-4 w-28 rounded bg-[#1E1E1E]" />
+                <div className="h-6 w-14 rounded-full bg-[#1E1E1E]" />
+                <div className="h-6 w-20 rounded-full bg-[#1E1E1E]" />
               </div>
-              <div className="space-y-2">
-                <StaticBlock className="h-[13px] w-full rounded-md" />
-                <StaticBlock className="h-[13px] w-4/5 rounded-md" />
-              </div>
+            </div>
+            {/* Action buttons skeleton */}
+            <div className="flex gap-3">
+              <div className="h-11 w-32 rounded-full bg-[#1E1E1E]" />
+              <div className="h-11 w-11 rounded-full bg-[#1E1E1E]" />
+            </div>
+            {/* Compact qualification strip skeleton */}
+            <div className="h-6 w-56 rounded-full bg-[#1C1C1C]" />
+            <div className="space-y-2 max-w-[70ch]">
+              <div className="h-4 w-full rounded bg-[#1E1E1E]" />
+              <div className="h-4 w-[94%] rounded bg-[#1E1E1E]" />
+              <div className="h-4 w-[85%] rounded bg-[#1E1E1E]" />
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="h-24 rounded-[16px] bg-[#181818]" />
+              ))}
             </div>
           </div>
         </div>
@@ -133,131 +128,161 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
     );
   }
 
-  const duration = viewerDuration(asset.durationSeconds);
-  const meta = [asset.releaseYear ? String(asset.releaseYear) : null, duration]
-    .filter(Boolean)
-    .join(" · ");
-  const cast = (asset.cast ?? []).filter((m) => m && m.name).slice(0, 8);
-  const quality = asset.quality;
-  const res = tierShort(quality);
-  const audioLabel =
-    quality?.audioLabel ??
-    (quality?.audioChannels != null && quality.audioChannels >= 6 ? "Surround" : null);
-
-  const plays4k = capability != null && capability.maxWidth != null && capability.maxWidth >= 3840;
-  const playsHdr = capability != null && capability.hdr === true;
-  const playsDv =
-    capability != null && (capability.dolbyVisionP5 === true || capability.dolbyVisionP8 === true);
-  const showRes = res != null && (res !== "4K" || plays4k);
-  const showDv = quality?.dolbyVision === true && playsDv;
-  const showHdr = !showDv && quality?.hdr != null && playsHdr;
-
   const prewarm = () => {
     preloadPlaybackSource(asset.id);
     router.prefetch(`/watch/${asset.id}`);
   };
 
+  const duration = viewerDuration(asset.durationSeconds);
+  const meta = [asset.releaseYear ? String(asset.releaseYear) : null, duration]
+    .filter(Boolean)
+    .join(" · ");
+
+  const cast = (asset.cast ?? []).filter((m) => m && m.name).slice(0, 12);
+
   return (
-    <DialogShell open={isOpen} labelledBy="hx-details-title" describedBy="hx-details-desc" width="lg" onClose={onClose}>
+    <DialogShell open={isOpen} labelledBy="hx-details-title" width="lg" onClose={onClose}>
       <div className="relative flex max-h-[90vh] flex-col overflow-hidden overflow-y-auto scrollbar-none">
-        <ModalClose label={`Close details for ${asset.title}`} onClose={onClose} />
+        {/* Layer 2: Hero Header (Artwork only + Close button) */}
         <HeroArt
           src={asset.backdropUrl || asset.posterUrl}
           title={asset.title}
-          titleId="hx-details-title"
-          treatmentUrl={asset.titleTreatmentUrl}
-          treatmentDisplay={asset.titleTreatmentDisplay}
+          onClose={onClose}
         />
 
-        <div className="-mt-px bg-[#181818] px-6 pb-6 pt-6">
-          <div>
+        {/* Layer 3: Unified Single-Scroll Modal Body (Overlaid on lower hero image) */}
+        <div className="relative z-10 -mt-24 sm:-mt-30 md:-mt-36 px-6 sm:px-8 pb-8 space-y-4 sm:space-y-5">
+          {/* Title Treatment & Metadata Group — Overlaid on top of Hero Art */}
+          <div className="space-y-2.5 sm:space-y-3">
+            {/* Extracted Title Treatment Logo placed gracefully ABOVE metadata (identical to Spotlight) */}
+            {asset.titleTreatmentUrl ? (
+              <div className="max-h-[56px] sm:max-h-[72px] md:max-h-[84px] max-w-[280px] sm:max-w-[360px] md:max-w-[420px] flex items-end drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={asset.titleTreatmentUrl}
+                  alt={asset.title}
+                  draggable={false}
+                  decoding="async"
+                  className="max-h-[56px] sm:max-h-[72px] md:max-h-[84px] w-auto max-w-full object-contain object-left"
+                />
+                <h2 id="hx-details-title" className="sr-only">
+                  {asset.title}
+                </h2>
+              </div>
+            ) : (
+              <h2
+                id="hx-details-title"
+                className="font-sans text-2xl sm:text-3xl md:text-4xl font-bold leading-tight tracking-tight text-white drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]"
+              >
+                {asset.title}
+              </h2>
+            )}
+
+            {/* Metadata: Year, Runtime, Star Rating & Genre Pills */}
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+              {meta && <p className="tnum font-sans text-sm font-medium text-[#D4D4D4] drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">{meta}</p>}
+              {asset.voteAverage != null && Number.isFinite(asset.voteAverage) && (
+                <span className="tnum inline-flex items-center gap-1 font-sans text-sm font-medium text-[#D4D4D4] drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                  <Star className="h-3.5 w-3.5 fill-[#E60023] text-[#E60023]" aria-hidden="true" />
+                  {asset.voteAverage.toFixed(1)}
+                </span>
+              )}
+
+              {/* Genre Pills */}
+              {asset.genres && asset.genres.length > 0 && (
+                <div className="flex flex-wrap gap-2 sm:ml-2">
+                  {asset.genres.map((genre) => (
+                    <span
+                      key={genre}
+                      className="rounded-full bg-[#1C1C1C]/90 px-3 py-1 font-sans text-xs font-medium text-[#D4D4D4] shadow-md backdrop-blur-sm transition-colors"
+                    >
+                      {genre}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Action Cluster (Play CTA + Watchlist Button) — Below Title & Metadata */}
+          <div className="flex items-center gap-3 pt-1">
             <ActionButton
               variant="play"
               size="lg"
               label={resumeLabel ?? "Play"}
               ariaLabel={resumeLabel ? `${resumeLabel}, ${asset.title}` : `Play ${asset.title}`}
               href={hrefForWatch(asset.id)}
-              onPress={onClose}
-              onPointerDown={prewarm}
-              onFocus={prewarm}
+              onPress={() => {
+                prewarm();
+                onClose();
+              }}
               autoFocus
               leadingIcon="play"
             />
+
+            <button
+              type="button"
+              onClick={toggleWatchlist}
+              aria-label={isSaved ? `Remove ${asset.title} from watchlist` : `Save ${asset.title} to watchlist`}
+              aria-pressed={isSaved}
+              className={`sr-focusable flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border transition-all duration-150 ease-out ${
+                isSaved
+                  ? "border-transparent bg-[#E60023] text-white"
+                  : "border-white/20 bg-[#1C1C1C] text-white hover:border-white hover:bg-[#262626]"
+              }`}
+            >
+              {isSaved ? <Check className="h-5 w-5" /> : <Plus className="h-5 w-5" />}
+            </button>
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
-            {meta && <p className="tnum font-sans text-[13px] text-[#D4D4D4]">{meta}</p>}
-            {asset.voteAverage != null && Number.isFinite(asset.voteAverage) && (
-              <span className="tnum inline-flex items-center gap-1 font-sans text-[13px] text-[#D4D4D4]">
-                <Star className="h-3.5 w-3.5 fill-[#E50914] text-[#E50914]" aria-hidden="true" />
-                {asset.voteAverage.toFixed(1)}
-              </span>
-            )}
-            {capabilityProbing ? (
-              <>
-                <StaticBlock className="h-[22px] w-14 rounded" />
-                <StaticBlock className="h-[22px] w-16 rounded" />
-              </>
-            ) : (
-              <>
-                {showRes && res ? <ModalChip>{res}</ModalChip> : null}
-                {showDv ? <ModalChip>Dolby Vision</ModalChip> : showHdr ? <ModalChip>HDR</ModalChip> : null}
-              </>
-            )}
-            {audioLabel && <ModalChip>{audioLabel}</ModalChip>}
-          </div>
+          {/* Client Device & Hardware Qualification Capsule */}
+          <DeviceQualificationCard asset={asset} />
 
-          <div className="mt-5 grid gap-6 sm:grid-cols-[minmax(0,1fr)_230px]">
+          {/* Synopsis (Self-explanatory, no redundant visual header) */}
+          {asset.synopsis && (
             <div>
-              {asset.synopsis && (
-                <p id="hx-details-desc" className="max-w-[62ch] font-sans text-[15px] leading-[1.6] text-[#D4D4D4]">
-                  {asset.synopsis}
-                </p>
-              )}
+              <h3 className="sr-only">Synopsis</h3>
+              <p className="max-w-[72ch] font-sans text-base leading-relaxed text-[#D4D4D4]">
+                {asset.synopsis}
+              </p>
             </div>
-            <div className="space-y-2.5">
-              {cast.length > 0 && (
-                <FactRow label="Cast">
-                  {cast.slice(0, 4).map((m) => m.name).join(", ")}
-                  {cast.length > 4 ? ", more" : ""}
-                </FactRow>
-              )}
-              {asset.genres && asset.genres.length > 0 && (
-                <FactRow label="Genres">{asset.genres.join(", ")}</FactRow>
-              )}
-              {audioLabel && <FactRow label="Sound">{audioLabel}</FactRow>}
-              {(res || quality?.dolbyVision || quality?.hdr) && (
-                <FactRow label="Picture">
-                  {[showRes ? res : null, showDv ? "Dolby Vision" : showHdr ? "HDR" : null]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </FactRow>
-              )}
-              <DeviceCapabilities />
-            </div>
-          </div>
+          )}
 
+          {/* Featured Cast (Self-explanatory, no redundant visual header) */}
           {cast.length > 0 && (
-            <div className="mt-6">
-              <div className="scrollbar-none mt-2.5 flex gap-3 overflow-x-auto pb-1">
+            <div>
+              <h3 className="sr-only">Featured Cast</h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                 {cast.map((member) => (
-                  <div key={`${member.name}-${member.order}`} className="w-[64px] shrink-0 text-center">
+                  <div
+                    key={`${member.name}-${member.order}`}
+                    className="flex flex-col items-center text-center p-3 rounded-[16px] bg-[#181818]/90 transition-colors duration-150 hover:bg-[#1C1C1C]"
+                  >
                     {member.profileUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={member.profileUrl}
-                        alt=""
+                        alt={member.name}
                         loading="lazy"
                         draggable={false}
-                        className="h-[64px] w-[64px] rounded-full object-cover"
+                        className="h-14 w-14 rounded-full object-cover shadow-md mb-2"
                       />
                     ) : (
-                      <div className="tnum flex h-[64px] w-[64px] items-center justify-center rounded-full bg-[#222222] font-sans text-lg text-white/45" aria-hidden="true">
+                      <div
+                        className="tnum flex h-14 w-14 items-center justify-center rounded-full bg-[#222222] font-sans text-lg font-semibold text-white/45 mb-2"
+                        aria-hidden="true"
+                      >
                         {member.name.charAt(0)}
                       </div>
                     )}
-                    <p className="mt-1.5 truncate font-sans text-xs font-semibold text-white">{member.name}</p>
-                    {member.character && <p className="truncate font-sans text-[11px] text-white/60">{member.character}</p>}
+                    <p className="w-full truncate font-sans text-[13px] font-semibold text-white">
+                      {member.name}
+                    </p>
+                    {member.character && (
+                      <p className="w-full truncate font-sans text-[11px] text-[#8E8E8E] mt-0.5">
+                        {member.character}
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

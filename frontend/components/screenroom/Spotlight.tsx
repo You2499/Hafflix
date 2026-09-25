@@ -1,68 +1,159 @@
 "use client";
 
-import React from "react";
-import type { LibraryAsset } from "@/types/v3";
-import { viewerDuration } from "@/lib/catalog-selectors";
+import React, { useState } from "react";
+import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
+import { etaLabel, viewerDuration } from "@/lib/catalog-selectors";
 import { TitleArtwork } from "./TitleArtwork";
 import { hrefForWatch, prewarmTitle } from "@/lib/watch-handoff";
 import { ActionButton } from "./primitives/ActionButton";
+import { ProgressRule } from "./primitives/ProgressRule";
 
 interface SpotlightProps {
-  asset: LibraryAsset;
-  onOpenDetails: (asset: LibraryAsset) => void;
+  asset?: LibraryAsset | null;
+  job?: ProcessingJobCard | null;
+  onOpenDetails?: (asset: LibraryAsset) => void;
+  onOpenJob?: (job: ProcessingJobCard) => void;
 }
 
-/** Single static curated feature. Flat panel veil, no gradients. */
-export function Spotlight({ asset, onOpenDetails }: SpotlightProps) {
-  const duration = viewerDuration(asset.durationSeconds);
-  const meta = [
-    asset.releaseYear ? String(asset.releaseYear) : null,
+/**
+ * High-End Cinematic Feature Billboard:
+ * - 560px (mobile) to 620px (desktop) viewport anchoring
+ * - 3-Way Compound Cinematic Gradient Veil (bottom, left, and top vignette)
+ * - Layer 2: Floating Obsidian Card Panel (#141414/85, 16px radius, backdrop blur)
+ * - Layer 3: Title Treatment or Inter display-xl headline (70px / -1.2px tracking)
+ * - Layer 4: Action cluster (Play + More info OR Solid preparing pill + ETA + progress rule)
+ * - Zero AI Slop: No pulsing, no fake spinners, no weird gradients.
+ */
+export function Spotlight({ asset, job, onOpenDetails, onOpenJob }: SpotlightProps) {
+  const [treatmentFailed, setTreatmentFailed] = useState(false);
+
+  if (!asset && !job) return null;
+
+  const isProcessing = !asset && Boolean(job);
+  const title = asset?.title ?? job?.title ?? "";
+  const posterUrl = asset ? (asset.backdropUrl || asset.posterUrl) : (job?.posterUrl ?? null);
+  const treatmentUrl = asset?.titleTreatmentUrl ?? job?.titleTreatmentUrl ?? null;
+
+  const duration = asset ? viewerDuration(asset.durationSeconds) : null;
+  const metaItems = [
+    asset?.releaseYear ? String(asset.releaseYear) : null,
     duration,
-    asset.quality?.resolution?.includes("2160") || asset.quality?.resolution?.includes("4K")
-      ? "4K"
-      : asset.quality?.resolution || null,
-    asset.quality?.dolbyVision ? "Dolby Vision" : asset.quality?.hdr ? "HDR" : null,
-    asset.quality?.audioLabel || null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter(Boolean);
+
+  const percent = job ? Math.max(0, Math.min(100, Math.floor(job.progressPercent))) : 0;
+  const eta = job ? etaLabel(job.etaSeconds, percent) : null;
+  const stageUpper = job?.currentStage ? String(job.currentStage).toUpperCase() : "";
 
   return (
-    <section aria-label={`Featured: ${asset.title}`} className="relative w-full overflow-hidden bg-[#0F0F0F]">
+    <section aria-label={`Featured: ${title}`} className="relative w-full overflow-hidden bg-[#0A0A0A]">
+      {/* Layer 0: Full-bleed backdrop artwork */}
       <div className="absolute inset-0">
-        <TitleArtwork src={asset.posterUrl} title={asset.title} layout="hero" eager />
+        <TitleArtwork src={posterUrl} title={title} layout="hero" eager dimmed={isProcessing} />
+        {/* Layer 1: Compound Exponential Cinematic Scrim Veils */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[48%] sm:h-[58%] lg:h-[75%] scrim-hero-bottom" />
+        <div className="pointer-events-none absolute inset-y-0 left-0 hidden lg:block lg:w-[55%] xl:w-[50%] scrim-hero-left" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-24 sm:h-28 bg-gradient-to-b from-[#0A0A0A]/70 via-transparent to-transparent" />
       </div>
-      <div className="relative z-10 mx-auto flex min-h-[560px] w-full max-w-[1280px] flex-col justify-end px-5 pb-16 pt-20 lg:px-6">
-        <div className="max-w-[600px] rounded-xl bg-black/55 p-6">
-          <h1 className="line-clamp-2 max-w-[560px] font-sans text-display-lg text-white max-sm:text-display-md">
-            {asset.title}
-          </h1>
-          {meta && (
-            <p className="tnum mt-3 font-sans text-[13px] text-[#D4D4D4]">{meta}</p>
+
+      {/* Layer 2: Viewport-Anchored Content Container shifted to left with standard gutter */}
+      <div className="relative z-10 flex min-h-[300px] sm:min-h-[360px] md:min-h-[440px] lg:min-h-[500px] w-full flex-col justify-end px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pb-4 sm:pb-5 lg:pb-6 pt-14 sm:pt-18">
+        <div className="w-full max-w-[620px] lg:max-w-[700px]">
+          {/* Layer 4 (Processing): Solid Preparing Status Pill — ZERO PULSE */}
+          {isProcessing && job && (
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#333333] bg-[#1E1E1E]/90 px-3.5 py-1.5 font-sans text-button-sm uppercase tracking-wider text-white shadow-lg backdrop-blur-sm">
+              <span className="h-2 w-2 rounded-full bg-[#E60023] shrink-0" aria-hidden="true" />
+              PREPARING · {stageUpper} · {percent}%
+            </div>
           )}
-          {asset.synopsis && (
-            <p className="mt-3 line-clamp-3 max-w-[540px] font-sans text-body-lg leading-[1.55] text-[#D4D4D4]">
+
+          {/* Layer 3: Title Treatment SVG/PNG or Inter Display-XL Headline */}
+          {treatmentUrl && !treatmentFailed ? (
+            <div className="mb-3.5 sm:mb-4 h-[56px] sm:h-[80px] md:h-[105px] lg:h-[130px] max-w-[240px] sm:max-w-[340px] md:max-w-[420px] lg:max-w-[460px] flex items-end overflow-hidden drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={treatmentUrl}
+                alt={title}
+                draggable={false}
+                decoding="async"
+                onError={() => setTreatmentFailed(true)}
+                className="max-h-[56px] sm:max-h-[80px] md:max-h-[105px] lg:max-h-[130px] w-auto max-w-full object-contain object-left"
+              />
+            </div>
+          ) : (
+            <div className="mb-3.5 sm:mb-4 min-h-[56px] sm:min-h-[80px] md:min-h-[105px] lg:min-h-[130px] flex items-end">
+              <h1 className="line-clamp-2 max-w-[620px] font-sans text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
+                {title}
+              </h1>
+            </div>
+          )}
+
+          {/* Layer 3: Metadata Line */}
+          {metaItems.length > 0 && (
+            <p className="tnum mt-3 font-sans text-body-sm font-medium text-white/80 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+              {metaItems.join(" · ")}
+            </p>
+          )}
+
+          {/* Layer 4 (Processing): Telemetry & Deterministic Progress Rule */}
+          {isProcessing && job && (
+            <>
+              <p className="tnum mt-2 font-sans text-body-sm font-medium text-white/70 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                {eta} · Stage: {job.currentStage}
+              </p>
+              <div className="mt-4 w-full max-w-[420px]">
+                <ProgressRule
+                  fraction={percent / 100}
+                  label={`Preparing ${job.title}`}
+                  valuetext={`${percent} percent preparing`}
+                  tone="signal"
+                  height={4}
+                />
+              </div>
+            </>
+          )}
+
+          {/* Layer 3: Synopsis in Inter body-md (16px, 1.4 line-height, text #D4D4D4) */}
+          {asset?.synopsis && (
+            <p className="mt-3 line-clamp-3 max-w-[560px] font-sans text-body-md leading-[1.4] text-[#D4D4D4] font-normal drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
               {asset.synopsis}
             </p>
           )}
+
+          {/* Layer 4: Action Cluster */}
           <div className="mt-6 flex items-center gap-3">
-          <ActionButton
-            variant="play"
-            size="lg"
-            label="Play"
-            ariaLabel={`Play ${asset.title}`}
-            href={hrefForWatch(asset.id)}
-            onFocus={() => prewarmTitle(asset.id)}
-            onPointerDown={() => prewarmTitle(asset.id)}
-            leadingIcon="play"
-          />
-          <ActionButton
-            variant="secondary"
-            size="lg"
-            label="More info"
-            ariaLabel={`More info about ${asset.title}`}
-            onPress={() => onOpenDetails(asset)}
-          />
+            {asset && (
+              <>
+                <ActionButton
+                  variant="play"
+                  size="lg"
+                  label="Play"
+                  ariaLabel={`Play ${asset.title}`}
+                  href={hrefForWatch(asset.id)}
+                  onFocus={() => prewarmTitle(asset.id)}
+                  onPointerDown={() => prewarmTitle(asset.id)}
+                  leadingIcon="play"
+                />
+                <ActionButton
+                  variant="secondary"
+                  size="lg"
+                  label="More info"
+                  ariaLabel={`More info about ${asset.title}`}
+                  onPress={() => onOpenDetails?.(asset)}
+                  leadingIcon="info"
+                />
+              </>
+            )}
+
+            {isProcessing && job && (
+              <ActionButton
+                variant="play"
+                size="lg"
+                label="View Progress"
+                ariaLabel={`View processing progress for ${job.title}`}
+                onPress={() => onOpenJob?.(job)}
+                leadingIcon="info"
+              />
+            )}
           </div>
         </div>
       </div>

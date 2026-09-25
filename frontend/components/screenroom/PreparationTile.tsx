@@ -5,7 +5,6 @@ import type { ProcessingJobCard } from "@/types/v3";
 import { etaLabel } from "@/lib/catalog-selectors";
 import { treatmentOverlayStyle } from "@/lib/treatment";
 import { TitleArtwork } from "./TitleArtwork";
-import { ProgressRule } from "./primitives/ProgressRule";
 
 interface PreparationTileProps {
   job: ProcessingJobCard;
@@ -13,25 +12,45 @@ interface PreparationTileProps {
   onOpen: (job: ProcessingJobCard) => void;
 }
 
-/** Preparing tile: dimmed cover, static pill, progress below. Never shows Play. */
+/**
+ * Preparing Movie Card:
+ * L0: 16px container, #141414 surface
+ * L1: Artwork (dimmed 70% brightness)
+ * L2: Bottom scrim
+ * L3: Title treatment
+ * L4: Solid status pill (PREPARING · 58%) with static red dot. Zero pulse!
+ * L5: Flush deterministic progress bar at bottom edge
+ */
 export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps) {
   const percent = Math.max(0, Math.min(100, Math.floor(job.progressPercent)));
   const eta = etaLabel(job.etaSeconds, percent);
   const [treatmentLoaded, setTreatmentLoaded] = useState(false);
   const [treatmentFailed, setTreatmentFailed] = useState(false);
   const hasTreatment = !!job.titleTreatmentUrl && !treatmentFailed;
+  const stageUpper = job.currentStage ? String(job.currentStage).toUpperCase() : "ENCODING";
+
   return (
-    <article className="group relative w-full">
+    <article className="group relative w-full select-none">
       <button
         type="button"
         onClick={() => onOpen(job)}
         aria-label={`${job.title}, preparing, ${percent} percent, ${eta}`}
-        className="sr-focusable block w-full rounded-xl text-left"
+        className="sr-focusable block w-full rounded-[16px] text-left"
       >
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#181818]">
-          <div className="absolute inset-0 brightness-[0.82] saturate-[0.55]">
+        {/* Layer 0: Container with 16px radius, Surface Elevation & Vertical Lift */}
+        <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-[#141414] shadow-md transition-all duration-200 ease-out group-hover:-translate-y-1.5 group-hover:bg-[#1C1C1C] group-hover:shadow-[0_14px_32px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/[0.04] group-hover:ring-white/10 transform-gpu [isolation:isolate]">
+          {/* Layer 1: Cover Artwork */}
+          <div className="absolute inset-0 brightness-[0.70] saturate-[0.60]">
             <TitleArtwork src={posterUrl} title={job.title} layout="wide" />
           </div>
+
+          {/* Layer 2: Scrim on bottom 40% */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] scrim-card-bottom"
+          />
+
+          {/* Layer 3: Title Treatment (respecting admin positioning) */}
           {hasTreatment ? (
             <div
               aria-hidden="true"
@@ -46,26 +65,47 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
                 decoding="async"
                 onLoad={() => setTreatmentLoaded(true)}
                 onError={() => setTreatmentFailed(true)}
-                className={`w-full transition-opacity duration-150 ease-out ${treatmentLoaded ? "opacity-100" : "opacity-0"}`}
+                className={`w-full max-h-[44px] sm:max-h-[50px] object-contain object-bottom-left transition-opacity duration-150 ease-out ${
+                  treatmentLoaded ? "opacity-100" : "opacity-0"
+                }`}
               />
             </div>
-          ) : null}
-          <div className="absolute left-[10px] top-[10px] z-20">
-            <span className="flex h-[22px] items-center rounded-full border border-[#E50914] bg-[#E50914]/15 px-2.5 font-sans text-[10px] font-bold uppercase tracking-[0.08em] text-[#FF5C5C]">
-              Preparing
+          ) : (
+            <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-3.5 sm:left-3.5 z-10 max-w-[75%] drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+              <h3 className="line-clamp-2 font-sans text-xs sm:text-sm font-semibold leading-tight text-white">
+                {job.title}
+              </h3>
+            </div>
+          )}
+
+          {/* Layer 4: Solid Status Pill (Top-Left) — ZERO PULSE */}
+          <div className="absolute left-2.5 top-2.5 z-20">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-bold uppercase tracking-wider text-white shadow backdrop-blur-sm ring-1 ring-inset ring-white/10">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#E60023] shrink-0" aria-hidden="true" />
+              PREPARING · {percent}%
             </span>
+          </div>
+
+          {/* Layer 4: Stage & ETA Badge (Bottom-Right) */}
+          <div className="absolute right-2.5 bottom-2.5 z-20">
+            <span className="rounded-full bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-medium text-[#D4D4D4] backdrop-blur-sm ring-1 ring-inset ring-white/10 tnum">
+              {stageUpper} · {eta}
+            </span>
+          </div>
+
+          {/* Layer 5: Flush Bottom Progress Rule */}
+          <div className="absolute inset-x-0 bottom-0 z-20 h-1 bg-[#262626]">
+            <div
+              className="h-full bg-[#E60023] transition-all duration-150 ease-linear"
+              style={{ width: `${percent}%` }}
+              role="progressbar"
+              aria-valuenow={percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            />
           </div>
         </div>
       </button>
-      <div className="mx-auto mt-2.5 w-[65%]">
-        <ProgressRule
-          fraction={percent / 100}
-          label={`Preparing ${job.title}`}
-          valuetext={`${percent} percent preparing`}
-          tone="signal"
-          height={3}
-        />
-      </div>
     </article>
   );
 }
@@ -78,26 +118,27 @@ interface UnavailableTileProps {
 /** Failed title: dimmed, honest pill, no retry theater. */
 export function UnavailableTile({ title, onOpen }: UnavailableTileProps) {
   return (
-    <article className="group relative w-full">
+    <article className="group relative w-full select-none">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`${title}, not available`}
-        className="sr-focusable block w-full rounded-xl text-left"
+        className="sr-focusable block w-full rounded-[16px] text-left"
       >
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#181818] brightness-[0.6]">
+        <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-[#141414] brightness-[0.70] ring-1 ring-inset ring-white/[0.04]">
           <div className="flex h-full w-full items-center justify-center p-3 text-center" aria-hidden="true">
-            <span className="line-clamp-2 font-sans text-sm font-semibold text-white">{title}</span>
+            <span className="line-clamp-2 font-sans text-sm font-semibold text-white/70">{title}</span>
           </div>
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/55" />
-          <div className="absolute left-[10px] top-[10px] z-20">
-            <span className="flex h-[22px] items-center rounded-full bg-[#222222] px-2.5 font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#A8A8A8]">
-              Not available
+          <div className="absolute left-2.5 top-2.5 z-20">
+            <span className="inline-flex items-center rounded-full bg-[#2A1616] px-2.5 py-0.5 font-sans text-caption-md font-bold uppercase tracking-wider text-[#FF5C5C] ring-1 ring-inset ring-[#FF5C5C]/20">
+              Failed
             </span>
           </div>
-          <div className="pointer-events-none absolute inset-x-[12px] bottom-[12px] z-10">
-            <h3 className="truncate font-sans text-[15px] font-semibold text-white">{title}</h3>
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10">
+            <h3 className="truncate font-sans text-sm font-semibold text-white">{title}</h3>
           </div>
+          <div className="absolute inset-x-0 bottom-0 z-20 h-1 bg-[#FF4D4D]" />
         </div>
       </button>
     </article>

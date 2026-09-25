@@ -4,6 +4,7 @@ import {
   etaLabel,
   filterTitles,
   groupTitlesByGenre,
+  pickProcessingSpotlight,
   pickSpotlight,
   remainingLabel,
   sortTitles,
@@ -77,13 +78,22 @@ describe("catalog-selectors", () => {
     expect(groupTitlesByGenre(lib, "recent")[0].assets.map((a) => a.id)).toEqual(["a", "b"]);
   });
 
-  it("picks spotlight only for worthy libraries", () => {
+  it("picks spotlight for ready libraries and unwatched titles", () => {
     const lib = Array.from({ length: 6 }, (_, i) => asset({ id: `m${i}`, genres: ["Drama"] }));
     expect(pickSpotlight(lib, new Set(), "", "all")?.id).toBe("m0");
-    expect(pickSpotlight(lib, new Set(["m0"]), "", "all")).toBeNull();
-    expect(pickSpotlight(lib.slice(0, 5), new Set(), "", "all")).toBeNull();
+    expect(pickSpotlight(lib, new Set(["m0"]), "", "all")?.id).toBe("m1");
+    expect(pickSpotlight(lib.slice(0, 1), new Set(), "", "all")?.id).toBe("m0");
     expect(pickSpotlight(lib, new Set(), "dune", "all")).toBeNull();
     expect(pickSpotlight(lib, new Set(), "", "4k")).toBeNull();
+  });
+
+  it("picks processing spotlight for active jobs", () => {
+    const jobs = [
+      { id: "j1", assetId: "a1", title: "Tony", status: "RUNNING" as const, currentStage: "VIDEO" as const, progressPercent: 50, etaSeconds: 300, elapsedSeconds: 300, createdAt: "", playable: false, posterUrl: null },
+    ];
+    expect(pickProcessingSpotlight(jobs, "", "all")?.id).toBe("j1");
+    expect(pickProcessingSpotlight(jobs, "search", "all")).toBeNull();
+    expect(pickProcessingSpotlight(jobs, "", "4k")).toBeNull();
   });
 
   it("skips genre-less titles for the spotlight", () => {

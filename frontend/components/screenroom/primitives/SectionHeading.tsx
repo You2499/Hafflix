@@ -16,24 +16,19 @@ export function SectionHeading({ eyebrow, title, count, action }: SectionHeading
     <div className="flex items-end justify-between">
       <div>
         {eyebrow && (
-          <p className="text-caption-uppercase uppercase text-white/45">
+          <p className="font-sans text-[11px] font-bold uppercase tracking-[0.08em] text-[#8E8E8E]">
             {eyebrow}
           </p>
         )}
-        <h2 className="mt-2 text-section text-white">
+        <h2 className="mt-1 font-sans text-[22px] font-semibold leading-[1.25] tracking-[-0.3px] text-white">
           {title}
-          {count != null && (
-            <span className="tnum ml-2 align-middle text-caption font-normal text-white/45">
-              {count}
-            </span>
-          )}
         </h2>
       </div>
       {action && (
         <button
           type="button"
           onClick={action.onPress}
-          className="sr-focusable hidden items-center gap-1 text-body-sm font-medium text-white/60 transition-colors duration-150 ease-out hover:text-white sm:flex"
+          className="sr-focusable hidden items-center gap-1 font-sans text-sm font-medium text-[#8E8E8E] transition-colors duration-150 ease-out hover:text-white sm:flex"
         >
           {action.label}
           <ChevronRight className="h-4 w-4" aria-hidden="true" />

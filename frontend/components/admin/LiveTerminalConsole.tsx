@@ -40,6 +40,13 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>("ALL");
   const [hasCopied, setHasCopied] = useState(false);
 
+  // Identity of the newest row drives follow, never the array length:
+  // the store caps at 2000 rows, so length plateaus while rows keep
+  // shifting — keying the effect off length froze follow mid-encode.
+  // The trailing row id advances with every batch that carries data.
+  const lastLog = logs.length > 0 ? logs[logs.length - 1] : undefined;
+  const lastLogId = lastLog?.id ?? null;
+
   // Asynchronous auto-scroll using requestAnimationFrame (eliminates synchronous layout thrashing)
   useEffect(() => {
     if (autoScroll && terminalRef.current) {
@@ -50,7 +57,7 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
       });
       return () => cancelAnimationFrame(rafId);
     }
-  }, [logs.length, autoScroll]);
+  }, [autoScroll, lastLogId]);
 
   const handleScroll = () => {
     if (!terminalRef.current) return;

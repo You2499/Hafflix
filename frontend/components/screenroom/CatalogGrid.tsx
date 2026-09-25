@@ -22,15 +22,18 @@ export function CatalogGrid({
 }: CatalogGridProps) {
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-hidden="true">
-        {Array.from({ length: 6 }).map((_, i) => (
+      <div
+        className="grid grid-cols-2 gap-3 sm:gap-3.5 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5"
+        aria-hidden="true"
+      >
+        {Array.from({ length: 8 }).map((_, i) => (
           <TileSkeleton key={i} layout="wide" />
         ))}
       </div>
     );
   }
   return (
-    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:gap-3.5 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
       {assets.map((asset, index) => (
         <PosterCard
           key={asset.id}

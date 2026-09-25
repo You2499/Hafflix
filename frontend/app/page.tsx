@@ -21,6 +21,7 @@ import { useCompletionSwap } from "@/hooks/useCompletionSwap";
 import { getViewerId } from "@/core/playback/watchState";
 import { usePlayTitle } from "@/lib/watch-handoff";
 import { readTitleIdFromUrl, writeTitleIdToUrl } from "@/lib/title-dialog-url";
+import type { CatalogSort } from "@/lib/catalog-selectors";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 
 function friendlyError(message: string): { title: string; body: string } {
@@ -36,6 +37,7 @@ function friendlyError(message: string): { title: string; body: string } {
 export default function HafflixPage() {
   const { library, processing, isLoading, error, reload } = useLibraryData();
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<CatalogSort>("recent");
   const { capture: captureReturn } = useDialogReturn();
   const { play, measuringId } = usePlayTitle();
 
@@ -58,7 +60,7 @@ export default function HafflixPage() {
     useContinueWatching(!isLoading);
   const assetsById = useMemo(() => new Map(library.map((a) => [a.id, a])), [library]);
 
-  const catalog = useCatalog(library, processing, continueItems, search, "recent");
+  const catalog = useCatalog(library, processing, continueItems, search, sort);
 
   const restoreContinue = useCallback((item: ContinueItem) => {
     void fetch(`/api/v3/watch/${encodeURIComponent(item.asset_id)}`, {
@@ -192,53 +194,78 @@ export default function HafflixPage() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const showHero = catalog.heroPick != null;
   const isSearching = search.trim().length > 0;
+  const heroAsset = catalog.heroPick;
+  const processingHero = !heroAsset ? catalog.processingHero : null;
+  const showHero = (heroAsset != null || processingHero != null) && !isSearching;
   const showContinue = continueItems.length > 0 && !isSearching;
 
+  // If a processing job is featured as the Hero billboard, don't duplicate it in the PreparationRail
+  const railJobs = processingHero
+    ? catalog.active.filter((j) => j.id !== processingHero.id)
+    : catalog.active;
+
   return (
-    <div className="min-h-screen bg-[#0F0F0F] font-sans text-white">
-      <Masthead searchQuery={search} onSearchChange={setSearch} />
+    <div className="min-h-screen bg-[#0A0A0A] font-sans text-white">
+      <Masthead
+        searchQuery={search}
+        onSearchChange={setSearch}
+      />
 
-      {catalog.active.length > 0 && (
-        <PreparationRail
-          jobs={catalog.active}
-          failed={catalog.failed}
-          onOpenJob={openProgress}
-          onOpenFailed={openFailure}
-        />
-      )}
-
-      {isLoading && !catalog.heroPick ? (
+      {isLoading && !catalog.heroPick && !catalog.processingHero ? (
         <SpotlightSkeleton />
-      ) : (
-        showHero &&
-        catalog.heroPick && <Spotlight asset={catalog.heroPick} onOpenDetails={openDetails} />
-      )}
+      ) : showHero ? (
+        heroAsset ? (
+          <Spotlight asset={heroAsset} onOpenDetails={openDetails} />
+        ) : processingHero ? (
+          <Spotlight job={processingHero} onOpenJob={openProgress} />
+        ) : null
+      ) : null}
 
-      {showContinue && (
-        <ResumeRail
-          items={continueItems}
-          assetsById={assetsById}
-          onOpenDetails={openDetails}
-          onPlay={handlePlay}
-          playingId={measuringId}
-          onRemove={(assetId) => {
-            const item = continueItems.find((i) => i.asset_id === assetId);
-            removeContinue(assetId);
-            if (item) {
-              setToast({
-                message: "Removed from continue watching",
-                action: { label: "Undo", onPress: () => restoreContinue(item) },
-              });
-            }
-          }}
-          onRestore={restoreContinue}
-        />
+      {!isSearching && (
+        <div className="relative z-20 pb-20">
+          {(railJobs.length > 0 || catalog.failed.length > 0) && (
+            <PreparationRail
+              jobs={railJobs}
+              failed={catalog.failed}
+              onOpenJob={openProgress}
+              onOpenFailed={openFailure}
+            />
+          )}
+
+          {showContinue && (
+            <ResumeRail
+              items={continueItems}
+              assetsById={assetsById}
+              onOpenDetails={openDetails}
+              onPlay={handlePlay}
+              playingId={measuringId}
+              onRemove={(assetId) => {
+                const item = continueItems.find((i) => i.asset_id === assetId);
+                removeContinue(assetId);
+                if (item) {
+                  setToast({
+                    message: "Removed from continue watching",
+                    action: { label: "Undo", onPress: () => restoreContinue(item) },
+                  });
+                }
+              }}
+              onRestore={restoreContinue}
+            />
+          )}
+
+          <GenreRails
+            rows={catalog.genreRows}
+            isLoading={isLoading}
+            onOpenDetails={openDetails}
+            onPlay={handlePlay}
+            playingId={measuringId}
+          />
+        </div>
       )}
 
       {isSearching ? (
-        <main className="mx-auto max-w-[1280px] px-5 py-10 lg:px-6">
+        <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pt-24 pb-12">
           <span className="sr-only" role="status" aria-live="polite">
             {`${catalog.counts.total} titles`}
           </span>
@@ -277,15 +304,8 @@ export default function HafflixPage() {
         </main>
       ) : (
         <>
-          <GenreRails
-            rows={catalog.genreRows}
-            isLoading={isLoading}
-            onOpenDetails={openDetails}
-            onPlay={handlePlay}
-            playingId={measuringId}
-          />
           {error && (
-            <main className="mx-auto max-w-[1280px] px-5 py-10 lg:px-6">
+            <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
               {(() => {
                 const friendly = friendlyError(error);
                 return (
@@ -298,8 +318,8 @@ export default function HafflixPage() {
               })()}
             </main>
           )}
-          {!isLoading && !error && library.length === 0 && (
-            <main className="mx-auto max-w-[1280px] px-5 py-10 lg:px-6">
+          {!isLoading && !error && library.length === 0 && !processingHero && (
+            <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
               <EmptyStage
                 kind={catalog.active.length > 0 ? "preparing" : "library"}
                 onReset={undefined}
@@ -307,7 +327,7 @@ export default function HafflixPage() {
             </main>
           )}
           {!isLoading && !error && library.length > 0 && catalog.genreRows.length === 0 && (
-            <main className="mx-auto max-w-[1280px] px-5 py-10 lg:px-6">
+            <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
               <EmptyStage kind="unenriched" onReset={undefined} />
             </main>
           )}

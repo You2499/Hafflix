@@ -180,3 +180,58 @@ def test_library_endpoint_filters_missing_disk_assets(tmp_path: Path, monkeypatc
     assert results[0].id == "asset-a"
     # Poster URLs carry an mtime cache-buster so re-uploads beat caches.
     assert (results[0].poster_url or "").startswith("/media/asset-a/thumbnails/poster.webp")
+
+
+def test_custom_poster_url_prefers_user_upload(tmp_path: Path) -> None:
+    storage = LibraryStorage(tmp_path / "library")
+    asset_dir = tmp_path / "library" / "assets" / "a1"
+    asset_dir.mkdir(parents=True)
+    assert storage.custom_poster_url("a1") is None
+    (asset_dir / "poster_custom.webp").write_bytes(b"cover")
+    assert (storage.custom_poster_url("a1") or "").startswith("/media/a1/poster_custom.webp")
+
+
+def test_custom_poster_url_ignores_directories(tmp_path: Path) -> None:
+    storage = LibraryStorage(tmp_path / "library")
+    asset_dir = tmp_path / "library" / "assets" / "a1"
+    (asset_dir / "poster_custom.webp").mkdir(parents=True)
+    assert storage.custom_poster_url("a1") is None
+
+
+def test_custom_poster_outranks_thumbnails_in_apis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    factory = _create_db(tmp_path)
+    monkeypatch.setattr(assets_api, "SessionLocal", factory)
+    monkeypatch.setattr(library_api, "SessionLocal", factory)
+    monkeypatch.setattr(settings, "library_root", tmp_path / "library")
+    storage = LibraryStorage(tmp_path / "library")
+    asset_dir = storage.library_root / "assets" / "asset-custom"
+    (asset_dir / "thumbnails").mkdir(parents=True)
+    (asset_dir / "thumbnails" / "poster.webp").write_bytes(b"auto-thumbnail")
+    (asset_dir / "poster_custom.webp").write_bytes(b"user-cover")
+
+    with factory() as session:
+        # Simulate worker having set poster_url to thumbnails
+        asset = Asset(
+            id="asset-custom",
+            title="Custom Test",
+            state="READY",
+            duration_seconds=120.0,
+            poster_url="/media/asset-custom/thumbnails/poster.webp",
+            master_manifest_url="/media/asset-custom/master.m3u8",
+        )
+        session.add(asset)
+        session.commit()
+
+    # In library API, custom poster must win and heal DB row
+    items = library_api.library()
+    custom_items = [i for i in items if i.id == "asset-custom"]
+    assert len(custom_items) == 1
+    assert "poster_custom.webp" in (custom_items[0].poster_url or "")
+
+    # In assets API, custom poster must also win
+    asset_rows = assets_api.list_assets()
+    matching = [a for a in asset_rows if a["id"] == "asset-custom"]
+    assert len(matching) == 1
+    assert "poster_custom.webp" in (matching[0]["posterUrl"] or "")
+
+

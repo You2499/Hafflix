@@ -78,10 +78,10 @@ export function QualityMenu({
       : "Quality";
 
   const rowClass = (isSelected: boolean) =>
-    `flex w-full items-center justify-between rounded-md px-3 py-2 text-left font-sans text-sm transition-colors duration-150 ease-out ${
+    `flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-left font-sans text-xs transition-colors duration-150 ease-out ${
       isSelected
-        ? "bg-white font-medium text-black"
-        : "text-white/75 hover:bg-white/10 hover:text-white"
+        ? "bg-white font-semibold text-black shadow-sm"
+        : "text-[#D4D4D4] hover:bg-[#2E2E2E] hover:text-white"
     }`;
 
   return (
@@ -89,7 +89,7 @@ export function QualityMenu({
       <button
         type="button"
         onClick={onToggle}
-        className="sr-focusable flex items-center gap-1.5 rounded-md px-2.5 py-2 font-sans text-xs font-medium text-white/80 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
+        className="sr-focusable flex items-center gap-1.5 rounded-full px-3 py-1.5 font-sans text-xs font-medium text-white/80 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white border border-transparent hover:border-[#333333]"
         aria-label="Video quality"
         aria-expanded={open}
       >
@@ -106,8 +106,8 @@ export function QualityMenu({
             onClick={onClose}
             className="fixed inset-0 z-40 cursor-default"
           />
-          <div className="absolute bottom-full right-0 z-50 mb-3 w-60 overflow-hidden rounded-xl border border-[#333333] bg-[#181818]">
-            <div className="max-h-80 space-y-0.5 overflow-y-auto p-2">
+          <div className="absolute bottom-full right-0 z-50 mb-3 w-64 overflow-hidden rounded-[16px] bg-[#242424] ring-1 ring-inset ring-white/10 shadow-2xl shadow-black/80">
+            <div className="max-h-80 space-y-1 overflow-y-auto p-2 scrollbar-none">
               <button
                 type="button"
                 onClick={() => {
@@ -116,40 +116,42 @@ export function QualityMenu({
                 }}
                 className={rowClass(!locked)}
               >
-                Auto
-                {!locked && <Check className="h-4 w-4" />}
+                <span>Auto</span>
+                {!locked && <Check className="h-3.5 w-3.5" />}
               </button>
 
               {ordered.map((family) => {
                 const levels = (familyLevels[family] ?? []).slice().sort((a, b) => b.height - a.height);
                 if (levels.length === 0) return null;
                 return (
-                  <div key={family} className="pt-1.5">
-                    <p className="tnum px-3 pb-1 font-sans text-[10px] uppercase tracking-[0.08em] text-white/40">
+                  <div key={family} className="pt-2 border-t border-[#333333] first:border-t-0">
+                    <p className="tnum px-3 pb-1.5 font-sans text-[10px] uppercase font-semibold tracking-wider text-[#8E8E8E]">
                       {familyLabel(family)}
-                      {family === currentFamily ? " · Playing" : ""}
+                      {family === currentFamily ? " · Active" : ""}
                     </p>
-                    {levels.map((level) => {
-                      const selected =
-                        locked?.family === family && locked?.index === level.index;
-                      return (
-                        <button
-                          key={`${family}-${level.index}`}
-                          type="button"
-                          onClick={() => {
-                            onSelectLevel(family, level.index);
-                            onClose();
-                          }}
-                          className={rowClass(selected)}
-                        >
-                          <span className="flex items-baseline gap-2">
-                            <span>{labelFor(family, level)}</span>
-                            <span className="tnum font-sans text-[10px] text-white/40">{costFor(level)}</span>
-                          </span>
-                          {selected && <Check className="h-4 w-4" />}
-                        </button>
-                      );
-                    })}
+                    <div className="space-y-0.5">
+                      {levels.map((level) => {
+                        const selected =
+                          locked?.family === family && locked?.index === level.index;
+                        return (
+                          <button
+                            key={`${family}-${level.index}`}
+                            type="button"
+                            onClick={() => {
+                              onSelectLevel(family, level.index);
+                              onClose();
+                            }}
+                            className={rowClass(selected)}
+                          >
+                            <span className="flex items-baseline gap-2">
+                              <span>{labelFor(family, level)}</span>
+                              <span className={`tnum font-sans text-[10px] ${selected ? "text-black/60" : "text-[#8E8E8E]"}`}>{costFor(level)}</span>
+                            </span>
+                            {selected && <Check className="h-3.5 w-3.5" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })}

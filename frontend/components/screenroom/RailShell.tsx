@@ -8,13 +8,19 @@ interface RailShellProps {
   eyebrow?: string;
   eyebrowTone?: "gilt" | "muted" | "plain";
   title: string;
-  count?: number | null;
   className?: string;
   children: React.ReactNode;
 }
 
-/** Edge-bleed rail: titles align to container, track bleeds to edges. */
-export function RailShell({ eyebrow, title, count, className, children }: RailShellProps) {
+/**
+ * Edge-bleed rail:
+ * - Pure Inter heading without count clutter
+ * - Shifted to left with standard cinematic gutter (px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14)
+ * - Trackpad swipe physics with overscroll-x-contain
+ * - Vertical pill navigation paddles (full card height clickable area, animated row sliding)
+ * - Hidden on mobile viewports (<768px) where users swipe with touch
+ */
+export function RailShell({ eyebrow, title, className, children }: RailShellProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
@@ -32,50 +38,74 @@ export function RailShell({ eyebrow, title, count, className, children }: RailSh
     return () => window.removeEventListener("resize", syncEdges);
   }, [syncEdges, children]);
 
-  const scrollBy = (direction: 1 | -1) => {
+  const slideRow = (direction: 1 | -1) => {
     const track = trackRef.current;
     if (!track) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const cards = track.querySelectorAll<HTMLElement>("article");
+    if (cards.length >= 2) {
+      const r0 = cards[0].getBoundingClientRect();
+      const r1 = cards[1].getBoundingClientRect();
+      const cardPitch = Math.abs(r1.left - r0.left);
+      if (cardPitch > 0) {
+        // Number of cards visible across the track clientWidth
+        const visibleCards = Math.max(1, Math.floor(track.clientWidth / cardPitch));
+        // Slide by (visibleCards - 1) cards so the last card becomes the first card of the next section
+        const stepCards = Math.max(1, visibleCards - 1);
+        track.scrollBy({
+          left: direction * stepCards * cardPitch,
+          behavior: reduce ? "auto" : "smooth",
+        });
+        return;
+      }
+    }
+
     track.scrollBy({
-      left: direction * (track.clientWidth - 96),
+      left: direction * (track.clientWidth - 80),
       behavior: reduce ? "auto" : "smooth",
     });
   };
 
-  const shifterClass =
-    "sr-focusable absolute top-[35%] z-30 hidden h-24 w-12 -translate-y-1/2 items-center justify-center rounded-full border border-[#333333] bg-[#222222] text-white transition-opacity duration-150 ease-out hover:bg-[#2A2A2A] group-hover/rail:opacity-100 lg:flex";
-
   return (
-    <section className={className}>
-      <div className="mx-auto max-w-[1280px] px-5 lg:px-6">
-        <SectionHeading eyebrow={eyebrow} title={title} count={count} />
+    <section className={className ?? "mt-5 sm:mt-6 md:mt-7"}>
+      <div className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14">
+        <SectionHeading eyebrow={eyebrow} title={title} />
       </div>
-      <div className="group/rail relative mt-5">
+      <div className="group/rail relative mt-3.5 sm:mt-4">
         <div
           ref={trackRef}
           onScroll={syncEdges}
-          className="scrollbar-none flex snap-x gap-3 overflow-x-auto px-5 py-2 lg:pl-[max(1.5rem,calc((100vw-1280px)/2+1.5rem))] lg:pr-6"
+          className="scrollbar-none overscroll-x-contain flex snap-x gap-3 sm:gap-3.5 overflow-x-auto px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-3.5 -my-1.5 scroll-pl-5 sm:scroll-pl-8 md:scroll-pl-10 lg:scroll-pl-12 xl:scroll-pl-14"
         >
           {children}
         </div>
+
+        {/* Left Paddle: Full card-height clickable area with vertical capsule pill */}
         {canLeft && (
           <button
             type="button"
-            aria-label="Scroll row left"
-            onClick={() => scrollBy(-1)}
-            className={`${shifterClass} left-3 opacity-0`}
+            aria-label={`Scroll ${title} left`}
+            onClick={() => slideRow(-1)}
+            className="group/paddle absolute left-0 inset-y-0 z-30 hidden md:flex w-12 sm:w-14 items-center justify-start pl-1 sm:pl-2 bg-gradient-to-r from-[#0A0A0A]/85 via-[#0A0A0A]/40 to-transparent cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
-            <ChevronLeft className="h-6 w-6" aria-hidden="true" />
+            <div className="flex h-20 sm:h-24 w-8 sm:w-9 items-center justify-center rounded-full bg-[#1C1C1C]/90 border border-white/20 text-white shadow-[0_8px_24px_rgba(0,0,0,0.85)] transition-all duration-150 ease-out group-hover/paddle:scale-105 group-hover/paddle:bg-[#282828] group-hover/paddle:border-white/40 group-active/paddle:scale-95">
+              <ChevronLeft className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5]" aria-hidden="true" />
+            </div>
           </button>
         )}
+
+        {/* Right Paddle: Full card-height clickable area with vertical capsule pill */}
         {canRight && (
           <button
             type="button"
-            aria-label="Scroll row right"
-            onClick={() => scrollBy(1)}
-            className={`${shifterClass} right-3 opacity-0`}
+            aria-label={`Scroll ${title} right`}
+            onClick={() => slideRow(1)}
+            className="group/paddle absolute right-0 inset-y-0 z-30 hidden md:flex w-12 sm:w-14 items-center justify-end pr-1 sm:pr-2 bg-gradient-to-l from-[#0A0A0A]/85 via-[#0A0A0A]/40 to-transparent cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
-            <ChevronRight className="h-6 w-6" aria-hidden="true" />
+            <div className="flex h-20 sm:h-24 w-8 sm:w-9 items-center justify-center rounded-full bg-[#1C1C1C]/90 border border-white/20 text-white shadow-[0_8px_24px_rgba(0,0,0,0.85)] transition-all duration-150 ease-out group-hover/paddle:scale-105 group-hover/paddle:bg-[#282828] group-hover/paddle:border-white/40 group-active/paddle:scale-95">
+              <ChevronRight className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5]" aria-hidden="true" />
+            </div>
           </button>
         )}
       </div>

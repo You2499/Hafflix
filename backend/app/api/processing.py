@@ -37,19 +37,23 @@ def list_processing_jobs(
         rows = session.execute(query).all()
         now = utc_now()
         cards = []
+        healed = False
         for job, asset in rows:
             # Frozen at completion for terminal states (see job_elapsed_seconds).
             elapsed = job_elapsed_seconds(job, now)
 
-            poster = asset.poster_url
+            # Custom poster upload is an explicit user choice and always takes priority
+            custom_url = storage.custom_poster_url(asset.id)
             asset_dir = storage.library_root / "assets" / asset.id
-            if not poster:
-                if asset_dir.is_dir():
-                    for cand in asset_dir.glob("poster_custom.*"):
-                        if cand.is_file():
-                            poster = media_file_url(asset.id, cand.name, cand)
-                            break
-                    if not poster:
+            if custom_url is not None:
+                poster = custom_url
+                if asset.poster_url != custom_url:
+                    asset.poster_url = custom_url
+                    healed = True
+            else:
+                poster = asset.poster_url
+                if not poster:
+                    if asset_dir.is_dir():
                         for cand in asset_dir.glob("**/thumbnails/poster.webp"):
                             if cand.is_file():
                                 poster = media_file_url(
@@ -58,12 +62,18 @@ def list_processing_jobs(
                                     cand,
                                 )
                                 break
-            else:
-                prefix = f"/media/{asset.id}/"
-                rel = poster.split("?")[0][len(prefix):] if poster.startswith(prefix) else None
-                poster_file = asset_dir / rel if rel else None
-                if poster_file is not None and poster_file.is_file():
-                    poster = media_file_url(asset.id, rel, poster_file)
+                    if not poster:
+                        for v in range(10, 0, -1):
+                            cand = storage.staged_version_dir(asset.id, v) / "thumbnails" / "poster.webp"
+                            if cand.is_file():
+                                poster = media_file_url(asset.id, "thumbnails/poster.webp", cand)
+                                break
+                else:
+                    prefix = f"/media/{asset.id}/"
+                    rel = poster.split("?")[0][len(prefix):] if poster.startswith(prefix) else None
+                    poster_file = asset_dir / rel if rel else None
+                    if poster_file is not None and poster_file.is_file():
+                        poster = media_file_url(asset.id, rel, poster_file)
 
             # Title treatment overlay (same source as the library): applied
             # to preparing tiles whenever the treatment has been cut.
@@ -122,6 +132,8 @@ def list_processing_jobs(
                     title_treatment_display=treatment_display,
                 )
             )
+        if healed:
+            session.commit()
         return cards
 
 

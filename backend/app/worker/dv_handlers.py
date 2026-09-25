@@ -15,7 +15,7 @@ from app.db import (
     serialize_json,
 )
 from app.encode.dolby_vision import DolbyVisionDelivery, build_dolby_vision_delivery
-from app.encode.planner import VideoRenditionSpec, build_plan
+from app.encode.planner import VideoRenditionSpec, build_verified_plan
 from app.media.probe import ProbeError, SourceProbe, probe_file
 from app.package.bandwidth import enforce_strict_ladder, measure_variant_bitrates
 from app.package.hls import HlsAudioGroup, HlsAuthor, HlsVideoVariant, av1_codecs, write_master
@@ -55,9 +55,19 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
         return "SDR"
 
     def _specs(self, context: StageContext) -> dict[tuple[str, int, int], VideoRenditionSpec]:
+        def _note_dolby_vision_fallback(profile: int, fallback: str) -> None:
+            context.log(
+                f"[DV] Dolby Vision P{profile} source has no decodable RPU: "
+                f"verifying {fallback.upper()} outputs instead of DV",
+                "WARNING",
+            )
         return {
             (spec.codec, spec.width, spec.height): spec
-            for spec in build_plan(self._probe(context)).video_renditions
+            for spec in build_verified_plan(
+                self._probe(context),
+                source_path=self._source(context),
+                on_dolby_vision_fallback=_note_dolby_vision_fallback,
+            ).video_renditions
         }
 
     def encode_plan(self, context: StageContext) -> tuple[str, ...]:

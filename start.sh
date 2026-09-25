@@ -39,6 +39,27 @@ fail() {
   exit 1
 }
 
+NO_DASHBOARD=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --no-dashboard)
+      NO_DASHBOARD=1
+      ;;
+    -h|--help)
+      printf 'Usage: ./start.sh [--no-dashboard]\n'
+      printf '\nStarts backend :8000, worker, frontend :3000/:3001, then opens\n'
+      printf 'the fullscreen terminal dashboard (skipped without a TTY or\n'
+      printf 'with --no-dashboard / HAFFLIX_NO_DASHBOARD=1).\n'
+      printf 'In the dashboard: q detaches, s or Ctrl+C quits (stack stops).\n'
+      exit 0
+      ;;
+    *)
+      fail "unknown argument: $arg (only --no-dashboard is supported)"
+      ;;
+  esac
+done
+
 [[ -x "$BACKEND_PYTHON" ]] || fail \
   "backend virtualenv not found at $BACKEND_PYTHON. Run: cd backend && python3 -m venv .venv && .venv/bin/python -m pip install -e '.[test]'"
 
@@ -123,6 +144,7 @@ backend_pid=''
 worker_pid=''
 frontend_pid=''
 public_frontend_pid=''
+monitor_pid=''
 
 cleanup() {
   local status=$?
@@ -140,7 +162,18 @@ cleanup() {
     fi
   done
 
+  if [[ -n "${monitor_pid:-}" ]] && kill -0 "$monitor_pid" 2>/dev/null; then
+    kill "$monitor_pid" 2>/dev/null || true
+  fi
+
   wait 2>/dev/null || true
+
+  printf '\n=======================================================\n'
+  printf '  Cinema v3 stopped.\n'
+  printf '  Restart:           ./start.sh\n'
+  printf '  Dashboard only:    ./dashboard.sh\n'
+  printf '  Logs:              %s\n' "$LOG_DIR"
+  printf '=======================================================\n\n'
 
   exit "$status"
 }
@@ -413,77 +446,145 @@ printf '  Streaming Logs:  tail -f %s/*.log\n' "$LOG_DIR"
 printf '=======================================================\n\n'
 
 # ---------------------------------------------------------------------------
-# Process monitor
+# Process supervisor + terminal dashboard
 # ---------------------------------------------------------------------------
+#
+# The supervisor watches the child services. The fullscreen terminal
+# dashboard (Hafflix Ops) takes over this terminal when one is attached:
+# every metric, progress bar, ETA and log line lives there, so the browser
+# can stay closed. q detaches (stack keeps running), Ctrl+C stops all.
 
-while :; do
+supervise_forever() {
+  local mode="${1:-foreground}"
+  local reported_dead=" "
 
-  for process in backend worker frontend public_frontend; do
+  while :; do
 
-    case "$process" in
+    for process in backend worker frontend public_frontend; do
 
-      backend)
-        pid="$backend_pid"
-        log="$LOG_DIR/backend.log"
-        ;;
+      case "$process" in
 
-      worker)
-        [[ "$WORKER_ENABLED" -eq 1 ]] || continue
+        backend)
+          pid="$backend_pid"
+          log="$LOG_DIR/backend.log"
+          ;;
 
-        if ! kill -0 "$worker_pid" 2>/dev/null; then
+        worker)
+          [[ "$WORKER_ENABLED" -eq 1 ]] || continue
 
-          printf 'start.sh: worker exited, restarting worker...\n' >&2
+          if ! kill -0 "$worker_pid" 2>/dev/null; then
 
-          (
-            cd "$BACKEND_DIR"
+            printf 'start.sh: worker exited, restarting worker...\n' >&2
 
-            exec env \
-              PYTHONUNBUFFERED=1 \
-              CINEMA_FFMPEG_BINARY="${CINEMA_FFMPEG_BINARY:-ffmpeg}" \
-              CINEMA_FFPROBE_BINARY="${CINEMA_FFPROBE_BINARY:-ffprobe}" \
-              CINEMA_SHAKA_PACKAGER_BINARY="${CINEMA_SHAKA_PACKAGER_BINARY:-packager}" \
-              "$BACKEND_PYTHON" \
-              -m app.worker.cli \
-              --poll-interval "$WORKER_POLL_INTERVAL"
+            (
+              cd "$BACKEND_DIR"
 
-          ) >>"$LOG_DIR/worker.log" 2>&1 &
+              exec env \
+                PYTHONUNBUFFERED=1 \
+                CINEMA_FFMPEG_BINARY="${CINEMA_FFMPEG_BINARY:-ffmpeg}" \
+                CINEMA_FFPROBE_BINARY="${CINEMA_FFPROBE_BINARY:-ffprobe}" \
+                CINEMA_SHAKA_PACKAGER_BINARY="${CINEMA_SHAKA_PACKAGER_BINARY:-packager}" \
+                "$BACKEND_PYTHON" \
+                -m app.worker.cli \
+                --poll-interval "$WORKER_POLL_INTERVAL"
 
-          worker_pid=$!
+            ) >>"$LOG_DIR/worker.log" 2>&1 &
 
-          printf 'start.sh: worker restarted (PID: %s)\n' "$worker_pid" >&2
+            worker_pid=$!
 
-          sleep 1
+            printf 'start.sh: worker restarted (PID: %s)\n' "$worker_pid" >&2
 
-          continue
+            sleep 1
+
+            continue
+          fi
+
+          pid="$worker_pid"
+          log="$LOG_DIR/worker.log"
+          ;;
+
+        frontend)
+          pid="$frontend_pid"
+          log="$LOG_DIR/frontend.log"
+          ;;
+
+        public_frontend)
+          pid="$public_frontend_pid"
+          log="$LOG_DIR/public-frontend.log"
+          ;;
+
+      esac
+
+      if ! kill -0 "$pid" 2>/dev/null; then
+        case "$reported_dead" in
+          *" $process "*)
+            ;;
+          *)
+            reported_dead="$reported_dead$process "
+            printf 'start.sh: %s exited. Last log lines:\n' "$process" >&2
+            tail -n 40 "$log" >&2 || true
+            ;;
+        esac
+
+        if [[ "$mode" != "background" ]]; then
+          exit 1
         fi
+      fi
 
-        pid="$worker_pid"
-        log="$LOG_DIR/worker.log"
-        ;;
+    done
 
-      frontend)
-        pid="$frontend_pid"
-        log="$LOG_DIR/frontend.log"
-        ;;
-
-      public_frontend)
-        pid="$public_frontend_pid"
-        log="$LOG_DIR/public-frontend.log"
-        ;;
-
-    esac
-
-    if ! kill -0 "$pid" 2>/dev/null; then
-
-      printf 'start.sh: %s exited. Last log lines:\n' "$process" >&2
-
-      tail -n 40 "$log" >&2 || true
-
-      exit 1
-    fi
+    sleep 1
 
   done
+}
 
-  sleep 1
+dashboard_enabled=1
 
-done
+if [[ "$NO_DASHBOARD" -eq 1 || "${HAFFLIX_NO_DASHBOARD:-0}" = "1" ]]; then
+  dashboard_enabled=0
+elif ! [[ -t 0 && -t 1 ]]; then
+  dashboard_enabled=0
+elif ! "$BACKEND_PYTHON" -c "import textual" >/dev/null 2>&1; then
+  printf 'start.sh: Textual unavailable, skipping terminal dashboard.\n' >&2
+  dashboard_enabled=0
+fi
+
+if [[ "$dashboard_enabled" -eq 1 ]]; then
+  printf '\nLaunching terminal dashboard (q detaches, s stops all, Ctrl+C quits)...\n'
+
+  supervise_forever background >>"$LOG_DIR/supervisor.log" 2>&1 &
+  monitor_pid=$!
+
+  # Foreground on purpose: a backgrounded TUI never receives keypresses
+  # (stdin stays with the shell), which is why no command registered.
+  dashboard_status=0
+  (
+    cd "$BACKEND_DIR"
+
+    exec "$BACKEND_PYTHON" -m app.tui \
+      --db "$BACKEND_DIR/cinema/cinema.db" \
+      --backend-url "http://${BACKEND_HOST}:${BACKEND_PORT}"
+  ) || dashboard_status=$?
+
+  kill "$monitor_pid" 2>/dev/null || true
+  wait "$monitor_pid" 2>/dev/null || true
+
+  if [[ "$dashboard_status" -eq 42 ]]; then
+    # Shutdown confirmed inside the dashboard: fall through to the EXIT
+    # trap, which stops every service and prints the stopped screen.
+    exit 42
+  fi
+
+  if [[ "$dashboard_status" -eq 0 ]]; then
+    trap - EXIT INT TERM
+    printf '\nDashboard detached. Stack still running:\n'
+    printf '  Reattach:        ./dashboard.sh\n'
+    printf '  Stop everything: ./stop.sh\n'
+    printf '  Admin:           http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
+    exit 0
+  fi
+
+  exit "$dashboard_status"
+fi
+
+supervise_forever foreground

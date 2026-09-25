@@ -90,6 +90,7 @@ class LibraryAsset(ApiModel):
     vote_average: float | None = None
     backdrop_url: str | None = None
     cast: list[CastPayload] = Field(default_factory=list)
+    is_spotlight: bool = False
 
 
 class AssetMetadataUpdate(ApiModel):

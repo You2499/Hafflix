@@ -42,6 +42,7 @@ export type LibraryAsset = {
   voteAverage?: number | null;
   backdropUrl?: string | null;
   cast?: CastMember[];
+  isSpotlight?: boolean;
 };
 
 export type ProcessingStage =

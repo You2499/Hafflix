@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from app.encode.dolby_vision import DolbyVisionRpuError
 from app.encode.ffmpeg import (
     build_video_command,
     build_video_concat_command,
@@ -36,6 +37,18 @@ class Encoder:
     def __init__(self, ffmpeg_binary: str = "ffmpeg"):
         self.ffmpeg_binary = ffmpeg_binary
 
+    @staticmethod
+    def _resolve_use_videotoolbox(spec: VideoRenditionSpec, use_videotoolbox: bool) -> bool:
+        # AV1 has no Apple Silicon hardware encoder — always software.
+        # Everything else (including tone-mapped SDR) may use VideoToolbox:
+        # tonemap+setparams stamps correct frame tags first (probed: VT
+        # output measures bt709 VUI), so the old software-only rule was
+        # pure caution cost. DV specs ignore this flag entirely —
+        # ffmpeg.py forces libx265 whenever dolby_vision_profile is set.
+        if spec.codec == "av1":
+            return False
+        return use_videotoolbox
+
     def encode_video(
         self,
         source: Path,
@@ -48,14 +61,7 @@ class Encoder:
         on_progress: Callable[[dict[str, Any]], None] | None = None,
         fps: float | None = None,
     ) -> EncodedRendition:
-        # Tone-mapped SDR fallbacks always encode in software: VideoToolbox
-        # propagates source HDR color tags past the CLI flags, stamping PQ
-        # VUI on SDR pixels (dark playback on VUI-respecting players).
-        # libx264 honors the explicit flags. Verified root cause, not taste.
-        # AV1 likewise always encodes in software (SVT-AV1): no hardware
-        # AV1 encode path is relied upon.
-        if spec.tonemap_sdr or spec.codec == "av1":
-            use_videotoolbox = False
+        use_videotoolbox = self._resolve_use_videotoolbox(spec, use_videotoolbox)
         output_dir.mkdir(parents=True, exist_ok=True)
         target = output_dir / f"{spec.codec}-{spec.width}x{spec.height}.mp4"
         partial = target.with_name(f".{target.name}.partial")
@@ -91,9 +97,7 @@ class Encoder:
         on_progress: Callable[[dict[str, Any]], None] | None = None,
         fps: float | None = None,
     ) -> EncodedRendition:
-        # Tone-mapped SDR fallbacks always encode in software (see encode_video).
-        if spec.tonemap_sdr or spec.codec == "av1":
-            use_videotoolbox = False
+        use_videotoolbox = self._resolve_use_videotoolbox(spec, use_videotoolbox)
         if not allocations:
             return self.encode_video(
                 source,
@@ -379,11 +383,7 @@ class Encoder:
     ) -> Path:
         if duration_seconds <= 0:
             raise ValueError("sample duration must be positive")
-        # Same guard as full encodes: tonemapped samples on VideoToolbox
-        # keep PQ frame tags, so VMAF would score an HDR-tagged SDR sample
-        # and the search would converge on a wrong bitrate.
-        if spec.tonemap_sdr or spec.codec == "av1":
-            use_videotoolbox = False
+        use_videotoolbox = self._resolve_use_videotoolbox(spec, use_videotoolbox)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         partial = output_path.with_name(f".{output_path.name}.partial")
         command = build_video_command(
@@ -505,6 +505,20 @@ class Encoder:
 
             if return_code != 0:
                 err_summary = "\n".join(list(recent_lines)[-30:])
+                if "AV_FRAME_DATA_DOVI_METADATA" in err_summary:
+                    # Last-resort tripwire: plan-time RPU verification
+                    # (build_verified_plan) must have downgraded this encode
+                    # before ffmpeg spawned. If this fires, the verification
+                    # was bypassed — fail loud with remediation instead of
+                    # the raw x265 frame-0 crash.
+                    raise DolbyVisionRpuError(
+                        "x265 refused Dolby Vision frames: the decoded source "
+                        "carries no per-frame RPU side data "
+                        "(AV_FRAME_DATA_DOVI_METADATA). Route this encode "
+                        "through build_verified_plan so the rung falls back "
+                        "to HDR10/SDR instead of demanding RPU. "
+                        f"ffmpeg said: {err_summary[:500]}"
+                    )
                 raise RuntimeError(err_summary or f"video encode failed with code {return_code}")
 
             if not partial.is_file() or partial.stat().st_size == 0:

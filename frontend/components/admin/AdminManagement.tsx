@@ -122,6 +122,7 @@ export function AdminManagement() {
             library={ops.library}
             isLoading={ops.isLoading}
             onDeleteMovie={ops.deleteMovie}
+            onSetSpotlight={ops.setSpotlight}
           />
           <MetadataManager />
         </div>

@@ -32,7 +32,7 @@ from app.db import (
     utc_now,
 )
 from app.domain.models import AssetMetadataUpdate
-from app.storage.filesystem import LibraryStorage
+from app.storage.filesystem import LibraryStorage, media_file_url
 
 router = APIRouter(prefix="/api/v3/assets", tags=["assets"])
 
@@ -136,20 +136,36 @@ def list_assets() -> list[dict[str, Any]]:
     with SessionLocal() as session:
         rows = session.scalars(select(Asset).order_by(Asset.created_at.desc())).all()
         result: list[dict[str, Any]] = []
+        healed = False
         for row in rows:
-            poster = row.poster_url
-            if not poster:
+            # Custom poster upload is an explicit user choice and always takes priority
+            custom_url = storage.custom_poster_url(row.id)
+            if custom_url is not None:
+                poster = custom_url
+                if row.poster_url != custom_url:
+                    row.poster_url = custom_url
+                    healed = True
+            else:
+                poster = row.poster_url
                 asset_dir = storage.library_root / "assets" / row.id
-                if asset_dir.is_dir():
-                    for candidate in asset_dir.glob("**/thumbnails/poster.webp"):
-                        if candidate.is_file():
-                            poster = f"/media/{row.id}/thumbnails/poster.webp"
-                            break
-                    if not poster:
-                        for cand in asset_dir.glob("poster_custom.*"):
-                            if cand.is_file():
-                                poster = f"/media/{row.id}/{cand.name}"
+                if not poster:
+                    if asset_dir.is_dir():
+                        for candidate in asset_dir.glob("**/thumbnails/poster.webp"):
+                            if candidate.is_file():
+                                poster = media_file_url(row.id, str(candidate.relative_to(asset_dir)), candidate)
                                 break
+                    if not poster:
+                        for v in range(10, 0, -1):
+                            cand = storage.staged_version_dir(row.id, v) / "thumbnails" / "poster.webp"
+                            if cand.is_file():
+                                poster = media_file_url(row.id, "thumbnails/poster.webp", cand)
+                                break
+                elif poster:
+                    prefix = f"/media/{row.id}/"
+                    rel = poster.split("?")[0][len(prefix):] if poster.startswith(prefix) else None
+                    poster_file = asset_dir / rel if rel else None
+                    if poster_file is not None and poster_file.is_file():
+                        poster = media_file_url(row.id, rel, poster_file)
 
             result.append(
                 {
@@ -164,6 +180,8 @@ def list_assets() -> list[dict[str, Any]]:
                     "quality": json.loads(row.quality_badges_json or "{}"),
                 }
             )
+        if healed:
+            session.commit()
         return result
 
 
@@ -229,7 +247,7 @@ async def upload_asset_poster(asset_id: str, file: UploadFile = File(...)) -> di
         content = await file.read()
         target_file.write_bytes(content)
 
-        poster_url = f"/media/{asset_id}/poster_custom{ext}"
+        poster_url = media_file_url(asset_id, f"poster_custom{ext}", target_file)
         asset.poster_url = poster_url
         asset.updated_at = utc_now()
         session.commit()

@@ -15,8 +15,13 @@ interface PosterCardProps {
 }
 
 /**
- * Art-only tile. L0 flat canvas, L1 art + treatment, L6 opacity-only play.
- * No text, badges, progress, gradients, lift, or scale on this layer.
+ * 7-Layer Cinema Catalog Card:
+ * L0: 16px container plane, #141414 surface, 1px subtle hairline border
+ * L1: Cover artwork (eager/lazy, CLS-safe aspect-video)
+ * L2: Bottom scrim restricted strictly to bottom 35% so artwork stays bright
+ * L3: SVG/PNG title treatment (or Inter headline fallback)
+ * L4: Format chips (4K, HDR, 5.1)
+ * L6: Quick Play CTA & WCAG-compliant white focus ring
  */
 export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: PosterCardProps) {
   const [posterLoaded, setPosterLoaded] = useState(false);
@@ -26,43 +31,65 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
   const busy = playingId === asset.id;
 
   const hasTreatment = !!asset.titleTreatmentUrl;
-  const posterSettled = posterLoaded || posterFailed || !asset.posterUrl;  const treatmentSettled = treatmentLoaded || treatmentFailed || !hasTreatment;
+  const posterSettled = posterLoaded || posterFailed || !asset.posterUrl;
+  const treatmentSettled = treatmentLoaded || treatmentFailed || !hasTreatment;
   const ready = posterSettled && treatmentSettled;
   const showTreatment = ready && posterLoaded && treatmentLoaded;
 
   return (
-    <article className="group relative w-full">
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#181818]">
+    <article className="group relative w-full select-none">
+      {/* Layer 0: 16px Container Plane with Surface Elevation & Vertical Lift */}
+      <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-[#141414] shadow-md transition-all duration-200 ease-out group-hover:-translate-y-1.5 group-hover:bg-[#1C1C1C] group-hover:shadow-[0_14px_32px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/[0.04] group-hover:ring-white/10 transform-gpu [isolation:isolate]">
+        {/* Modal open trigger button (full card click surface) */}
         <button
           type="button"
           onClick={() => onOpenDetails(asset)}
-          aria-label={`${asset.title}, details`}
-          className="sr-focusable-over-art absolute inset-0 z-10 rounded-xl"
+          aria-label={`${asset.title}, view details`}
+          className="sr-focusable-over-art absolute inset-0 z-10 rounded-[16px]"
         >
           <span className="sr-only">{asset.title}</span>
         </button>
+
+        {/* Layer 1: Cover Artwork */}
         {asset.posterUrl ? (
           <Image
             src={asset.posterUrl}
             alt=""
             fill
-            sizes="(max-width: 600px) 80vw, (max-width: 900px) 45vw, (max-width: 1280px) 30vw, 370px"
+            sizes="(max-width: 640px) 70vw, (max-width: 1024px) 35vw, 320px"
             loading={eager ? "eager" : "lazy"}
             fetchPriority={eager ? "high" : "auto"}
             decoding="async"
             draggable={false}
             onLoad={() => setPosterLoaded(true)}
             onError={() => setPosterFailed(true)}
-            className={`object-cover object-center transition-opacity duration-150 ease-out ${ready && posterLoaded ? "opacity-100" : "opacity-0"}`}
+            className={`object-cover object-center transition-opacity duration-150 ease-out ${
+              ready && posterLoaded ? "opacity-100" : "opacity-0"
+            }`}
             data-loaded={posterLoaded}
           />
         ) : null}
+
+        {/* Artwork fallback when image fails or is missing */}
         {(!asset.posterUrl || (ready && posterFailed)) && (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center" aria-hidden="true">
+          <div
+            className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center bg-[#141414]"
+            aria-hidden="true"
+          >
             <Film className="h-8 w-8 text-[#333333]" strokeWidth={1.25} />
-            <span className="line-clamp-3 font-sans text-xl font-semibold leading-tight text-white">{asset.title}</span>
+            <span className="line-clamp-2 font-sans text-heading-md font-semibold leading-tight text-white">
+              {asset.title}
+            </span>
           </div>
         )}
+
+        {/* Layer 2: Scrim restricted strictly to bottom 45% */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[45%] scrim-card-bottom"
+        />
+
+        {/* Layer 3: Title Treatment SVG/PNG (respecting admin positioning) or Title Text Fallback */}
         {asset.titleTreatmentUrl ? (
           <div
             aria-hidden="true"
@@ -77,18 +104,28 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
               decoding="async"
               onLoad={() => setTreatmentLoaded(true)}
               onError={() => setTreatmentFailed(true)}
-              className={`w-full transition-opacity duration-150 ease-out ${showTreatment ? "opacity-100" : "opacity-0"}`}
+              className={`w-full max-h-[44px] sm:max-h-[50px] object-contain object-bottom-left transition-opacity duration-150 ease-out ${
+                showTreatment ? "opacity-100" : "opacity-0"
+              }`}
             />
           </div>
-        ) : null}
+        ) : (
+          <div className="pointer-events-none absolute bottom-3 left-3 sm:bottom-3.5 sm:left-3.5 z-10 max-w-[80%] drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+            <h3 className="line-clamp-2 font-sans text-xs sm:text-sm font-semibold leading-tight text-white">
+              {asset.title}
+            </h3>
+          </div>
+        )}
+
+        {/* Layer 6: Quick Play Button (floating center on hover/focus - 40px circle) */}
         <button
           type="button"
           onClick={() => onPlay(asset)}
           disabled={busy}
           aria-label={busy ? `Loading ${asset.title}` : `Play ${asset.title}`}
-          className="sr-focusable absolute inset-0 z-20 m-auto flex h-[72px] w-[72px] items-center justify-center rounded-full bg-white/95 opacity-0 transition-opacity duration-150 ease-out disabled:cursor-wait group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+          className="sr-focusable absolute inset-0 z-20 m-auto flex h-10 w-10 items-center justify-center rounded-full bg-white text-black shadow-2xl opacity-0 transition-all duration-150 ease-out hover:scale-105 hover:bg-[#E8E8E8] active:bg-[#D4D4D4] disabled:cursor-wait group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
         >
-          <Play className="ml-1 h-7 w-7 fill-black text-black" aria-hidden="true" />
+          <Play className="ml-0.5 h-4 w-4 fill-current" aria-hidden="true" />
         </button>
       </div>
     </article>

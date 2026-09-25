@@ -87,19 +87,31 @@ export function groupTitlesByGenre(
     .sort((a, b) => b.assets.length - a.assets.length || a.genre.localeCompare(b.genre));
 }
 
-/** Curated hero: first unwatched title once the library earns a spotlight.
- * Genre-less titles are skipped — without TMDB metadata a title earns no
- * homepage placement, which pushes admins to enrich it. */
+/** Curated hero: manual admin spotlight takes highest priority, falling back to first unwatched title enriched with TMDB genres. */
 export function pickSpotlight(
   library: LibraryAsset[],
   continueIds: Set<string>,
   query: string,
   filter: CatalogFilter,
 ): LibraryAsset | null {
-  if (query.trim() || filter !== "all" || library.length < 6) return null;
-  if (continueIds.size > 0) return null;
+  if (query.trim() || filter !== "all" || library.length === 0) return null;
+  const manual = library.find((a) => a.isSpotlight);
+  if (manual) return manual;
+
   const eligible = library.filter((a) => (a.genres ?? []).some((g) => g.trim()));
+  if (eligible.length === 0) return null;
   return eligible.find((a) => !continueIds.has(a.id)) ?? eligible[0] ?? null;
+}
+
+/** Featured preparing title when the ready library has nothing to spotlight yet. */
+export function pickProcessingSpotlight(
+  processing: ProcessingJobCard[],
+  query: string,
+  filter: CatalogFilter,
+): ProcessingJobCard | null {
+  if (query.trim() || filter !== "all") return null;
+  const active = activeJobs(processing);
+  return active[0] ?? null;
 }
 
 export function activeJobs(processing: ProcessingJobCard[]): ProcessingJobCard[] {

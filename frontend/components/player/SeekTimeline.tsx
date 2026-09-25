@@ -214,21 +214,28 @@ export function SeekTimeline({
   const currentPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const hoverPercent = hoverFraction * 100;
 
-  // Preview dimensions: 384x216 (16:9)
-  const cardWidth = 384;
-  const cardHeight = 216;
+  const [viewportWidth, setViewportWidth] = useState(1280);
+
+  useEffect(() => {
+    const updateSize = () => setViewportWidth(window.innerWidth);
+    updateSize();
+    window.addEventListener("resize", updateSize);
+    return () => window.removeEventListener("resize", updateSize);
+  }, []);
+
+  // Responsive preview dimensions (16:9)
+  const cardWidth = viewportWidth < 480 ? 200 : viewportWidth < 768 ? 280 : 384;
+  const cardHeight = Math.round((cardWidth * 9) / 16);
 
   return (
     <div
       ref={timelineRef}
-      className={`relative flex h-7 w-full select-none items-center py-2 group ${
+      className={`relative flex h-8 w-full select-none items-center py-2 group ${
         isScrubbing ? "cursor-grabbing" : "cursor-pointer"
       }`}
       onPointerEnter={() => setIsHovering(true)}
       onPointerLeave={() => {
         setIsHovering(false);
-        // Do NOT cancel scrubbing here: pointer capture is held and the
-        // subsequent pointerup commits the final seek position.
       }}
       onPointerMove={handlePointerMove}
       onPointerDown={handlePointerDown}
@@ -237,13 +244,13 @@ export function SeekTimeline({
       {/* Floating 384x216 Preview Card */}
       {isHovering && duration > 0 && activeCue && (
         <div
-          className="pointer-events-none absolute bottom-9 z-50 flex flex-col items-center -translate-x-1/2"
+          className="pointer-events-none absolute bottom-10 z-50 flex flex-col items-center -translate-x-1/2"
           style={{
             left: `calc(clamp(${cardWidth / 2}px, ${hoverPercent}%, calc(100% - ${cardWidth / 2}px)))`,
           }}
         >
           <div
-            className="overflow-hidden rounded border border-[#222222] bg-[#181818]"
+            className="overflow-hidden rounded-[16px] border border-[#333333] bg-[#141414] shadow-2xl shadow-black/80"
             style={{
               width: `${cardWidth}px`,
               height: `${cardHeight}px`,
@@ -259,14 +266,14 @@ export function SeekTimeline({
               }}
             />
           </div>
-          <span className="tnum mt-1 rounded border border-[#222222] bg-[#181818] px-2 py-0.5 font-sans text-[10px] text-white">
+          <span className="tnum mt-1.5 rounded-full border border-[#333333] bg-[#141414]/90 backdrop-blur-sm px-3 py-0.5 font-sans text-[11px] font-medium text-white shadow-md">
             {formatTime(hoverTime)}
           </span>
         </div>
       )}
 
       {/* Scrub Bar Track */}
-      <div className="relative h-1.5 w-full rounded-full bg-white/20">
+      <div className="relative h-1 group-hover:h-2 w-full rounded-full bg-white/20 transition-all duration-150">
         {/* Buffered Ranges */}
         {duration > 0 &&
           buffered.map((range, i) => {
@@ -275,7 +282,7 @@ export function SeekTimeline({
             return (
               <div
                 key={i}
-                className="absolute top-0 h-full rounded-full bg-white/45"
+                className="absolute top-0 h-full rounded-full bg-white/35"
                 style={{
                   left: `${left}%`,
                   width: `${width}%`,
@@ -287,20 +294,20 @@ export function SeekTimeline({
         {/* Hover Highlight */}
         {isHovering && (
           <div
-            className="absolute top-0 h-full rounded-full bg-white/40"
+            className="absolute top-0 h-full rounded-full bg-white/25"
             style={{ width: `${hoverPercent}%` }}
           />
         )}
 
         {/* Playhead Progress */}
         <div
-          className="absolute top-0 h-full rounded-full bg-white"
+          className="absolute top-0 h-full rounded-full bg-[#E60023]"
           style={{ width: `${currentPercent}%` }}
         />
 
         {/* Playhead Thumb */}
         <div
-          className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100"
+          className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-lg ring-2 ring-[#E60023]/40 transition-transform duration-150 ease-out scale-0 group-hover:scale-100"
           style={{ left: `${currentPercent}%` }}
         />
       </div>

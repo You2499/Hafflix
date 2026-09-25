@@ -4,7 +4,6 @@ import "./globals.css";
 
 const inter = Inter({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
   display: "swap",
   variable: "--font-inter",
   fallback: [
@@ -26,13 +25,13 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0F0F0F",
+  themeColor: "#0A0A0A",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${inter.variable} bg-[#0F0F0F] text-white`}>
-      <body className="min-h-screen bg-[#0F0F0F] font-sans text-white antialiased selection:bg-[#E50914]/30 selection:text-white">
+    <html lang="en" className={`${inter.variable} bg-[#0A0A0A] text-white`}>
+      <body className="min-h-screen bg-[#0A0A0A] font-sans text-white antialiased selection:bg-[#E60023]/30 selection:text-white">
         {children}
       </body>
     </html>

@@ -136,3 +136,44 @@ class LibraryStorage:
                 with suppress(OSError):
                     stale.unlink()
         return asset_dir / f"poster_custom{ext}"
+
+    def custom_poster_url(self, asset_id: str) -> str | None:
+        """Public URL of the user-uploaded cover, or None.
+
+        A custom upload is an explicit user choice and always outranks the
+        auto-generated thumbnail frame. Resolving from disk (not the DB
+        row) also heals rows a previous run pointed at the auto frame
+        while the custom file survived.
+        """
+        matches = sorted(
+            path
+            for path in (self.library_root / "assets" / asset_id).glob("poster_custom.*")
+            if path.is_file()
+        )
+        if not matches:
+            return None
+        return media_file_url(asset_id, matches[0].name, matches[0])
+
+    def get_spotlight_asset_id(self) -> str | None:
+        """Returns the asset ID pinned for the homepage billboard spotlight, or None."""
+        path = self.library_root / "state" / "spotlight.json"
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                val = data.get("asset_id")
+                return str(val) if val else None
+        except Exception:
+            return None
+        return None
+
+    def set_spotlight_asset_id(self, asset_id: str | None) -> None:
+        """Atomically persists the spotlight asset ID using POSIX rename."""
+        state_dir = self.library_root / "state"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        target = state_dir / "spotlight.json"
+        tmp = state_dir / "spotlight.json.tmp"
+        payload = {"asset_id": asset_id}
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(tmp, target)

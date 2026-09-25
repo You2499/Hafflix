@@ -140,6 +140,9 @@ def publish_asset(
     asset.state = "READY"
     asset.master_manifest_url = manifest_url
     asset.quality_badges_json = json.dumps(quality_badges, separators=(",", ":"), sort_keys=True)
+    custom_poster = storage.custom_poster_url(asset.id)
+    if custom_poster is not None:
+        asset.poster_url = custom_poster
     asset.updated_at = utc_now()
     if job is not None:
         job.status = "COMPLETED"

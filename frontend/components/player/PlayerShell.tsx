@@ -850,7 +850,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
             the tap target — this pill only explains the paused state so a
             blocked start never looks like a dead player. */}
         {autoplayBlocked && !isPlaying && (
-          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-black/70 px-4 py-1.5 font-sans text-[11px] text-white/85">
+          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl">
             Tap play to start
           </div>
         )}
@@ -862,7 +862,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           <button
             type="button"
             onClick={handleUnmute}
-            className="tnum absolute top-16 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-black/70 px-4 py-1.5 font-sans text-[11px] text-white/85 transition-colors duration-150 ease-out hover:bg-black/90"
+            className="tnum absolute top-16 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
           >
             Tap to unmute
           </button>
@@ -872,7 +872,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         {abrToast && (lockedQuality == null || !abrToast.auto) && (
           <div
             key={abrToast.key}
-            className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-black/70 px-4 py-1.5 font-sans text-[11px] text-white/85"
+            className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl"
           >
             {abrToast.auto ? `Auto · ${toastLabel(abrToast.height, abrToast.width)}` : toastLabel(abrToast.height, abrToast.width)}
           </div>
@@ -884,7 +884,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
             (l) => l.index === lockedQuality.index,
           );
           return (
-          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E50914]/30 bg-black/70 px-4 py-1.5 font-sans text-[11px] text-[#FF4D55]">
+          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E60023]/40 bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl">
             Locked {locked ? toastLabel(locked.height, locked.width) : ""} · Auto off
           </div>
           );
@@ -896,7 +896,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="tnum absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E50914]/40 bg-black/70 px-4 py-1.5 font-sans text-[11px] text-[#FF4D55] transition-colors duration-150 ease-out hover:bg-black/90"
+            className="tnum absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E60023]/50 bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
           >
             Playback failed. Tap to retry.
           </button>

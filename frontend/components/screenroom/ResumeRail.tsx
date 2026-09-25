@@ -38,9 +38,9 @@ export function ResumeRail({ items, assetsById, onOpenDetails, onPlay, playingId
   if (cards.length === 0) return null;
 
   return (
-    <RailShell title="Continue watching" className="mt-10">
+    <RailShell title="Continue watching" className="mt-5 sm:mt-6 md:mt-7">
       {cards.map(({ item, asset, fraction, percent, remaining, resumeAt }, index) => (
-        <div key={item.asset_id} className="w-[280px] shrink-0 snap-start md:w-[320px]">
+        <div key={item.asset_id} className="w-[220px] sm:w-[250px] md:w-[270px] lg:w-[280px] shrink-0 snap-start">
           <ResumeCard
             item={{ asset, fraction, percent, remaining, resumeAt }}
             onOpenDetails={onOpenDetails}

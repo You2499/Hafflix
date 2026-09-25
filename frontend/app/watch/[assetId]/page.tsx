@@ -52,7 +52,7 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
 
   if (error) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#0F0F0F] p-6 font-sans sm:p-10">
+      <main className="flex min-h-screen items-center justify-center bg-[#0A0A0A] p-6 font-sans sm:p-10">
         <ErrorState
           title="Playback Status"
           message={error}
@@ -65,7 +65,7 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
 
   if (!assetId || !source) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-[#0F0F0F] p-10 font-sans">
+      <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-[#0A0A0A] p-10 font-sans">
         <p role="status" className="sr-only">
           Loading playback
         </p>
@@ -79,8 +79,8 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
           draggable={false}
           className="h-9 w-auto"
         />
-        <div aria-hidden="true" className="h-[3px] w-48 overflow-hidden rounded-full bg-[#222222]">
-          <div className="h-full w-1/4 rounded-full bg-white/40" />
+        <div aria-hidden="true" className="h-[2px] w-48 overflow-hidden rounded-full bg-[#1C1C1C]">
+          <div className="h-full w-1/3 rounded-full bg-[#E60023]" />
         </div>
       </main>
     );

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from fastapi import APIRouter
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.config import settings
@@ -13,6 +14,16 @@ from app.domain.models import CastPayload, LibraryAsset, QualityBadges, TitleDis
 from app.storage.filesystem import LibraryStorage, media_file_url
 
 router = APIRouter(prefix="/api/v3/library", tags=["library"])
+
+
+class SpotlightPayload(BaseModel):
+    asset_id: str | None = None
+
+
+class SpotlightStatus(BaseModel):
+    asset_id: str | None = None
+    title: str | None = None
+    is_manual: bool = False
 
 
 def _treatment_display(asset_dir: Path) -> TitleDisplay | None:
@@ -57,6 +68,7 @@ def _treatment_display(asset_dir: Path) -> TitleDisplay | None:
 @router.get("", response_model=list[LibraryAsset])
 def library() -> list[LibraryAsset]:
     storage = LibraryStorage(settings.library_root)
+    spotlight_id = storage.get_spotlight_asset_id()
     with SessionLocal() as session:
         rows = session.scalars(
             select(Asset)
@@ -64,27 +76,36 @@ def library() -> list[LibraryAsset]:
             .order_by(Asset.created_at.desc())
         ).all()
         result: list[LibraryAsset] = []
+        healed = False
         for row in rows:
             asset_dir = storage.library_root / "assets" / row.id
             if not asset_dir.is_dir():
                 continue
-            poster = row.poster_url
-            if not poster:
-                for candidate in asset_dir.glob("**/thumbnails/poster.webp"):
-                    if candidate.is_file():
-                        poster = media_file_url(
-                            row.id, "thumbnails/poster.webp", candidate
-                        )
-                        break
+            # Custom poster upload is an explicit user choice and always takes priority
+            custom_url = storage.custom_poster_url(row.id)
+            if custom_url is not None:
+                poster = custom_url
+                if row.poster_url != custom_url:
+                    row.poster_url = custom_url
+                    healed = True
             else:
-                # Version DB-pointed artwork too: re-uploads keep the URL.
-                # Strip the /media/<id>/ prefix to resolve nested files
-                # (e.g. tmdb/poster.jpg) back to disk.
-                prefix = f"/media/{row.id}/"
-                rel = poster.split("?")[0][len(prefix):] if poster.startswith(prefix) else Path(poster.split("?")[0]).name
-                poster_file = asset_dir / rel
-                if poster_file.is_file():
-                    poster = media_file_url(row.id, rel, poster_file)
+                poster = row.poster_url
+                if not poster:
+                    for candidate in asset_dir.glob("**/thumbnails/poster.webp"):
+                        if candidate.is_file():
+                            poster = media_file_url(
+                                row.id, "thumbnails/poster.webp", candidate
+                            )
+                            break
+                else:
+                    # Version DB-pointed artwork too: re-uploads keep the URL.
+                    # Strip the /media/<id>/ prefix to resolve nested files
+                    # (e.g. tmdb/poster.jpg) back to disk.
+                    prefix = f"/media/{row.id}/"
+                    rel = poster.split("?")[0][len(prefix):] if poster.startswith(prefix) else Path(poster.split("?")[0]).name
+                    poster_file = asset_dir / rel
+                    if poster_file.is_file():
+                        poster = media_file_url(row.id, rel, poster_file)
             treatment_path = asset_dir / "title-treatment.png"
             treatment_url = (
                 media_file_url(row.id, "title-treatment.png", treatment_path)
@@ -130,6 +151,37 @@ def library() -> list[LibraryAsset]:
                         )
                         for member in cast_rows
                     ],
+                    is_spotlight=(row.id == spotlight_id),
                 )
             )
+        if healed:
+            session.commit()
         return result
+
+
+@router.get("/spotlight", response_model=SpotlightStatus)
+def get_spotlight() -> SpotlightStatus:
+    storage = LibraryStorage(settings.library_root)
+    pinned_id = storage.get_spotlight_asset_id()
+    if not pinned_id:
+        return SpotlightStatus(asset_id=None, title=None, is_manual=False)
+    with SessionLocal() as session:
+        asset = session.get(Asset, pinned_id)
+        if asset and asset.state == "READY":
+            return SpotlightStatus(asset_id=asset.id, title=asset.title, is_manual=True)
+    return SpotlightStatus(asset_id=None, title=None, is_manual=False)
+
+
+@router.put("/spotlight", response_model=SpotlightStatus)
+def set_spotlight(payload: SpotlightPayload) -> SpotlightStatus:
+    storage = LibraryStorage(settings.library_root)
+    if not payload.asset_id:
+        storage.set_spotlight_asset_id(None)
+        return SpotlightStatus(asset_id=None, title=None, is_manual=False)
+    with SessionLocal() as session:
+        asset = session.get(Asset, payload.asset_id)
+        if not asset or asset.state != "READY":
+            storage.set_spotlight_asset_id(None)
+            return SpotlightStatus(asset_id=None, title=None, is_manual=False)
+        storage.set_spotlight_asset_id(asset.id)
+        return SpotlightStatus(asset_id=asset.id, title=asset.title, is_manual=True)

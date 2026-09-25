@@ -77,7 +77,7 @@ export function useAdminOperations() {
         setLibrary((prev) => {
           if (
             prev.length === nextLib.length &&
-            prev.every((item, i) => item.id === nextLib[i].id && item.masterManifestUrl === nextLib[i].masterManifestUrl)
+            prev.every((item, i) => item.id === nextLib[i].id && item.masterManifestUrl === nextLib[i].masterManifestUrl && item.isSpotlight === nextLib[i].isSpotlight)
           ) {
             return prev;
           }
@@ -482,6 +482,34 @@ export function useAdminOperations() {
     }
   }, [refreshData]);
 
+  const setSpotlight = useCallback(
+    async (assetId: string | null) => {
+      // Optimistic update
+      setLibrary((prev) =>
+        prev.map((item) => ({
+          ...item,
+          isSpotlight: item.id === assetId,
+        }))
+      );
+      try {
+        await apiFetch("/api/v3/library/spotlight", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ asset_id: assetId }),
+        });
+        setStatusMessage(
+          assetId
+            ? "Updated homepage billboard spotlight."
+            : "Reverted homepage spotlight to auto-curation."
+        );
+      } catch {
+        await refreshData();
+        setStatusMessage("Failed to update spotlight. Reverted to previous state.");
+      }
+    },
+    [refreshData]
+  );
+
   const activeJob = useMemo(
     () => jobs.find((j) => j.id === selectedJobId) || jobs[0] || null,
     [jobs, selectedJobId]
@@ -517,6 +545,7 @@ export function useAdminOperations() {
       resumeJob,
       deleteMovie,
       clearCompletedJobs,
+      setSpotlight,
     }),
     [
       library,
@@ -545,6 +574,7 @@ export function useAdminOperations() {
       resumeJob,
       deleteMovie,
       clearCompletedJobs,
+      setSpotlight,
     ]
   );
 }

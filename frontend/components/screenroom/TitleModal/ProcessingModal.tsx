@@ -1,24 +1,13 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { X } from "lucide-react";
+import React from "react";
+import { useRouter } from "next/navigation";
+import { Clock, Film, Play, Sparkles, X } from "lucide-react";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 import { etaLabel } from "@/lib/catalog-selectors";
 import { formatDuration } from "@/lib/formatters";
-import { hrefForWatch } from "@/lib/watch-handoff";
-import { useJobStages } from "@/hooks/useJobStages";
-import { ActionButton } from "../primitives/ActionButton";
 import { DialogShell } from "../primitives/DialogShell";
-import { ProgressRule } from "../primitives/ProgressRule";
-import { HeroArt } from "./HeroArt";
-import { FactRow, ModalClose, StaticBlock } from "./ModalBits";
-import {
-  PLAIN_PHASES,
-  phaseForStage,
-  phaseStates,
-  plainForStage,
-  type PhaseState,
-} from "@/lib/stage-plain";
+import { ActionButton } from "../primitives/ActionButton";
 
 interface ProcessingModalProps {
   job: ProcessingJobCard | null;
@@ -28,140 +17,214 @@ interface ProcessingModalProps {
   finishedAsset: LibraryAsset | null;
 }
 
-function PhaseList({ states }: { states: PhaseState[] }) {
-  return (
-    <ol className="mt-5 space-y-1.5">
-      {PLAIN_PHASES.map((phase, i) => {
-        const state = states[i];
-        return (
-          <li
-            key={phase.id}
-            className={`flex items-baseline gap-2.5 font-sans text-[13px] ${
-              state === "current"
-                ? "text-white"
-                : state === "done"
-                  ? "text-white/60"
-                  : "text-white/45"
-            }`}
-          >
-            <span className="tnum w-12 shrink-0 font-sans text-[11px] text-white/45">
-              {phase.id} / 6
-            </span>
-            <span>{phase.name}</span>
-            <span className="text-white/45">— {state === "done" ? "done" : state === "current" ? "current" : "waiting"}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
+const STAGE_METADATA: Record<string, { label: string; description: string; step: number }> = {
+  INGEST: { label: "Ingest", description: "Verifying container integrity and master source file.", step: 1 },
+  PROBE: { label: "Format Probing", description: "Analyzing audio/video codecs, raster geometry, and color metadata.", step: 2 },
+  INTEGRITY: { label: "Integrity Check", description: "Checking for bitstream corruption or missing frames.", step: 3 },
+  TIMELINE: { label: "Timeline Analysis", description: "Calculating timecodes and presentation timestamps.", step: 4 },
+  COLOR: { label: "Color Space & Dynamic Range", description: "Detecting Dolby Vision, HDR10, and color primaries.", step: 5 },
+  AUDIO: { label: "Audio Analysis", description: "Probing audio channels, loudness compliance, and sample rates.", step: 6 },
+  SCENES: { label: "Scene Cut Detection", description: "Locating natural scene boundaries for optimal keyframing.", step: 7 },
+  COMPLEXITY: { label: "Spatial & Temporal Complexity", description: "Profiling visual motion and bitrate requirements.", step: 8 },
+  THUMBNAILS: { label: "Storyboard Thumbnails", description: "Generating scrubbing preview tiles and WebVTT storyboard.", step: 9 },
+  SUBTITLES: { label: "Subtitle Extraction", description: "Extracting and validating text subtitle tracks and timecodes.", step: 10 },
+  ENCODE_PLAN: { label: "Encoding Plan", description: "Building multi-rung bitrate and resolution ladder.", step: 11 },
+  QUALITY_SEARCH: { label: "VMAF Quality Target", description: "Optimizing CRF and encoder targets for visual transparency.", step: 12 },
+  VIDEO: { label: "Video Encoding", description: "Encoding high-efficiency multi-rung video streams (4K / 1080p / 720p).", step: 13 },
+  AUDIO_DELIVERY: { label: "Audio Delivery", description: "Packaging 5.1 surround sound and stereo audio streams.", step: 14 },
+  PACKAGE: { label: "CMAF Packaging", description: "Segmenting audio and video into fragmented MP4 containers.", step: 15 },
+  HLS: { label: "HLS Authoring", description: "Generating adaptive bitrate playlists and master manifest.", step: 16 },
+  TRICKPLAY: { label: "Trickplay Index", description: "Building fast-forward and rewind I-frame indices.", step: 17 },
+  MANIFESTS: { label: "Manifest Finalization", description: "Validating HLS manifests and segment byte ranges.", step: 18 },
+  QC: { label: "Quality Control", description: "Verifying audio/video sync, frame accuracy, and manifest integrity.", step: 19 },
+  BROWSER_QUALIFICATION: { label: "Playback Verification", description: "Verifying real-time playback qualification.", step: 20 },
+  PUBLISH: { label: "Publishing to Library", description: "Registering title in the active catalog.", step: 21 },
+};
 
-export function ProcessingModal({ job, posterUrl, isOpen, onClose, finishedAsset }: ProcessingModalProps) {
-  const stages = useJobStages(job?.id ?? null, isOpen);
+const TOTAL_STAGES = 21;
 
-  const states = useMemo<PhaseState[]>(() => {
-    if (!job) return PLAIN_PHASES.map(() => "waiting" as PhaseState);
-    if (!stages) {
-      const current = phaseForStage(job.currentStage);
-      return PLAIN_PHASES.map((p) =>
-        p.id < current ? "done" : p.id === current ? "current" : "waiting",
-      );
-    }
-    const map = new Map(stages.map((s) => [s.stage, s.status] as [string, string]));
-    return phaseStates(map, job.currentStage);
-  }, [stages, job]);
+/**
+ * Consumer-Facing Preparation Telemetry Dialog:
+ * - NO cancel job button, NO retry/resume buttons, NO logs, NO speed telemetry.
+ * - Simple separated horizontal progress bar.
+ * - Current stage with human-friendly description.
+ * - Basic stats: overall percentage, ETA, elapsed time.
+ * - NO horizontal dividers at all!
+ */
+export function ProcessingModal({
+  job,
+  posterUrl,
+  isOpen,
+  onClose,
+  finishedAsset,
+}: ProcessingModalProps) {
+  const router = useRouter();
 
   if (!isOpen || (!job && !finishedAsset)) return null;
 
-  const ready = finishedAsset != null;
-  const percent = job ? Math.max(0, Math.min(100, Math.floor(job.progressPercent))) : 100;
-  const eta = job ? etaLabel(job.etaSeconds, percent) : null;
-  const elapsed = job?.elapsedSeconds != null ? formatDuration(job.elapsedSeconds) : null;
-  const plain = job ? plainForStage(job.currentStage) : null;
-  const heroTitle = ready && finishedAsset ? finishedAsset.title : job?.title ?? "";
-  const heroSrc = ready && finishedAsset
-    ? finishedAsset.backdropUrl || finishedAsset.posterUrl
-    : posterUrl;
-  const treatmentUrl = ready && finishedAsset
-    ? finishedAsset.titleTreatmentUrl
-    : job?.titleTreatmentUrl ?? null;
-  const treatmentHolder = ready && finishedAsset ? finishedAsset : job;
+  const currentJob: ProcessingJobCard = job ?? {
+    id: finishedAsset?.id ?? "",
+    assetId: finishedAsset?.id ?? "",
+    title: finishedAsset?.title ?? "",
+    status: "COMPLETED",
+    currentStage: "PUBLISH",
+    progressPercent: 100,
+    etaSeconds: 0,
+    elapsedSeconds: 0,
+    createdAt: new Date().toISOString(),
+    playable: true,
+    posterUrl: finishedAsset?.posterUrl ?? null,
+  };
+
+  const isCompleted = currentJob.status === "COMPLETED" || Boolean(finishedAsset);
+  const stageKey = String(currentJob.currentStage || "VIDEO").toUpperCase();
+  const stageMeta = STAGE_METADATA[stageKey] ?? {
+    label: stageKey,
+    description: "Processing media streams for playback.",
+    step: 13,
+  };
+
+  const percent = Math.max(0, Math.min(100, Math.floor(currentJob.progressPercent)));
+  const eta = etaLabel(currentJob.etaSeconds, percent);
+  const currentStep = isCompleted ? TOTAL_STAGES : stageMeta.step;
 
   return (
-    <DialogShell
-      open={isOpen}
-      labelledBy={ready ? "sr-ready-title" : "sr-prep-title"}
-      width="lg"
-      onClose={onClose}
-    >
-      <div className="relative flex max-h-[90vh] flex-col overflow-hidden overflow-y-auto scrollbar-none">
-        <ModalClose
-          label={job ? `Close details for ${job.title}` : "Close details"}
-          onClose={onClose}
-        />
-        <HeroArt
-          src={heroSrc}
-          title={heroTitle}
-          titleId={ready ? "sr-ready-title" : "sr-prep-title"}
-          dimmed={!ready}
-          treatmentUrl={treatmentUrl}
-          treatmentDisplay={treatmentHolder?.titleTreatmentDisplay}
-        />
-
-        <div className="-mt-px bg-[#181818] px-6 pb-6 pt-6">
-          {!ready && job ? (
-            <>
-              <div
-                role="status"
-                aria-label={`Preparing ${job.title}, ${percent} percent${eta ? `, ${eta}` : ""}`}
-              >
-                <p className="font-sans text-[13px] text-[#D4D4D4]">
-                  Step {phaseForStage(job.currentStage)} of 6 · {plain?.title}
-                </p>
-                <div className="mt-3">
-                  <ProgressRule
-                    fraction={percent / 100}
-                    label="Preparation progress"
-                    valuetext={`${percent} percent${eta ? `, ${eta}` : ""}`}
-                    tone="neutral"
-                    height={6}
-                  />
+    <DialogShell open={isOpen} labelledBy="sr-processing-title" width="lg" onClose={onClose}>
+      <div className="bg-[#141414] p-6 sm:p-8 space-y-6 max-h-[90vh] overflow-y-auto scrollbar-none">
+        {/* Header: Poster thumbnail + Title + 40px Close Button */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="relative h-14 sm:h-16 aspect-video shrink-0 overflow-hidden rounded-[10px] bg-[#000000]">
+              {posterUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={posterUrl} alt="" className="h-full w-full object-cover object-center" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-[#888888]">
+                  <Film className="h-5 w-5" />
                 </div>
-                <div className="tnum mt-2 flex items-baseline justify-between font-sans text-xs">
-                  <span className="font-semibold text-white">{percent}%</span>
-                  {eta && <span className="text-white/60">{eta}</span>}
-                </div>
-              </div>
-
-              <p className="mt-4 max-w-[62ch] font-sans text-[15px] leading-[1.6] text-[#D4D4D4]">
-                {plain?.line}
-              </p>
-
-              <PhaseList states={states} />
-
-              <div className="mt-5 space-y-2">
-                {elapsed && <FactRow label="Elapsed">{elapsed}</FactRow>}
-                {eta && <FactRow label="Time left">{eta}</FactRow>}
-              </div>
-
-              <p className="mt-4 font-sans text-[13px] text-white/45">You can keep browsing. This closes when done.</p>
-            </>
-          ) : finishedAsset ? (
-            <div>
-              <ActionButton
-                variant="play"
-                size="lg"
-                label="Play"
-                ariaLabel={`Play ${finishedAsset.title}`}
-                href={hrefForWatch(finishedAsset.id)}
-                onPress={onClose}
-                autoFocus
-                leadingIcon="play"
-              />
-              <p className="mt-4 font-sans text-[15px] leading-[1.6] text-[#D4D4D4]">Ready to play.</p>
+              )}
             </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-sans text-[11px] font-bold uppercase tracking-wider ${
+                    isCompleted
+                      ? "bg-[#33D17A]/15 text-[#33D17A]"
+                      : "bg-[#E60023] text-white"
+                  }`}
+                >
+                  {isCompleted ? "READY TO WATCH" : "PREPARING"}
+                </span>
+              </div>
+              <h2 id="sr-processing-title" className="mt-1 font-sans text-heading-md font-semibold text-white">
+                {currentJob.title}
+              </h2>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="sr-focusable flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1C1C1C] text-[#8E8E8E] transition-colors duration-150 hover:bg-[#262626] hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Current Stage Indicator & Friendly Description */}
+        <div className="rounded-[16px] bg-[#181818] p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <p className="font-sans text-xs font-bold uppercase tracking-wider text-[#8E8E8E]">
+              Current Stage: {stageMeta.label}
+            </p>
+            <span className="tnum font-sans text-xs font-semibold text-white/70">
+              {currentStep} of {TOTAL_STAGES}
+            </span>
+          </div>
+          <p className="font-sans text-sm text-[#D4D4D4] leading-relaxed">
+            {stageMeta.description}
+          </p>
+        </div>
+
+        {/* Separated Horizontal Animated Progress Bar */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-sans text-xs font-medium text-[#8E8E8E]">Pipeline Progress</span>
+            <span className="tnum font-sans text-sm font-bold text-white">{percent}%</span>
+          </div>
+
+          {/* 21 Separated Horizontal Segments */}
+          <div className="flex w-full gap-1" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+            {Array.from({ length: TOTAL_STAGES }).map((_, idx) => {
+              const stepNumber = idx + 1;
+              const isPast = stepNumber < currentStep;
+              const isCurrent = stepNumber === currentStep;
+
+              return (
+                <div
+                  key={idx}
+                  className={`h-2 flex-1 rounded-full transition-all duration-300 ${
+                    isPast
+                      ? "bg-[#E60023]"
+                      : isCurrent
+                        ? isCompleted
+                          ? "bg-[#33D17A]"
+                          : "bg-white shadow-[0_0_8px_rgba(255,255,255,0.6)]"
+                        : "bg-[#222222]"
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Basic Stats Grid: No logs, no speeds, pure clean metrics */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className="rounded-[16px] bg-[#181818] p-3 text-left">
+            <p className="font-sans text-[11px] font-medium uppercase tracking-wider text-[#8E8E8E]">Status</p>
+            <p className="mt-1 font-sans text-sm font-semibold text-white">
+              {isCompleted ? "Completed" : "Active Encoding"}
+            </p>
+          </div>
+
+          <div className="rounded-[16px] bg-[#181818] p-3 text-left">
+            <p className="font-sans text-[11px] font-medium uppercase tracking-wider text-[#8E8E8E]">Estimated Time</p>
+            <p className="mt-1 font-sans text-sm font-semibold text-white">
+              {isCompleted ? "Ready Now" : eta}
+            </p>
+          </div>
+
+          <div className="rounded-[16px] bg-[#181818] p-3 text-left col-span-2 sm:col-span-1">
+            <p className="font-sans text-[11px] font-medium uppercase tracking-wider text-[#8E8E8E]">Elapsed Time</p>
+            <p className="tnum mt-1 font-sans text-sm font-semibold text-white">
+              {formatDuration(currentJob.elapsedSeconds ?? 0)}
+            </p>
+          </div>
+        </div>
+
+        {/* Action Button */}
+        <div className="pt-2 flex justify-end gap-3">
+          {finishedAsset ? (
+            <ActionButton
+              variant="play"
+              size="lg"
+              label="Play Movie"
+              ariaLabel="Play movie"
+              onPress={() => {
+                router.push(`/watch/${finishedAsset.id}`);
+                onClose();
+              }}
+              leadingIcon="play"
+            />
           ) : (
-            <StaticBlock className="h-[15px] w-2/5 rounded-md" />
+            <ActionButton
+              variant="secondary"
+              size="md"
+              label="Keep Browsing"
+              ariaLabel="Keep browsing"
+              onPress={onClose}
+            />
           )}
         </div>
       </div>
@@ -181,13 +244,13 @@ export function UnavailableDialog({
   if (!isOpen || !title) return null;
   return (
     <DialogShell open labelledBy="sr-unavail-title" width="sm" onClose={onClose}>
-      <div className="bg-[#181818] p-6">
+      <div className="bg-[#141414] p-6 sm:p-8 space-y-4 max-h-[90vh] overflow-y-auto scrollbar-none">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="font-sans text-caption-uppercase uppercase text-[#A8A8A8]">
-              Not available
+            <p className="font-sans text-[11px] font-bold uppercase tracking-[0.08em] text-[#FF5C5C]">
+              Processing Not Completed
             </p>
-            <h3 id="sr-unavail-title" className="mt-1 font-sans text-[18px] font-semibold text-white">
+            <h3 id="sr-unavail-title" className="mt-1 font-sans text-heading-md font-semibold text-white">
               {title}
             </h3>
           </div>
@@ -196,22 +259,22 @@ export function UnavailableDialog({
             autoFocus
             aria-label="Close"
             onClick={onClose}
-            className="sr-focusable flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#A8A8A8] transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
+            className="sr-focusable flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1C1C1C] text-[#8E8E8E] transition-colors duration-150 hover:bg-[#262626] hover:text-white"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-4 w-4" />
           </button>
         </div>
-        <p className="mt-3 font-sans text-[15px] leading-[1.55] text-[#D4D4D4]">
-          This title can’t play right now. Pick something else.
+        <p className="font-sans text-sm leading-relaxed text-[#D4D4D4]">
+          This title encountered an error during transcoding and cannot be played at this time.
         </p>
-        <div className="mt-4">
+        <div className="pt-3">
           <ActionButton
             variant="secondary"
-            size="lg"
-            fullWidth
-            label="Browse titles"
-            ariaLabel="Browse titles"
+            size="md"
+            label="Browse other titles"
+            ariaLabel="Browse other titles"
             onPress={onClose}
+            fullWidth
           />
         </div>
       </div>

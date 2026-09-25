@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Film, Info, Play, Trash2, X } from "lucide-react";
+import { Check, Copy, Film, Info, Play, Sparkles, Trash2, X } from "lucide-react";
 import { QualityBadges } from "../library/QualityBadges";
 import type { LibraryAsset } from "@/types/v3";
 import { formatDuration } from "@/lib/formatters";
@@ -12,12 +12,14 @@ import { SkeletonTable } from "@/components/primitives/Skeleton";
 interface LibraryManagerProps {
   library: LibraryAsset[];
   onDeleteMovie: (assetId: string, title: string) => Promise<void>;
+  onSetSpotlight?: (assetId: string | null) => Promise<void>;
   isLoading?: boolean;
 }
 
 export const LibraryManager: React.FC<LibraryManagerProps> = ({
   library,
   onDeleteMovie,
+  onSetSpotlight,
   isLoading = false,
 }) => {
   const [inspectingAsset, setInspectingAsset] = useState<LibraryAsset | null>(null);
@@ -86,12 +88,35 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     }
   };
 
+  const activeSpotlightAsset = library.find((a) => a.isSpotlight);
+
   return (
     <div className="space-y-5 font-sans">
       <div className="flex items-center justify-between">
-        <p className="font-sans text-caption-uppercase uppercase text-[#888888]">
-          Titles
-        </p>
+        <div className="flex items-center gap-3">
+          <p className="font-sans text-caption-uppercase uppercase text-[#888888]">
+            Titles
+          </p>
+          {activeSpotlightAsset ? (
+            <div className="flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-0.5 font-sans text-xs text-amber-300">
+              <Sparkles className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />
+              <span>
+                Hero: <strong className="font-medium text-white">{activeSpotlightAsset.title}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => onSetSpotlight?.(null)}
+                className="ml-1 text-[11px] text-amber-400/80 underline hover:text-amber-200"
+              >
+                Reset to Auto
+              </button>
+            </div>
+          ) : (
+            <span className="font-sans text-xs text-[#666666]">
+              (Spotlight: Auto-Curated)
+            </span>
+          )}
+        </div>
         <span className="tnum font-sans text-xs text-[#888888]">
           {library.length} {library.length === 1 ? "title" : "titles"} ready
         </span>
@@ -111,6 +136,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 <th className="px-4 font-medium">Title</th>
                 <th className="px-4 font-medium">Duration</th>
                 <th className="px-4 font-medium">Quality</th>
+                <th className="px-4 font-medium">Spotlight</th>
                 <th className="px-4 text-right font-medium">Actions</th>
               </tr>
             </thead>
@@ -140,6 +166,29 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                   </td>
                   <td className="px-4">
                     <QualityBadges quality={asset.quality} />
+                  </td>
+                  <td className="px-4">
+                    {asset.isSpotlight ? (
+                      <button
+                        type="button"
+                        onClick={() => onSetSpotlight?.(null)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-sans text-[11px] font-semibold text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.18)] transition-all duration-150 ease-out hover:bg-amber-500/25"
+                        title="Click to revert to automatic spotlight selection"
+                      >
+                        <Sparkles className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+                        <span>Spotlight Active</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSetSpotlight?.(asset.id)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#333333] bg-transparent px-2.5 py-1 font-sans text-[11px] font-medium text-[#777777] transition-all duration-150 ease-out hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-amber-300"
+                        title={`Feature "${asset.title}" on billboard spotlight`}
+                      >
+                        <Sparkles className="h-3 w-3 text-current shrink-0" />
+                        <span>Feature</span>
+                      </button>
+                    )}
                   </td>
                   <td className="px-4">
                     <div className="flex items-center justify-end gap-2">

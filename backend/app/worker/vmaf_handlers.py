@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from app.db import Scene, VideoRendition
 from app.domain.models import ProcessingStage
-from app.encode.planner import build_plan
+from app.encode.planner import build_verified_plan
 from app.encode.quality_search import QualitySearchPolicy, search_bitrate
 from app.encode.scene_rate import (
     SceneRateAllocation,
@@ -90,9 +90,20 @@ class VmafProductionHandlers(ProductionHandlers):
             )
         )
         scene_inputs = self._scene_complexity(scenes)
+        def _note_dolby_vision_fallback(profile: int, fallback: str) -> None:
+            _safe_log(
+                context,
+                f"[QUALITY_SEARCH] Dolby Vision P{profile} source has no decodable RPU: "
+                f"searching in {fallback.upper()} instead of DV (VMAF compares consistent grades)",
+                "WARNING",
+            )
         specs = {
             (spec.codec, spec.width, spec.height): spec
-            for spec in build_plan(self._probe(context)).video_renditions
+            for spec in build_verified_plan(
+                self._probe(context),
+                source_path=self._source(context),
+                on_dolby_vision_fallback=_note_dolby_vision_fallback,
+            ).video_renditions
         }
         valid_rows = []
         for row in rows:
@@ -122,13 +133,11 @@ class VmafProductionHandlers(ProductionHandlers):
         )
         _safe_update_progress(context, 0.0, {"step": f"0/{total_renditions} renditions", "total_renditions": total_renditions})
 
-        # Parallelize across renditions: each worker runs its own binary
-        # search (samples + VMAF are CPU/hardware-bound, session-free).
-        # Session writes, logs and progress stay on this thread.
-        # Slots follow the ACTUAL encoder, not the machine profile: hardware
-        # VideoToolbox encodes are fixed-function (3 parallel fit an 8 GB
-        # Air); software x264/x265 saturate cores/RAM, so stay sequential.
-        slots = 3 if self.services.use_videotoolbox else 1
+        # Strictly sequential rungs: on a fanless 8 GB Air, parallel
+        # encodes + parallel VMAF scorings oversubscribe CPU/RAM, cook the
+        # thermals, and lose wall-clock to throttling. One rung at a time
+        # with 8-thread VMAF already saturates the box.
+        slots = 1
         source_path = self._source(context)
         encoder = self.encoder
         use_vt = self.services.use_videotoolbox
@@ -362,9 +371,20 @@ class VmafProductionHandlers(ProductionHandlers):
                 )
             )
         )
+        def _note_dolby_vision_fallback(profile: int, fallback: str) -> None:
+            _safe_log(
+                context,
+                f"[VIDEO] Dolby Vision P{profile} source has no decodable RPU: "
+                f"encoding {fallback.upper()} instead of DV",
+                "WARNING",
+            )
         specs = {
             (spec.codec, spec.width, spec.height): spec
-            for spec in build_plan(self._probe(context)).video_renditions
+            for spec in build_verified_plan(
+                self._probe(context),
+                source_path=self._source(context),
+                on_dolby_vision_fallback=_note_dolby_vision_fallback,
+            ).video_renditions
         }
         valid_rows = []
         for row in rows:
@@ -402,10 +422,9 @@ class VmafProductionHandlers(ProductionHandlers):
         )
         _safe_update_progress(context, 0.0, {"step": f"0/{total_renditions} renditions"})
 
-        # Slots follow the ACTUAL encoder, not the machine profile: hardware
-        # VideoToolbox encodes are fixed-function (3 parallel fit an 8 GB
-        # Air); software x264/x265 saturate cores/RAM, so stay sequential.
-        slots = 3 if self.services.use_videotoolbox else 1
+        # Strictly sequential rungs (see quality_search): parallel chunk
+        # encodes melt a fanless Air and lose wall-clock to throttling.
+        slots = 1
         source_path = self._source(context)
         encoder = self.encoder
         use_vt = self.services.use_videotoolbox

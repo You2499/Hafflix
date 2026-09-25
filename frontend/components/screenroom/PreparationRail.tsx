@@ -15,9 +15,9 @@ interface PreparationRailProps {
 export function PreparationRail({ jobs, failed, onOpenJob, onOpenFailed }: PreparationRailProps) {
   if (jobs.length === 0 && failed.length === 0) return null;
   return (
-    <RailShell title="Preparing" className="mt-10">
+    <RailShell title="Preparing" className="mt-5 sm:mt-6 md:mt-7">
       {jobs.map((job) => (
-        <div key={job.id} className="w-[280px] shrink-0 snap-start md:w-[320px]">
+        <div key={job.id} className="w-[220px] sm:w-[250px] md:w-[270px] lg:w-[280px] shrink-0 snap-start">
           <PreparationTile
             job={job}
             posterUrl={job.posterUrl ?? null}
@@ -26,7 +26,7 @@ export function PreparationRail({ jobs, failed, onOpenJob, onOpenFailed }: Prepa
         </div>
       ))}
       {failed.map((job) => (
-        <div key={job.id} className="w-[280px] shrink-0 snap-start md:w-[320px]">
+        <div key={job.id} className="w-[220px] sm:w-[250px] md:w-[270px] lg:w-[280px] shrink-0 snap-start">
           <UnavailableTile title={job.title} onOpen={() => onOpenFailed(job.title)} />
         </div>
       ))}

@@ -101,9 +101,16 @@ async def serve_media(
                     published_dir = cand
                     break
             if published_dir is None:
+                # Fallback: check staged version directories (e.g. while processing)
+                for v in range(10, 0, -1):
+                    cand = storage.staged_version_dir(asset_id, v)
+                    if cand.is_dir() and (cand / file_path).is_file():
+                        published_dir = cand
+                        break
+            if published_dir is None:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Published media for asset {asset_id} not found",
+                    detail=f"Published or staged media for asset {asset_id} not found",
                 )
         else:
             published_dir = Path(version.published_path)

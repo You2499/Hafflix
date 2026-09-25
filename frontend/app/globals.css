@@ -3,42 +3,42 @@
 @tailwind utilities;
 
 :root {
-  --bg-obsidian: #0f0f0f;
-  --bg-surface: #181818;
-  --bg-card: #181818;
-  --bg-card-hover: #222222;
+  --bg-obsidian: #0a0a0a;
+  --bg-surface: #141414;
+  --bg-card: #141414;
+  --bg-card-hover: #1c1c1c;
 
   --hx-canvas-deep: #000000;
-  --hx-canvas: #0f0f0f;
-  --hx-surface-card: #181818;
-  --hx-surface-elevated: #222222;
-  --hx-surface-strong: #2a2a2a;
-  --hx-line-soft: #1a1a1a;
-  --hx-line: #222222;
-  --hx-line-strong: #333333;
-  --hx-accent: #e50914;
+  --hx-canvas: #0a0a0a;
+  --hx-surface-card: #141414;
+  --hx-surface-elevated: #1c1c1c;
+  --hx-surface-strong: #242424;
+  --hx-line-soft: #1e1e1e;
+  --hx-line: #262626;
+  --hx-line-strong: #3a3a3a;
+  --hx-accent: #e60023;
   --hx-accent-hover: #f40612;
-  --hx-accent-pressed: #b20710;
+  --hx-accent-pressed: #cc001f;
 
-  --border-subtle: #222222;
-  --border-hover: #333333;
+  --border-subtle: #262626;
+  --border-hover: #3a3a3a;
 
   --text-primary: #ffffff;
-  --text-secondary: #a8a8a8;
-  --text-tertiary: #888888;
+  --text-secondary: #d4d4d4;
+  --text-tertiary: #8e8e8e;
 
-  --status-pending: #888888;
-  --status-active: #e50914;
+  --status-pending: #8e8e8e;
+  --status-active: #e60023;
   --status-completed: #33d17a;
   --status-failed: #ff4d4d;
 
   --font-sans: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   --font-terminal: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-sm: 8px;
+  --radius-md: 16px;
+  --radius-lg: 32px;
+  --radius-xl: 32px;
 }
 
 html {
@@ -134,14 +134,14 @@ dialog,
 
 /* Screenroom focus + hit-area + announcer utilities */
 .sr-focusable:focus-visible {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
+  outline: 2px solid #ffffff !important;
+  outline-offset: 2px !important;
 }
 
 .sr-focusable-over-art:focus-visible {
-  outline: 2px solid #ffffff;
-  outline-offset: 3px;
-  box-shadow: 0 0 0 5px rgba(0, 0, 0, 0.8);
+  outline: 2px solid #ffffff !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 5px rgba(0, 0, 0, 0.85) !important;
 }
 
 .sr-hit {
@@ -165,18 +165,81 @@ dialog,
   border: 0;
 }
 
-/* Static skeleton — flat block, no shimmer, no gradient, no motion */
-
+/* Static skeleton — flat block, no shimmer, no gradient, no motion, CLS=0 */
 .sr-skeleton {
-  background-color: #222222;
+  background-color: #141414;
   border: 1px solid #222222;
-  border-radius: 12px;
+  border-radius: 16px;
 }
 
+/* Hero exponential compound scrim veils */
+.scrim-hero-bottom {
+  background: linear-gradient(
+    to top,
+    #0a0a0a 0%,
+    rgba(10, 10, 10, 0.95) 25%,
+    rgba(10, 10, 10, 0.7) 50%,
+    rgba(10, 10, 10, 0.25) 75%,
+    transparent 100%
+  );
+}
+
+.scrim-hero-left {
+  background: linear-gradient(
+    to right,
+    #0a0a0a 0%,
+    rgba(10, 10, 10, 0.9) 30%,
+    rgba(10, 10, 10, 0.5) 60%,
+    transparent 100%
+  );
+}
+
+/* Dialog backdrops */
 dialog::backdrop {
-  background-color: rgba(0, 0, 0, 0.7);
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  background-color: rgba(0, 0, 0, 0.75);
+}
+
+dialog.published-modal-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.60);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* Eliminate browser default blue focus outlines on dialog and searchbox */
+dialog,
+dialog:focus,
+dialog:focus-visible,
+.published-modal-dialog,
+.published-modal-dialog:focus,
+.published-modal-dialog:focus-visible {
+  outline: none !important;
+}
+
+input[type="search"]:focus,
+input[type="search"]:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Custom dark scrollbar for inspection consoles and modals */
+.custom-dark-scrollbar {
+  scrollbar-width: thin !important;
+  scrollbar-color: #333333 #141414 !important;
+}
+.custom-dark-scrollbar::-webkit-scrollbar {
+  display: block !important;
+  width: 6px;
+  height: 6px;
+}
+.custom-dark-scrollbar::-webkit-scrollbar-track {
+  background: #141414;
+}
+.custom-dark-scrollbar::-webkit-scrollbar-thumb {
+  background: #333333;
+  border-radius: 9999px;
+}
+.custom-dark-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #444444;
 }
 
 @supports (content-visibility: auto) {
@@ -260,6 +323,41 @@ video::cue {
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: #888888;
+  }
+
+  /* Exponential Scrim Veils for Atmospheric Layering */
+  .scrim-hero-bottom {
+    background: linear-gradient(
+      to bottom,
+      rgba(10, 10, 10, 0) 0%,
+      rgba(10, 10, 10, 0.02) 15%,
+      rgba(10, 10, 10, 0.08) 30%,
+      rgba(10, 10, 10, 0.20) 45%,
+      rgba(10, 10, 10, 0.38) 60%,
+      rgba(10, 10, 10, 0.58) 72%,
+      rgba(10, 10, 10, 0.78) 83%,
+      rgba(10, 10, 10, 0.92) 92%,
+      rgba(10, 10, 10, 1.00) 100%
+    );
+  }
+
+  .scrim-hero-left {
+    background: linear-gradient(
+      to right,
+      rgba(10, 10, 10, 0.96) 0%,
+      rgba(10, 10, 10, 0.82) 30%,
+      rgba(10, 10, 10, 0.40) 65%,
+      rgba(10, 10, 10, 0.00) 100%
+    );
+  }
+
+  .scrim-card-bottom {
+    background: linear-gradient(
+      to bottom,
+      rgba(10, 10, 10, 0) 0%,
+      rgba(10, 10, 10, 0.45) 50%,
+      rgba(10, 10, 10, 0.92) 100%
+    );
   }
 }
 

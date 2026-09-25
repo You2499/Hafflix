@@ -225,3 +225,37 @@ def test_segment_progress_offsets_onto_file_timeline() -> None:
     assert seen[0]["time"] == "00:00:20.000"
     assert seen[0]["frame"] == 120
     assert seen[0]["chunk"] == "2/40"
+
+
+def _rung_spec(codec: str, *, tonemap: bool = False, dv: int | None = None) -> VideoRenditionSpec:
+    from app.encode.planner import VideoRenditionSpec as Spec
+
+    return Spec(
+        width=1920,
+        height=1080,
+        codec=codec,  # type: ignore[arg-type]
+        quality_target=94.0,
+        max_bitrate_bps=5_000_000,
+        color_primaries="bt709",
+        transfer="bt709",
+        matrix="bt709",
+        dolby_vision_profile=dv,
+        tonemap_sdr=tonemap,
+    )
+
+
+def test_videotoolbox_resolution_matrix() -> None:
+    resolve = Encoder._resolve_use_videotoolbox
+    # Tone-mapped SDR may use hardware: tonemap+setparams stamps correct
+    # frame tags first (probed bt709 VUI on VT output).
+    assert resolve(_rung_spec("h264", tonemap=True), True) is True
+    assert resolve(_rung_spec("hevc", tonemap=True), True) is True
+    # AV1 has no Apple Silicon hardware encoder, ever.
+    assert resolve(_rung_spec("av1"), True) is False
+    assert resolve(_rung_spec("av1", tonemap=True), True) is False
+    # Plain SDR follows the caller flag.
+    assert resolve(_rung_spec("h264"), True) is True
+    assert resolve(_rung_spec("hevc"), True) is True
+    assert resolve(_rung_spec("hevc"), False) is False
+    # DV ignores the flag here; ffmpeg.py forces libx265 for DV specs.
+    assert resolve(_rung_spec("hevc", dv=8), True) is True

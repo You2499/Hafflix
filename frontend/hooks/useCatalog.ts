@@ -8,6 +8,7 @@ import {
   failedJobs,
   filterTitles,
   groupTitlesByGenre,
+  pickProcessingSpotlight,
   pickSpotlight,
   sortTitles,
   type GenreRow,
@@ -18,6 +19,7 @@ interface CatalogResult {
   visible: LibraryAsset[];
   counts: { total: number };
   heroPick: LibraryAsset | null;
+  processingHero: ProcessingJobCard | null;
   active: ProcessingJobCard[];
   failed: ProcessingJobCard[];
   genreRows: GenreRow[];
@@ -41,6 +43,7 @@ export function useCatalog(
       visible: sortTitles(filtered, sort),
       counts: { total: filtered.length },
       heroPick: pickSpotlight(library, continueIds, search, "all"),
+      processingHero: pickProcessingSpotlight(processing, search, "all"),
       active: activeJobs(processing),
       failed: failedJobs(processing),
       genreRows: groupTitlesByGenre(library, sort),
