@@ -53,11 +53,10 @@ export class PlaybackManager {
       track.default = isDefault;
       video.appendChild(track);
       queueMicrotask(() => {
-        // Keep native rendering OFF (the custom SubtitleOverlay is the sole
-        // renderer — this avoids double captions) while leaving cues
-        // parsed and available for stats/qualification.
+        // Disabled mode completely shuts down browser native text track parsing
+        // and cue dispatching in the media engine, preventing compositor crashes.
         const textTrack = track.track;
-        if (textTrack) textTrack.mode = "hidden";
+        if (textTrack) textTrack.mode = "disabled";
       });
     }
     return family;

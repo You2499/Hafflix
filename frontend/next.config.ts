@@ -13,7 +13,7 @@ const nextConfig: NextConfig = {
   // Allow Cloudflare tunnel hosts in development so `cloudflared tunnel
   // --url http://localhost:3000` serves the library instead of blocking
   // HMR/fonts/API rewrites with cross-origin errors.
-  allowedDevOrigins: ["*.trycloudflare.com"],
+  allowedDevOrigins: ["*.devtunnels.ms", "*.inc1.devtunnels.ms"],
   images: {
     // Trimmed to real breakpoints; qualities locked to 75 until
     // transfer-size data justifies more. AVIF preferred, WebP fallback.

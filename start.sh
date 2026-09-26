@@ -14,7 +14,7 @@ BACKEND_PORT="${BACKEND_PORT:-8000}"
 FRONTEND_HOST="${FRONTEND_HOST:-127.0.0.1}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 
-# Production frontend exposed through Cloudflare
+# Production frontend exposed through Microsoft Dev Tunnels
 PUBLIC_FRONTEND_PORT="${PUBLIC_FRONTEND_PORT:-3001}"
 
 BACKEND_ORIGIN="${BACKEND_ORIGIN:-http://${BACKEND_HOST}:${BACKEND_PORT}}"
@@ -295,8 +295,7 @@ frontend_pid=$!
 # ---------------------------------------------------------------------------
 # Production frontend build
 #
-#   cloudflared tunnel --protocol quic --url http://localhost:3001
-# (QUIC/UDP eliminates HTTP/2 head-of-line blocking for 4K video streams)
+#   devtunnel host -p 3001 --allow-anonymous
 # ---------------------------------------------------------------------------
 
 printf 'start.sh: building production frontend for port %s...\n' "$PUBLIC_FRONTEND_PORT"
@@ -437,7 +436,7 @@ printf '  Admin / Ingest:  http://%s:%s/admin\n' \
   "$FRONTEND_HOST" "$FRONTEND_PORT"
 printf '  Backend Docs:    http://%s:%s/docs\n' \
   "$BACKEND_HOST" "$BACKEND_PORT"
-printf '  Cloudflare:      cloudflared tunnel --protocol quic --url http://localhost:%s\n' \
+printf '  Public Tunnel:   devtunnel host -p %s --allow-anonymous\n' \
   "$PUBLIC_FRONTEND_PORT"
 printf '  Streaming Logs:  tail -f %s/*.log\n' "$LOG_DIR"
 printf '=======================================================\n\n'

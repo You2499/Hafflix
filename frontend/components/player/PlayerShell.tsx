@@ -736,12 +736,6 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
 
   const handleSelectSubtitleTrack = (index: number) => {
     setActiveSubtitleIndex(index);
-    const video = videoRef.current;
-    if (!video) return;
-    // Suppress browser native text track rendering to avoid dark background boxes
-    for (let i = 0; i < video.textTracks.length; i++) {
-      video.textTracks[i].mode = "hidden";
-    }
   };
 
   const handleSubtitleOffsetChange = (newOffsetMs: number) => {
@@ -845,7 +839,6 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           playsInline
           preload="auto"
           crossOrigin="anonymous"
-          style={{ transform: "translateZ(0)", isolation: "isolate" }}
           onClick={(e) => {
             const isTouch =
               ("pointerType" in e.nativeEvent && (e.nativeEvent as PointerEvent).pointerType === "touch") ||

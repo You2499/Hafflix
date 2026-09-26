@@ -63,10 +63,7 @@ export function SeekTimeline({
   const [hoverFraction, setHoverFraction] = useState(0);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // rAF-throttled scrub: pointermove only records intent, a single rAF
-  // per frame commits the seek so we never storm the media pipeline.
-  const pendingSeekRef = useRef<number | null>(null);
-  const scrubRafRef = useRef<number | null>(null);
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
   const isScrubbingRef = useRef(false);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
@@ -165,32 +162,6 @@ export function SeekTimeline({
     [duration, sceneTimes]
   );
 
-  // Flush pending scrub seeks at most once per animation frame.
-  useEffect(() => {
-    return () => {
-      if (scrubRafRef.current) cancelAnimationFrame(scrubRafRef.current);
-    };
-  }, []);
-
-  const commitPendingSeek = useCallback(() => {
-    scrubRafRef.current = null;
-    if (pendingSeekRef.current !== null) {
-      const target = pendingSeekRef.current;
-      pendingSeekRef.current = null;
-      onSeekRef.current(target);
-    }
-  }, []);
-
-  const scheduleSeek = useCallback(
-    (timeSeconds: number) => {
-      pendingSeekRef.current = timeSeconds;
-      if (scrubRafRef.current === null) {
-        scrubRafRef.current = requestAnimationFrame(commitPendingSeek);
-      }
-    },
-    [commitPendingSeek],
-  );
-
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = timelineRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -198,7 +169,7 @@ export function SeekTimeline({
     setHoverFraction(frac);
 
     if (isScrubbingRef.current) {
-      scheduleSeek(getTimeFromPointer(e.clientX));
+      setScrubTime(getTimeFromPointer(e.clientX));
     }
   };
 
@@ -211,22 +182,20 @@ export function SeekTimeline({
     setIsScrubbing(true);
     isScrubbingRef.current = true;
     e.currentTarget.setPointerCapture(e.pointerId);
-    scheduleSeek(getTimeFromPointer(e.clientX));
+    
+    setScrubTime(getTimeFromPointer(e.clientX));
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     setIsScrubbing(false);
     isScrubbingRef.current = false;
-    if (scrubRafRef.current !== null) {
-      cancelAnimationFrame(scrubRafRef.current);
-      scrubRafRef.current = null;
+    
+    // Commit the final position synchronously on release
+    if (scrubTime !== null) {
+      onSeekRef.current(scrubTime);
+      setScrubTime(null);
     }
-    // Commit the final position synchronously so the release point lands.
-    if (pendingSeekRef.current !== null) {
-      const target = pendingSeekRef.current;
-      pendingSeekRef.current = null;
-      onSeekRef.current(target);
-    }
+
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
@@ -235,11 +204,10 @@ export function SeekTimeline({
   };
 
   const hoverTime = hoverFraction * (duration || 0);
-  // No fallback to cues[0]: outside all cue ranges there is genuinely no
-  // preview — showing the first sprite would be confidently wrong.
   const activeCue = cues.find((c) => hoverTime >= c.start && hoverTime < c.end) ?? null;
 
-  const currentPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
+  const effectiveTime = scrubTime !== null ? scrubTime : currentTime;
+  const currentPercent = duration > 0 ? (effectiveTime / duration) * 100 : 0;
   const hoverPercent = hoverFraction * 100;
 
   const [viewportWidth, setViewportWidth] = useState(1280);
@@ -276,7 +244,7 @@ export function SeekTimeline({
           }}
         >
           <div
-            className="overflow-hidden rounded-[16px] border border-[#333333] bg-[#141414] shadow-2xl shadow-black/80"
+            className="overflow-hidden rounded-[16px] border border-[#333333] bg-[#141414] shadow-lg"
             style={{
               width: `${cardWidth}px`,
               height: `${cardHeight}px`,

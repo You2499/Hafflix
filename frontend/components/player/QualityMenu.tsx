@@ -114,7 +114,7 @@ export function QualityMenu({
       </button>
 
       {open && (
-        <div className="absolute bottom-full right-0 z-50 mb-3 w-64 overflow-hidden rounded-[16px] bg-[#242424] border border-[#333333] shadow-xl shadow-black/60 transform-gpu">
+        <div className="absolute bottom-full right-0 z-50 mb-3 w-64 overflow-hidden rounded-[16px] bg-[#242424] border border-[#333333]">
           <div className="max-h-80 space-y-1 overflow-y-auto p-2 scrollbar-none">
               <button
                 type="button"

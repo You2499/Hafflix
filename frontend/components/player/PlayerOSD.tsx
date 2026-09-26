@@ -91,7 +91,11 @@ export function PlayerOSD({
     onVisibilityChange?.(isVisible);
   }, [isVisible, onVisibilityChange]);
 
+  const lastPointerMoveRef = useRef<number>(0);
   const resetHideTimer = () => {
+    const now = Date.now();
+    if (now - lastPointerMoveRef.current < 100) return;
+    lastPointerMoveRef.current = now;
     setIsVisible(true);
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = null;
