@@ -32,7 +32,10 @@ def test_hls_master_orders_variants_by_bandwidth_and_preserves_range() -> None:
         ),
         audio_groups=(
             HlsAudioGroup(
-                "audio", "English", "audio/en.m3u8", "en", "mp4a.40.2", "6", True
+                "audio", "Stereo", "audio/stereo.m3u8", "en", "mp4a.40.2", "2", True
+            ),
+            HlsAudioGroup(
+                "audio", "5.1 Surround", "audio/51.m3u8", "en", "mp4a.40.2", "6", False
             ),
         ),
     )
@@ -41,6 +44,8 @@ def test_hls_master_orders_variants_by_bandwidth_and_preserves_range() -> None:
     assert 'AUDIO="audio"' in master
     assert "VIDEO-RANGE=HLG" in master
     assert "#EXT-X-MEDIA:TYPE=AUDIO" in master
+    assert "DEFAULT=YES,AUTOSELECT=YES" in master
+    assert "DEFAULT=NO,AUTOSELECT=NO" in master
     assert master.startswith("#EXTM3U")
 
 

@@ -102,16 +102,16 @@ def build_video_command(
 
     vf_chain = f"scale={spec.width}:{spec.height}:flags=lanczos"
     if spec.tonemap_sdr:
-        # Tonemap maps PQ/HLG luminance into SDR gamma, but leaves
-        # the frames' color properties stamped as bt2020/smpte2084.
-        # libx264 takes VUI from the frames, silently overriding the
-        # -color_* flags AND -x264-params (probed: matrix landed as
-        # bt709 while transfer/primaries stayed smpte2084/bt2020).
-        # setparams forces SDR frame properties so the file tags
-        # match the SDR manifest the pipeline declares — without it
-        # every HDR->SDR fallback fails the color-truth QC gate.
+        # ITU-R BT.2408 compliant 3D LUT tone mapping (PQ/HLG BT.2020 -> BT.709 SDR)
+        # preserves mid-tone brightness, avoids washed-out dark SDR modes, and performs
+        # smooth highlight knee roll-off. format=yuv420p and setparams guarantee
+        # correct BT.709 color tags and TV range across both software and hardware encoders.
+        from app.encode.lut import ensure_lut_file
+
+        lut_file = ensure_lut_file(spec.source_transfer)
         vf_chain += (
-            ",tonemap=hable:desat=0"
+            f",lut3d=file='{lut_file.as_posix()}':interp=tetrahedral"
+            ",format=yuv420p"
             ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
         )
     elif spec.dolby_vision_profile is None and (

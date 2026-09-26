@@ -103,7 +103,12 @@ export function estimateResourceBandwidthBps(): number | null {
   const samples = recent
     .map((entry) => {
       const bytes = entry.transferSize || entry.encodedBodySize;
-      const seconds = entry.duration / 1000;
+      // Measure actual payload transfer time when responseStart is available,
+      // excluding tunnel TTFB / handshake latency which skews line-rate estimation.
+      const seconds =
+        entry.responseStart > 0 && entry.responseEnd > entry.responseStart
+          ? (entry.responseEnd - entry.responseStart) / 1000
+          : entry.duration / 1000;
       if (!bytes || seconds <= 0.02) return 0;
       return (bytes * 8) / seconds;
     })

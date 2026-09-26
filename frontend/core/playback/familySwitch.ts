@@ -22,7 +22,7 @@ export const UP_SWITCH_HEADROOM = 1.4;
 // buffer vetoes an up-switch, starved buffer forces an emergency down.
 export const DOWN_BUFFER_REQUIRE_S = 12;
 export const DOWN_EMERGENCY_BUFFER_S = 4;
-export const UP_MIN_BUFFER_S = 20;
+export const UP_MIN_BUFFER_S = 12;
 
 export interface FamilySwitchInput {
   /** Currently attached family. */
@@ -95,7 +95,7 @@ export function decideFamilySwitch(input: FamilySwitchInput): MediaFamily | null
       ceiling > 0 &&
       throughputBps > ceiling * UP_SWITCH_HEADROOM &&
       forwardBufferS != null &&
-      forwardBufferS > UP_MIN_BUFFER_S
+      forwardBufferS >= UP_MIN_BUFFER_S
     ) {
       return richer;
     }

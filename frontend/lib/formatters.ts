@@ -39,8 +39,16 @@ export function formatRenditionLabel(
   const w = typeof width === "number" && Number.isFinite(width) && width > 0 ? Math.round(width) : 0;
   const h = typeof height === "number" && Number.isFinite(height) && height > 0 ? Math.round(height) : 0;
   let tier = RENDITION_TIERS[0];
-  for (const candidate of RENDITION_TIERS) {
-    if (w >= candidate.minWidth) tier = candidate;
+  if (w > 0) {
+    for (const candidate of RENDITION_TIERS) {
+      if (w >= candidate.minWidth) tier = candidate;
+    }
+  } else if (h > 0) {
+    if (h >= 1800) tier = RENDITION_TIERS.find((t) => t.key === "t2160") ?? tier;
+    else if (h >= 1200) tier = RENDITION_TIERS.find((t) => t.key === "t1440") ?? tier;
+    else if (h >= 850) tier = RENDITION_TIERS.find((t) => t.key === "t1080") ?? tier;
+    else if (h >= 600) tier = RENDITION_TIERS.find((t) => t.key === "t720") ?? tier;
+    else tier = RENDITION_TIERS[0];
   }
   // Codec slugs arrive raw ("h264", "hevc", "av1") from most callers, but
   // the ladder monitor passes full display strings ("1080p FHD · H.264

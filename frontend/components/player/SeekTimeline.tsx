@@ -62,6 +62,7 @@ export function SeekTimeline({
   const [isHovering, setIsHovering] = useState(false);
   const [hoverFraction, setHoverFraction] = useState(0);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // rAF-throttled scrub: pointermove only records intent, a single rAF
   // per frame commits the seek so we never storm the media pipeline.
   const pendingSeekRef = useRef<number | null>(null);
@@ -69,6 +70,28 @@ export function SeekTimeline({
   const isScrubbingRef = useRef(false);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
+
+  const handlePointerEnter = useCallback(() => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => {
+      setIsHovering(true);
+      hoverTimerRef.current = null;
+    }, 80);
+  }, []);
+
+  const handlePointerLeave = useCallback(() => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setIsHovering(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
 
   // Fetch and parse WebVTT thumbnail atlas cues
   useEffect(() => {
@@ -180,6 +203,11 @@ export function SeekTimeline({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setIsHovering(true);
     setIsScrubbing(true);
     isScrubbingRef.current = true;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -233,10 +261,8 @@ export function SeekTimeline({
       className={`relative flex h-8 w-full select-none items-center py-2 group ${
         isScrubbing ? "cursor-grabbing" : "cursor-pointer"
       }`}
-      onPointerEnter={() => setIsHovering(true)}
-      onPointerLeave={() => {
-        setIsHovering(false);
-      }}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
       onPointerMove={handlePointerMove}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
@@ -266,7 +292,7 @@ export function SeekTimeline({
               }}
             />
           </div>
-          <span className="tnum mt-1.5 rounded-full border border-[#333333] bg-[#141414]/90 backdrop-blur-sm px-3 py-0.5 font-sans text-[11px] font-medium text-white shadow-md">
+          <span className="tnum mt-1.5 rounded-full border border-[#333333] bg-[#141414] px-3 py-0.5 font-sans text-[11px] font-medium text-white shadow-md">
             {formatTime(hoverTime)}
           </span>
         </div>

@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
-  BarChart2,
   ChevronLeft,
   HelpCircle,
   Maximize,
@@ -12,11 +11,9 @@ import {
   Play,
   RotateCcw,
   RotateCw,
-  Volume2,
-  VolumeX,
 } from "lucide-react";
 import { SeekTimeline } from "./SeekTimeline";
-import { Slider } from "@/components/primitives/Slider";
+import { VerticalVolumeControl } from "./VerticalVolumeControl";
 import { SubtitleMenu, type SubtitleTrackOption } from "./SubtitleMenu";
 import { QualityMenu, type LockedQuality, type QualityLevel } from "./QualityMenu";
 import { KeyboardHelpHUD } from "./KeyboardHelpHUD";
@@ -296,9 +293,6 @@ export function PlayerOSD({
     }
   };
 
-  const isDolbyVision = family?.toLowerCase().includes("dv") || false;
-  const isHdr = family?.toLowerCase().includes("hdr") || false;
-
   return (
     <div
       className={`absolute inset-0 z-30 flex flex-col justify-between select-none ${
@@ -306,7 +300,20 @@ export function PlayerOSD({
       }`}
       onPointerMove={resetHideTimer}
     >
-      <div className="absolute inset-0 z-0" onClick={onTogglePlay} />
+      <div
+        className="absolute inset-0 z-0"
+        onClick={(e) => {
+          const isTouch =
+            ("pointerType" in e.nativeEvent && (e.nativeEvent as PointerEvent).pointerType === "touch") ||
+            (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
+          if (isTouch) {
+            setIsVisible((prev) => !prev);
+            resetHideTimer();
+            return;
+          }
+          onTogglePlay();
+        }}
+      />
 
       {/* Top ambient gradient scrim */}
       <div
@@ -332,7 +339,7 @@ export function PlayerOSD({
       >
         <Link
           href="/"
-          className="sr-focusable inline-flex items-center gap-1.5 rounded-full bg-[#141414]/80 border border-[#333333] px-3.5 py-1.5 font-sans text-xs font-medium text-white/90 backdrop-blur-sm transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
+          className="sr-focusable inline-flex items-center gap-1.5 rounded-full bg-[#141414] border border-[#333333] px-3.5 py-1.5 font-sans text-xs font-medium text-white/90 transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
         >
           <ChevronLeft className="h-4 w-4" />
           <span>Back to browse</span>
@@ -343,7 +350,7 @@ export function PlayerOSD({
       <button
         type="button"
         onClick={onTogglePlay}
-        className={`absolute left-1/2 top-1/2 z-10 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 border border-white/20 text-white backdrop-blur-sm shadow-2xl transition-all duration-150 ease-out hover:bg-black/80 hover:scale-105 active:scale-95 ${
+        className={`absolute left-1/2 top-1/2 z-10 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/80 border border-white/20 text-white shadow-2xl transition-all duration-150 ease-out hover:bg-black/95 hover:scale-105 active:scale-95 ${
           isPlaying && !isVisible ? "opacity-0 pointer-events-none" : "opacity-100"
         }`}
         aria-label={isPlaying ? "Pause" : "Play"}
@@ -357,7 +364,7 @@ export function PlayerOSD({
 
       {/* Stalled / Buffering Indicator (NO spinning wheel) */}
       {isStalled && (
-        <div className="pointer-events-none absolute top-7 left-1/2 z-40 -translate-x-1/2 flex items-center gap-2 rounded-full border border-[#333333] bg-[#141414]/90 px-3.5 py-1.5 text-xs font-sans text-white/90 shadow-xl backdrop-blur-sm">
+        <div className="pointer-events-none absolute top-7 left-1/2 z-40 -translate-x-1/2 flex items-center gap-2 rounded-full border border-[#333333] bg-[#141414] px-3.5 py-1.5 text-xs font-sans text-white/90 shadow-xl">
           <span className="h-2 w-2 rounded-full bg-[#E60023]" />
           <span>Buffering stream...</span>
         </div>
@@ -410,40 +417,12 @@ export function PlayerOSD({
               <RotateCw className="h-4.5 w-4.5" />
             </button>
 
-            {/* Volume control with expanding slider */}
-            <div className="group/vol flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  if (video) video.muted = !video.muted;
-                }}
-                className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
-                title="Mute (M)"
-                aria-label={isMuted ? "Unmute" : "Mute"}
-              >
-                {isMuted || volume === 0 ? (
-                  <VolumeX className="h-4.5 w-4.5" />
-                ) : (
-                  <Volume2 className="h-4.5 w-4.5" />
-                )}
-              </button>
-              <div className="w-20 sm:w-24">
-                <Slider
-                  value={isMuted ? 0 : volume}
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  onChange={(next) => {
-                    if (video) {
-                      video.volume = next;
-                      video.muted = false;
-                    }
-                  }}
-                  ariaLabel="Volume"
-                  variant="overlay"
-                />
-              </div>
-            </div>
+            {/* Custom Vertical Volume Control */}
+            <VerticalVolumeControl
+              video={video}
+              volume={volume}
+              isMuted={isMuted}
+            />
 
             <span className="tnum ml-1 font-sans text-xs text-white/80 font-medium">
               {formatTime(currentTime)}
@@ -451,22 +430,9 @@ export function PlayerOSD({
             </span>
           </div>
 
-          {/* Center Cluster: Title & Format Chips */}
-          <div className="pointer-events-none absolute left-1/2 top-1/2 hidden max-w-[36%] -translate-x-1/2 -translate-y-1/2 flex-col items-center truncate text-center sm:flex">
-            <span className="truncate font-sans text-sm font-semibold text-white/90">
-              {title}
-            </span>
-            <div className="mt-1 flex items-center gap-1.5 text-[10px] font-medium text-white/70">
-              <span className="rounded-full border border-white/20 bg-white/5 px-2 py-0.5 tracking-wide">
-                4K
-              </span>
-              <span className="rounded-full border border-white/20 bg-white/5 px-2 py-0.5 tracking-wide">
-                {isDolbyVision ? "DOLBY VISION" : isHdr ? "HDR10" : "SDR"}
-              </span>
-              <span className="rounded-full border border-white/20 bg-white/5 px-2 py-0.5 tracking-wide">
-                5.1 AUDIO
-              </span>
-            </div>
+          {/* Center Cluster: Clean Title */}
+          <div className="pointer-events-none absolute left-1/2 top-1/2 hidden max-w-[36%] -translate-x-1/2 -translate-y-1/2 truncate text-center font-sans text-sm font-semibold text-white/90 sm:block">
+            {title}
           </div>
 
           {/* Right Cluster: Subtitles, Quality, Stats, Help, Fullscreen */}
@@ -495,16 +461,6 @@ export function PlayerOSD({
               onClose={() => setOpenMenu(null)}
             />
 
-            {/* Stats for nerds toggle */}
-            <button
-              type="button"
-              onClick={onToggleStats}
-              className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
-              title="Stats for nerds (.)"
-              aria-label="Stats for nerds"
-            >
-              <BarChart2 className="h-4 w-4" />
-            </button>
 
             {/* Keyboard shortcuts HUD toggle */}
             <button

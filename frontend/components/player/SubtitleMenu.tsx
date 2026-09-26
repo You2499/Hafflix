@@ -12,8 +12,8 @@ export interface SubtitleTrackOption {
 interface SubtitleMenuProps {
   tracks: SubtitleTrackOption[];
   onSelectTrack: (index: number) => void;
-  offsetMs: number;
-  onOffsetChange: (offsetMs: number) => void;
+  offsetMs?: number;
+  onOffsetChange?: (offsetMs: number) => void;
   open: boolean;
   onToggle: () => void;
   onClose: () => void;
@@ -22,8 +22,6 @@ interface SubtitleMenuProps {
 export function SubtitleMenu({
   tracks,
   onSelectTrack,
-  offsetMs,
-  onOffsetChange,
   open,
   onToggle,
   onClose,
@@ -52,7 +50,6 @@ export function SubtitleMenu({
         aria-expanded={open}
       >
         <span>Subtitles</span>
-        {!off && <span className="h-1.5 w-1.5 rounded-full bg-[#E60023]" />}
       </button>
 
       {open && (
@@ -65,7 +62,7 @@ export function SubtitleMenu({
             className="fixed inset-0 z-40 cursor-default"
           />
           <div className="absolute bottom-full right-0 z-50 mb-3 w-64 overflow-hidden rounded-[16px] bg-[#242424] ring-1 ring-inset ring-white/10 shadow-2xl shadow-black/80">
-            <div className="max-h-52 space-y-0.5 overflow-y-auto p-2 scrollbar-none">
+            <div className="max-h-60 space-y-0.5 overflow-y-auto p-2 scrollbar-none">
               <button type="button" onClick={() => pick(-1)} className={rowClass(off)}>
                 <span>Off</span>
                 {off && <Check className="h-3.5 w-3.5" />}
@@ -82,38 +79,6 @@ export function SubtitleMenu({
                   {track.active && <Check className="h-3.5 w-3.5 shrink-0" />}
                 </button>
               ))}
-            </div>
-
-            <div className="border-t border-[#333333] bg-[#1C1C1C]/60 p-2.5">
-              <div className="flex items-center justify-between px-1 font-sans text-[11px] text-[#8E8E8E]">
-                <span className="font-semibold uppercase tracking-wider text-[10px]">Sync Offset</span>
-                <span className="tnum font-sans text-white/90 font-medium">
-                  {offsetMs > 0 ? `+${offsetMs} ms` : `${offsetMs} ms`}
-                </span>
-              </div>
-              <div className="mt-2 flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onOffsetChange(offsetMs - 50)}
-                  className="tnum flex-1 rounded-[8px] bg-[#242424] border border-[#333333] py-1 text-center font-sans text-xs text-[#D4D4D4] transition-colors duration-150 ease-out hover:bg-[#2E2E2E] hover:text-white"
-                >
-                  -50 ms
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOffsetChange(0)}
-                  className="rounded-[8px] bg-[#242424] border border-[#333333] px-2.5 py-1 text-center font-sans text-xs text-[#D4D4D4] transition-colors duration-150 ease-out hover:bg-[#2E2E2E] hover:text-white"
-                >
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOffsetChange(offsetMs + 50)}
-                  className="tnum flex-1 rounded-[8px] bg-[#242424] border border-[#333333] py-1 text-center font-sans text-xs text-[#D4D4D4] transition-colors duration-150 ease-out hover:bg-[#2E2E2E] hover:text-white"
-                >
-                  +50 ms
-                </button>
-              </div>
             </div>
           </div>
         </>

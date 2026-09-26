@@ -74,7 +74,7 @@ export function QualityMenu({
   const label = !locked
     ? "Auto"
     : lockedLevel
-      ? `${lockedLevel.height}p`
+      ? labelFor(locked.family, lockedLevel)
       : "Quality";
 
   const rowClass = (isSelected: boolean) =>

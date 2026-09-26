@@ -96,8 +96,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   const capabilityStore = useRef<BrowserCapability | null>(null);
 
   // Tier names (never raw heights): codec context comes from the attached family.
-  const toastLabel = (height: number, width?: number): string =>
-    formatRenditionLabel(width ?? null, height, familyCodecHdr(family).codec).tierShort;
+  const toastLabel = (height: number, width?: number, fam?: MediaFamily | null): string =>
+    formatRenditionLabel(width ?? null, height, familyCodecHdr(fam ?? family).codec).tierShort;
 
   // Pre-parse every published family manifest once per title so the
   // quality menu can list all rungs (720p lives on H.264 only). Failures
@@ -156,7 +156,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     const familyRef: { current: MediaFamily | null } = { current: null };
     const demotedRef: { current: MediaFamily[] } = { current: [] };
     const switchSucceededRef: { current: boolean } = { current: false };
-    const lastSwitchAtRef: { current: number } = { current: 0 };
+    const lastSwitchAtRef: { current: number } = { current: Date.now() };
     const bwStreakRef: { current: { low: number; high: number } } = {
       current: { low: 0, high: 0 },
     };
@@ -343,15 +343,22 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           demoted: [...demotedRef.current],
         });
         setMode(`${capability.modeLabel} · ${family}`);
-        if (playhead > 1) {
-          try {
-            video.currentTime = playhead;
-          } catch {
-            // seek applied on metadata below
+        const onReady = () => {
+          if (playhead > 1) {
+            try {
+              video.currentTime = playhead;
+            } catch {
+              // seek applied when ready
+            }
           }
-        }
-        if (wasPlaying) {
-          void video.play().catch(() => undefined);
+          if (wasPlaying) {
+            void video.play().catch(() => undefined);
+          }
+        };
+        if (video.readyState >= 1) {
+          onReady();
+        } else {
+          video.addEventListener("loadedmetadata", onReady, { once: true });
         }
         switchSucceededRef.current = true;
       } catch {
@@ -622,6 +629,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         updateCapabilityReport(video, { family, demoted: [] });
         setMode(family ? `${capability.modeLabel} · ${family}` : capability.modeLabel);
         setFamily(family);
+        lastSwitchAtRef.current = Date.now();
         // A viewer who reaches the player came to watch — start immediately
         // instead of idling on a paused first frame.
         attemptAutoplay();
@@ -776,12 +784,13 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       // Fallback for the brief window before the handle is installed.
       const hls = (video as unknown as { _hls?: {
         currentLevel: number;
+        nextLevel: number;
         loadLevel: number;
         nextAutoLevel: number;
         autoLevelEnabled: boolean;
       } })._hls;
       if (!hls) return;
-      hls.currentLevel = levelIndex;
+      hls.nextLevel = levelIndex;
       return;
     }
     // Cross-family rung (e.g. 720p, which only exists on H.264): re-attach
@@ -799,15 +808,24 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         setFamily(attached);
         setMode(`${capability.modeLabel} · ${attached}`);
         getPlaybackHandle(video)?.setQualityLevel(levelIndex);
-        if (playhead > 1) {
-          try {
-            video.currentTime = playhead;
-          } catch {
-            // seek applied on metadata below
+
+        const onReady = () => {
+          if (playhead > 1) {
+            try {
+              video.currentTime = playhead;
+            } catch {
+              // seek applied when ready
+            }
           }
-        }
-        if (wasPlaying) {
-          void video.play().catch(() => undefined);
+          if (wasPlaying) {
+            void video.play().catch(() => undefined);
+          }
+        };
+
+        if (video.readyState >= 1) {
+          onReady();
+        } else {
+          video.addEventListener("loadedmetadata", onReady, { once: true });
         }
       })
       .catch(() => undefined);
@@ -827,7 +845,13 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           playsInline
           preload="auto"
           crossOrigin="anonymous"
-          onClick={togglePlay}
+          onClick={(e) => {
+            const isTouch =
+              ("pointerType" in e.nativeEvent && (e.nativeEvent as PointerEvent).pointerType === "touch") ||
+              (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
+            if (isTouch) return;
+            togglePlay();
+          }}
         />
 
         {/* Transparent Drop-Shadow Subtitle Overlay */}
@@ -850,7 +874,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
             the tap target — this pill only explains the paused state so a
             blocked start never looks like a dead player. */}
         {autoplayBlocked && !isPlaying && (
-          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl">
+          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl">
             Tap play to start
           </div>
         )}
@@ -862,7 +886,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           <button
             type="button"
             onClick={handleUnmute}
-            className="tnum absolute top-16 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
+            className="tnum absolute top-16 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
           >
             Tap to unmute
           </button>
@@ -872,7 +896,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         {abrToast && (lockedQuality == null || !abrToast.auto) && (
           <div
             key={abrToast.key}
-            className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl"
+            className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl"
           >
             {abrToast.auto ? `Auto · ${toastLabel(abrToast.height, abrToast.width)}` : toastLabel(abrToast.height, abrToast.width)}
           </div>
@@ -884,8 +908,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
             (l) => l.index === lockedQuality.index,
           );
           return (
-          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E60023]/40 bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl">
-            Locked {locked ? toastLabel(locked.height, locked.width) : ""} · Auto off
+          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E60023]/40 bg-[#141414] px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl">
+            Locked {locked ? toastLabel(locked.height, locked.width, lockedQuality.family) : ""} · Auto off
           </div>
           );
         })()}
@@ -896,7 +920,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="tnum absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E60023]/50 bg-[#141414]/90 backdrop-blur-sm px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
+            className="tnum absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E60023]/50 bg-[#141414] px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
           >
             Playback failed. Tap to retry.
           </button>

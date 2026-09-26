@@ -295,11 +295,8 @@ frontend_pid=$!
 # ---------------------------------------------------------------------------
 # Production frontend build
 #
-# Port 3001 serves the production build so it can be exposed through:
-#
-#   cloudflared tunnel --protocol http2 --url http://localhost:3001
-#
-# This is intentionally separate from the dev server on port 3000.
+#   cloudflared tunnel --protocol quic --url http://localhost:3001
+# (QUIC/UDP eliminates HTTP/2 head-of-line blocking for 4K video streams)
 # ---------------------------------------------------------------------------
 
 printf 'start.sh: building production frontend for port %s...\n' "$PUBLIC_FRONTEND_PORT"
@@ -440,7 +437,7 @@ printf '  Admin / Ingest:  http://%s:%s/admin\n' \
   "$FRONTEND_HOST" "$FRONTEND_PORT"
 printf '  Backend Docs:    http://%s:%s/docs\n' \
   "$BACKEND_HOST" "$BACKEND_PORT"
-printf '  Cloudflare:      cloudflared tunnel --protocol http2 --url http://localhost:%s\n' \
+printf '  Cloudflare:      cloudflared tunnel --protocol quic --url http://localhost:%s\n' \
   "$PUBLIC_FRONTEND_PORT"
 printf '  Streaming Logs:  tail -f %s/*.log\n' "$LOG_DIR"
 printf '=======================================================\n\n'

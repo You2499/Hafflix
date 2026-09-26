@@ -138,7 +138,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
   };
 
   return (
-    <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[320px] overflow-y-auto custom-dark-scrollbar rounded-[16px] border border-[#333333] bg-[#141414]/95 backdrop-blur-md px-3.5 py-3 shadow-2xl">
+    <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[320px] overflow-y-auto custom-dark-scrollbar rounded-[16px] border border-[#333333] bg-[#141414] px-3.5 py-3 shadow-2xl">
       <div className="mb-2 flex items-center justify-between border-b border-[#262626] pb-1.5">
         <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#8E8E8E]">Stats For Nerds</span>
         <button

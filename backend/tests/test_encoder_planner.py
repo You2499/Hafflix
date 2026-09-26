@@ -157,7 +157,8 @@ def test_video_command_propagates_exact_color_metadata() -> None:
     assert command[command.index("-color_trc") + 1] == "bt709"
     assert "-colorspace" in command
     assert command[command.index("-colorspace") + 1] == "bt709"
-    assert "tonemap=hable:desat=0" in command[command.index("-vf") + 1]
+    assert "lut3d=file=" in command[command.index("-vf") + 1]
+    assert "hlg_to_bt709.cube" in command[command.index("-vf") + 1]
 
     hevc_plan = build_plan(_source(), ("hevc",))
     hevc_spec = hevc_plan.video_renditions[-1]

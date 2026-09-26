@@ -53,6 +53,7 @@ class HlsAudioGroup:
     codecs: str
     channels: str
     default: bool = False
+    autoselect: bool | None = None
 
     def validate(self) -> None:
         values = (
@@ -83,12 +84,17 @@ class HlsAuthor:
         lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"]
         for audio in self.audio_groups:
             default = "YES" if audio.default else "NO"
+            autoselect = (
+                "YES"
+                if (audio.autoselect if audio.autoselect is not None else audio.default)
+                else "NO"
+            )
             lines.append(
                 "#EXT-X-MEDIA:TYPE=AUDIO,"
                 f'GROUP-ID="{audio.group_id}",'
                 f'NAME="{audio.name}",'
                 f'LANGUAGE="{audio.language}",'
-                f"DEFAULT={default},AUTOSELECT=YES,"
+                f"DEFAULT={default},AUTOSELECT={autoselect},"
                 f'CHANNELS="{audio.channels}",'
                 f'CODECS="{audio.codecs}",'
                 f'URI="{audio.uri}"'

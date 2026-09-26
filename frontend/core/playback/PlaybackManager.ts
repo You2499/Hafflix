@@ -34,6 +34,12 @@ export class PlaybackManager {
 
     if (generation !== this.attachmentGeneration) {
       cleanup();
+      try {
+        video.removeAttribute("src");
+        video.load();
+      } catch {
+        // ignore
+      }
       return null;
     }
 
@@ -67,6 +73,12 @@ export class PlaybackManager {
     this.cleanup = null;
     for (const track of Array.from(video.querySelectorAll("track"))) track.remove();
     video.pause();
+    try {
+      video.removeAttribute("src");
+      video.load();
+    } catch {
+      // ignore
+    }
     if (this.attachedVideo === video) this.attachedVideo = null;
   }
 }

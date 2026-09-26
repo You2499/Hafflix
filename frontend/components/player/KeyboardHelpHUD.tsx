@@ -65,7 +65,7 @@ export function KeyboardHelpHUD({ isOpen, onClose }: KeyboardHelpHUDProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Keyboard Shortcuts"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div

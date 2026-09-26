@@ -163,7 +163,17 @@ export function probeStartIndex(variants: ParsedVariant[], assetId: string | nul
   if (variants.length === 0) return -1;
   if (isLocalOrigin()) return variants.length - 1;
   const prior = priorBandwidthBps(assetId);
-  if (!prior || prior <= 0) return -1;
+  if (!prior || prior <= 0) {
+    // Remote connection without prior probe: default to a safe 1080p/720p rung (<= 6.5 Mbps)
+    // rather than -1 which would risk Hls.js picking 4K and stalling the tunnel.
+    const safeMax = 6_500_000;
+    let safePick = 0;
+    variants.forEach((variant, index) => {
+      const bw = variant.averageBandwidth ?? variant.bandwidth;
+      if (bw > 0 && bw <= safeMax) safePick = index;
+    });
+    return safePick;
+  }
   let pick = 0;
   variants.forEach((variant, index) => {
     const bw = variant.averageBandwidth ?? variant.bandwidth;
@@ -180,7 +190,8 @@ export function probeStartIndex(variants: ParsedVariant[], assetId: string | nul
 //   buffer is the reliable upgrade signal; a wrong step simply re-buffers
 //   into 20s+ of cushion and steps back down.
 // ---------------------------------------------------------------------------
-const UPGRADE_DWELL_MS = 8000;const UPGRADE_MIN_BUFFER_S = 20;
+const UPGRADE_DWELL_MS = 8000;
+const UPGRADE_MIN_BUFFER_S = 8;
 const UPGRADE_HEADROOM = 1.4;
 const DOWNGRADE_BUFFER_S = 6;
 const DOWNGRADE_HEADROOM = 0.8;
@@ -197,9 +208,9 @@ function attachHlsJs(
     capLevelToPlayerSize: false,
     capLevelOnFPSDrop: true,
     startLevel: -1,
-    // Start optimistic: same-machine / fast links should park at the top
-    // rung immediately instead of climbing from the bottom rung.
-    abrEwmaDefaultEstimate: 50_000_000,
+    // Start optimistic on localhost; use a safe 8 Mbps default on remote tunnels
+    // so playback starts instantly on 1080p without an immediate downgrade panic.
+    abrEwmaDefaultEstimate: isLocalOrigin() ? 50_000_000 : 8_000_000,
     abrEwmaDefaultEstimateMax: 200_000_000,
     abrEwmaFastVoD: 4,
     abrEwmaSlowVoD: 12,
@@ -208,11 +219,12 @@ function attachHlsJs(
     abrBandWidthUpFactor: 0.75,
     maxStarvationDelay: 4,
     maxLoadingDelay: 4,
-    startFragPrefetch: true,
-    backBufferLength: 90,
-    maxBufferLength: 45,
-    maxMaxBufferLength: 90,
-    maxBufferSize: 220 * 1024 * 1024,
+    // Disable prefetching during startup to eliminate in-flight fragment aborts
+    startFragPrefetch: false,
+    backBufferLength: 20,
+    maxBufferLength: 20,
+    maxMaxBufferLength: 40,
+    maxBufferSize: 60 * 1024 * 1024,
     maxBufferHole: 0.5,
   });
 
@@ -220,6 +232,8 @@ function attachHlsJs(
   let fragmentBitrate: number | null = null;
   let lastSwitchAt = 0;
   let lastLevel = -1;
+  let fragmentsBufferedCount = 0;
+  let pendingManualLevel: number | null = null;
   const engineLabel = family ? `HLS.js ABR · ${family}` : "HLS.js ABR";
 
   const forwardBuffer = (): number => {
@@ -255,15 +269,20 @@ function attachHlsJs(
     setQualityLevel(index: number) {
       if (index < 0) {
         // Back to Auto: release any caps and let the controller decide.
+        pendingManualLevel = null;
         hls.autoLevelCapping = Number.POSITIVE_INFINITY;
         hls.nextLevel = -1;
         hls.currentLevel = -1;
       } else {
-        hls.currentLevel = index;
+        pendingManualLevel = index;
+        const maxLevel = (hls.levels && hls.levels.length > 0) ? hls.levels.length - 1 : index;
+        const clamped = Math.max(0, Math.min(index, maxLevel));
+        hls.nextLevel = clamped;
+        hls.currentLevel = clamped;
       }
     },
     getQualityLevel() {
-      return hls.autoLevelEnabled ? -1 : hls.currentLevel;
+      return hls.autoLevelEnabled ? -1 : (hls.nextLevel >= 0 ? hls.nextLevel : hls.currentLevel);
     },
     getLevels() {
       return toQualityLevels(
@@ -316,6 +335,12 @@ function attachHlsJs(
     },
     destroy() {
       delete (video as unknown as { _hls?: Hls })._hls;
+      try {
+        hls.stopLoad();
+        hls.detachMedia();
+      } catch {
+        // ignore
+      }
       hls.destroy();
     },
   };
@@ -326,9 +351,16 @@ function attachHlsJs(
 
   const selectDefaultAudioTrack = () => {
     if (!hls.audioTracks || hls.audioTracks.length === 0) return;
-    const defaultIdx = hls.audioTracks.findIndex(
-      (t) => t.default || (t as unknown as { autoselect?: boolean }).autoselect,
+    // Prefer Stereo (2 channels) by default to guarantee clean dialogue
+    // intelligibility and avoid 5.1 downmixing center channel attenuation on mobile/stereo setups.
+    const stereoIdx = hls.audioTracks.findIndex(
+      (t) => (t as unknown as { channels?: number }).channels === 2 || /stereo|2\s*ch/i.test(t.name || ""),
     );
+    const defaultIdx = stereoIdx >= 0
+      ? stereoIdx
+      : hls.audioTracks.findIndex(
+          (t) => t.default || (t as unknown as { autoselect?: boolean }).autoselect,
+        );
     const targetIdx = defaultIdx >= 0 ? defaultIdx : 0;
     if (hls.audioTrack !== targetIdx) {
       hls.audioTrack = targetIdx;
@@ -358,15 +390,22 @@ function attachHlsJs(
     }
     emitEngine(video, engineLabel);
     emitLevels(video, handle.getLevels());
-    // Stay in Auto: -1 lets the ABR controller (plus our guard below)
-    // pick the start rung from the optimistic bandwidth estimate.
-    // A probed start rung pins the FIRST fragment only — auto stays on.
-    if (startLevel >= 0 && startLevel < hls.levels.length) {
-      hls.startLevel = startLevel;
+    // If a manual quality lock was requested before manifest was parsed, engage it directly.
+    if (pendingManualLevel !== null) {
+      const clamped = Math.max(0, Math.min(pendingManualLevel, hls.levels.length - 1));
+      hls.startLevel = clamped;
+      hls.nextLevel = clamped;
+      hls.currentLevel = clamped;
     } else {
-      hls.startLevel = -1;
+      // Stay in Auto: -1 lets the ABR controller pick the start rung from the bandwidth estimate.
+      // A probed start rung pins the FIRST fragment only — auto stays on.
+      if (startLevel >= 0 && startLevel < hls.levels.length) {
+        hls.startLevel = startLevel;
+      } else {
+        hls.startLevel = -1;
+      }
+      hls.currentLevel = -1;
     }
-    hls.currentLevel = -1;
   });
 
   hls.on(Hls.Events.LEVEL_SWITCHING, (_event, data) => {
@@ -383,14 +422,11 @@ function attachHlsJs(
       if (sinceSwitch < UPGRADE_DWELL_MS || buf < UPGRADE_MIN_BUFFER_S) {
         // Not patient enough — hold the current rung via the cap ONLY.
         // Never assign a fixed nextLevel/currentLevel here: in hls.js that
-        // engages manual mode and permanently disables ABR (the player then
-        // reports Mode "locked" and never climbs again). The cap release is
-        // deliberately unconditional — the cap constrains auto only, so
-        // releasing it cannot disturb a manual lock.
+        // engages manual mode and permanently disables ABR.
         hls.autoLevelCapping = lastLevel;
         later(() => {
           hls.autoLevelCapping = Number.POSITIVE_INFINITY;
-        }, Math.max(1000, UPGRADE_DWELL_MS - sinceSwitch));
+        }, Math.max(2000, UPGRADE_DWELL_MS - sinceSwitch));
         return;
       }
     }
@@ -414,6 +450,7 @@ function attachHlsJs(
   });
 
   hls.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
+    fragmentsBufferedCount += 1;
     const duration = data.frag?.duration;
     const total = data.stats?.total;
     if (duration && duration > 0 && total && total > 0) {
@@ -467,25 +504,9 @@ function attachNativeHls(
   let selectedIndex = -1;
   let destroyed = false;
   let lastEmittedHeight = 0;
-  // Starting lock: open directly on the probed rung's variant playlist so
-  // the first frame is already correct, then hand over to the master for
-  // full Safari ABR. Cleared by any manual selection.
-  let startingLock = false;
-  let handoffTimer: ReturnType<typeof setTimeout> | null = null;
-  let handoffDone = false;
   const engineLabel = family
     ? `Native HLS ABR · ${family}`
     : "Native HLS ABR";
-
-  const forwardBuffer = (): number => {
-    const ct = video.currentTime;
-    for (let i = 0; i < video.buffered.length; i += 1) {
-      if (video.buffered.start(i) <= ct && video.buffered.end(i) >= ct) {
-        return video.buffered.end(i) - ct;
-      }
-    }
-    return 0;
-  };
 
   const applySource = (url: string, restoreTime: number | null) => {
     const wasPaused = video.paused;
@@ -501,14 +522,9 @@ function attachNativeHls(
         void video.play().catch(() => undefined);
       }
     };
-    // Listener BEFORE src assignment: cached metadata can fire
-    // synchronously and a post-assignment listener would miss it.
     video.addEventListener("loadedmetadata", resume, { once: true });
     video.src = url;
     video.load();
-    // Safety net: if metadata was already available the event may not
-    // re-fire — resume on the next ticks when ready. Two attempts: a slow
-    // tunnel can deliver metadata well after the first one.
     const fixupSeek = () => {
       if (video.readyState >= 1 && restoreTime !== null) {
         try {
@@ -524,7 +540,7 @@ function attachNativeHls(
 
   const syncFromElement = () => {
     if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
-    if (video.videoHeight === lastEmittedHeight && selectedIndex === -1 && !startingLock) return;
+    if (video.videoHeight === lastEmittedHeight && selectedIndex === -1) return;
     const matched = matchVariant(variants, video.videoWidth, video.videoHeight);
     if (!matched) return;
     lastEmittedHeight = video.videoHeight;
@@ -534,59 +550,8 @@ function attachNativeHls(
       width: matched.width ?? video.videoWidth,
       bitrate: matched.averageBandwidth ?? matched.bandwidth,
       levelIndex: selectedIndex === -1 ? index : selectedIndex,
-      auto: selectedIndex === -1 || startingLock,
+      auto: selectedIndex === -1,
     });
-  };
-
-  const cancelHandoff = () => {
-    if (handoffTimer !== null) {
-      clearTimeout(handoffTimer);
-      handoffTimer = null;
-    }
-  };
-
-  const doHandoff = () => {
-    if (handoffDone || destroyed) return;
-    handoffDone = true;
-    startingLock = false;
-    cancelHandoff();
-    selectedIndex = -1;
-    lastEmittedHeight = 0;
-    const restoreTime = Number.isFinite(video.currentTime) ? video.currentTime : null;
-    applySource(manifestUrl, restoreTime);
-    emitLevels(video, handle.getLevels());
-  };
-
-  const scheduleHandoff = () => {
-    cancelHandoff();
-    const began = Date.now();
-    const tick = () => {
-      handoffTimer = null;
-      if (destroyed || handoffDone || !startingLock) return;
-      // Never swap the source under a paused frame that never played:
-      // the locked variant is already loaded and the tap-to-play target —
-      // tearing it down just restarts the load the user is about to start.
-      // Wait for actual playback, then hand over once it is smooth.
-      if (video.paused && video.played.length === 0) {
-        handoffTimer = setTimeout(tick, 2000);
-        return;
-      }
-      // Paused = glitch-free swap moment. Otherwise wait for a healthy
-      // buffer plus a few seconds of smooth playback; force handover at
-      // 30s so Auto always engages even on a stalled start.
-      if (video.paused || forwardBuffer() > 10) {
-        if (video.paused || Date.now() - began > 6000) {
-          doHandoff();
-          return;
-        }
-      }
-      if (Date.now() - began > 30000) {
-        doHandoff();
-        return;
-      }
-      handoffTimer = setTimeout(tick, 2000);
-    };
-    handoffTimer = setTimeout(tick, 2000);
   };
 
   const loadVariants = (attempt: number) => {
@@ -597,8 +562,6 @@ function attachNativeHls(
       return;
     }
     const giveUp = () => {
-      // Master unreachable after bounded retries: surface the same fatal
-      // the hls.js path emits so the shell can offer a retry affordance.
       if (!destroyed && variants.length === 0) {
         video.dispatchEvent(new CustomEvent("playback-fatal"));
       }
@@ -626,8 +589,6 @@ function attachNativeHls(
   };
 
   const onNativeError = () => {
-    // Unsupported variant/codec or dead segment on the native stack:
-    // route to the shared fatal channel instead of a frozen frame.
     if (!destroyed) {
       video.dispatchEvent(new CustomEvent("playback-fatal"));
     }
@@ -637,18 +598,20 @@ function attachNativeHls(
     engine: "native",
     engineLabel,
     setQualityLevel(index: number) {
-      // Any manual choice cancels the starting lock + handoff.
-      startingLock = false;
-      handoffDone = true;
-      cancelHandoff();
       selectedIndex = index;
       lastEmittedHeight = 0;
-      const restoreTime = Number.isFinite(video.currentTime) ? video.currentTime : null;
-      if (index < 0 || !variants[index]) {
-        applySource(manifestUrl, restoreTime);
-        return;
+      // On Safari/Native HLS: Never set video.src to a video-only variant playlist,
+      // as that strips demuxed audio completely! Instead, constrain AVPlayer's
+      // native ABR engine using webkitPreferredPeakBitRate.
+      const v = video as unknown as { webkitPreferredPeakBitRate?: number };
+      if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
+        if (index < 0 || !variants[index]) {
+          v.webkitPreferredPeakBitRate = 0; // 0 = unlimited auto ABR
+        } else {
+          const bw = variants[index].averageBandwidth ?? variants[index].bandwidth;
+          v.webkitPreferredPeakBitRate = bw ? bw * 1.15 : 0;
+        }
       }
-      applySource(variants[index].uri, restoreTime);
     },
     getQualityLevel() {
       return selectedIndex;
@@ -672,7 +635,19 @@ function attachNativeHls(
       const codecs = matched?.codecs?.split(",") ?? [];
       const levels = handle.getLevels();
       const loadIdx = matched ? variants.indexOf(matched) : -1;
-      const auto = selectedIndex < 0 || startingLock;
+      const auto = selectedIndex < 0;
+
+      // Extract active audio track name from video.audioTracks if available
+      const audioTracks = (video as unknown as {
+        audioTracks?: Array<{ label?: string; language?: string; enabled?: boolean }>;
+      }).audioTracks;
+      const activeAudio = audioTracks
+        ? Array.from(audioTracks).find((t) => t.enabled)
+        : null;
+      const audioTrackName = activeAudio
+        ? `${activeAudio.label || "Audio"}${activeAudio.language ? ` (${activeAudio.language})` : ""}`
+        : null;
+
       return {
         engine: "native",
         engineLabel,
@@ -688,13 +663,13 @@ function attachNativeHls(
         measuredBandwidth: estimateResourceBandwidthBps(),
         videoCodec: codecs[0]?.trim() ?? null,
         audioCodec: codecs[1]?.trim() ?? null,
-        audioTrack: null,
+        audioTrack: audioTrackName,
         frameRate: matched?.frameRate ?? null,
         width: matched?.width ?? (video.videoWidth > 0 ? video.videoWidth : null),
         height: matched?.height ?? (video.videoHeight > 0 ? video.videoHeight : null),
         videoRange: matched?.videoRange ?? null,
         supplementalCodecs: matched?.supplementalCodecs ?? null,
-        variantUri: selectedIndex >= 0 ? matched?.uri ?? manifestUrl : manifestUrl,
+        variantUri: manifestUrl,
         droppedFrames: null,
         decodedFrames: null,
       };
@@ -709,25 +684,25 @@ function attachNativeHls(
 
   setPlaybackHandle(video, handle);
   emitEngine(video, engineLabel);
-  // Listeners BEFORE the first applySource: cached metadata can fire
-  // synchronously and post-assignment registration would miss it.
   video.addEventListener("loadedmetadata", syncFromElement);
   video.addEventListener("resize", syncFromElement);
   video.addEventListener("error", onNativeError);
-  if (startIndex > 0 && variants[startIndex]) {
-    // Open on the probed rung immediately, then hand over to the master
-    // for full native ABR once playback is smooth.
-    startingLock = true;
+
+  // Always load master manifest so demuxed audio tracks are attached
+  applySource(manifestUrl, null);
+  if (startIndex >= 0 && variants[startIndex]) {
     selectedIndex = startIndex;
-    applySource(variants[startIndex].uri, null);
-    scheduleHandoff();
-  } else {
-    applySource(manifestUrl, null);
+    const v = video as unknown as { webkitPreferredPeakBitRate?: number };
+    if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
+      const bw = variants[startIndex].averageBandwidth ?? variants[startIndex].bandwidth;
+      if (bw) {
+        v.webkitPreferredPeakBitRate = bw * 1.15;
+      }
+    }
   }
   loadVariants(0);
 
   return () => {
-    cancelHandoff();
     video.removeEventListener("loadedmetadata", syncFromElement);
     video.removeEventListener("resize", syncFromElement);
     video.removeEventListener("error", onNativeError);

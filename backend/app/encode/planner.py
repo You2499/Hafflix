@@ -43,6 +43,7 @@ class VideoRenditionSpec:
     # HDR10-on-AVC), so the H.264 fallback ladder for HDR titles is
     # genuine tone-mapped SDR, never relabeled PQ.
     tonemap_sdr: bool = False
+    source_transfer: str | None = None
 
 
 @dataclass(frozen=True)
@@ -222,6 +223,7 @@ def build_plan(
                     dolby_vision_level=dv_level,
                     dolby_vision_compatibility_id=dv_compatibility,
                     tonemap_sdr=tonemap,
+                    source_transfer=source.video.transfer if tonemap else None,
                 )
             )
 
