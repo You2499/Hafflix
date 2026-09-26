@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.assets import router as assets_router
 from app.api.database import router as database_router
+from app.api.docs import router as docs_router
 from app.api.health import router as health_router
 from app.api.ingest import router as ingest_router
 from app.api.library import router as library_router
@@ -36,11 +37,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_broker.shutdown()
 
 
+OPENAPI_TAGS = [
+    {"name": "health", "description": "System health, worker liveness, and pipeline readiness."},
+    {"name": "library", "description": "Catalog discovery, featured titles, and movie metadata."},
+    {"name": "playback", "description": "Multi-bitrate HLS stream negotiation and playback session routing."},
+    {"name": "media", "description": "Ultra-low latency HLS byte-range streaming gateway and asset packages."},
+    {"name": "processing", "description": "Offline transcode jobs, multi-rung ladder stages, and progress telemetry."},
+    {"name": "ingest", "description": "Raw media ingestion, audio/video stream probing, and integrity validation."},
+    {"name": "assets", "description": "Asset version management, published renditions, and subtitle tracks."},
+    {"name": "watch", "description": "Playhead persistence, resume markers, and continue watching queues."},
+    {"name": "title-treatment", "description": "Dynamic typography, backdrop treatment, and logo artwork."},
+    {"name": "tmdb", "description": "The Movie Database (TMDb) catalog enrichment and poster artwork."},
+    {"name": "database", "description": "Operational SQLite database maintenance and reconciliation."},
+]
+
+
 def create_app() -> FastAPI:
     initialize_database()
     app = FastAPI(
-        title="Cinema v3",
+        title="Hafflix Cinema v3 API",
+        description="High-performance cinema streaming, distributed transcode ladder, and media delivery platform.",
         version=settings.backend_version,
+        openapi_tags=OPENAPI_TAGS,
+        docs_url=None,
+        redoc_url=None,
         lifespan=lifespan,
     )
     app.add_middleware(
@@ -57,6 +77,7 @@ def create_app() -> FastAPI:
         ],
         expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
     )
+    app.include_router(docs_router)
     app.include_router(health_router)
     app.include_router(database_router)
     app.include_router(assets_router)
