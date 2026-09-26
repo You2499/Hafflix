@@ -9,8 +9,10 @@ against a throwaway fixture database.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -272,3 +274,203 @@ def post_retry(backend_url: str, job_id: str, timeout_seconds: float = 10.0) -> 
             return 200 <= response.status < 300, body or "queued"
     except Exception as exc:
         return False, str(exc)[:200]
+
+
+def detect_public_links(log_dir: Path | None = None, public_port: int = 3001) -> dict:
+    """Detect live Cloudflare tunnel URL, tunnel status, and public IPv6 address."""
+    info = {
+        "cloudflare_url": None,
+        "cloudflare_location": "BOM",
+        "cloudflare_protocol": "QUIC",
+        "cloudflare_status": "OFFLINE",
+        "ipv6_url": None,
+        "ipv6_address": None,
+    }
+
+    if log_dir and log_dir.is_dir():
+        cf_log = log_dir / "cloudflare.log"
+        if cf_log.is_file():
+            try:
+                size = cf_log.stat().st_size
+                with open(cf_log, "r", errors="ignore") as f:
+                    if size > 16384:
+                        f.seek(size - 16384)
+                    text = f.read()
+
+                urls = re.findall(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", text)
+                if urls:
+                    info["cloudflare_url"] = urls[-1]
+
+                locs = re.findall(r"location=([a-zA-Z0-9]+)", text)
+                if locs:
+                    info["cloudflare_location"] = locs[-1].upper()
+
+                protos = re.findall(r"protocol=([a-zA-Z0-9]+)", text)
+                if protos:
+                    info["cloudflare_protocol"] = protos[-1].upper()
+
+                if "Registered tunnel connection" in text or "Connection registered" in text:
+                    info["cloudflare_status"] = "CONNECTED"
+                elif info["cloudflare_url"]:
+                    info["cloudflare_status"] = "CONNECTING"
+            except Exception:
+                pass
+
+    # Detect global IPv6 address from network interfaces
+    try:
+        res = subprocess.run(
+            ["ifconfig", "en0"],
+            capture_output=True,
+            text=True,
+            timeout=0.8,
+        )
+        m = re.search(r"inet6\s+(2[0-9a-fA-F:]+)\s+prefixlen\s+64\s+autoconf\s+secured", res.stdout)
+        if not m:
+            m = re.search(r"inet6\s+(2[0-9a-fA-F:]+)\s+prefixlen", res.stdout)
+        if m:
+            ipv6 = m.group(1)
+            info["ipv6_address"] = ipv6
+            info["ipv6_url"] = f"http://[{ipv6}]:{public_port}"
+    except Exception:
+        pass
+
+    return info
+
+
+def fetch_playback_telemetry(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
+    """Fetch recent client playback telemetry events."""
+    try:
+        rows = conn.execute(
+            """
+            SELECT t.id, t.asset_id, t.session_id, t.event, t.position_seconds,
+                   t.created_at, t.payload_json, a.title AS title
+            FROM playback_telemetry t
+            LEFT JOIN assets a ON a.id = t.asset_id
+            ORDER BY t.created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+    except sqlite3.Error:
+        return []
+
+
+_UVICORN_PATTERN = re.compile(
+    r"INFO:\s+(\S+)\s+-\s+\"([A-Z]+)\s+([^\s\"]+)\s+([^\"]+)\"\s+(\d+)\s*(.*)"
+)
+
+
+def tail_network_and_stream_logs(
+    log_dir: Path, offsets: dict[str, int], max_lines: int = 80
+) -> tuple[list[dict], dict[str, int]]:
+    """Read newly appended lines from backend.log and cloudflare.log without re-reading."""
+    entries: list[dict] = []
+    new_offsets = dict(offsets)
+
+    # 1. Read backend.log (HLS streams, segments, manifests, API)
+    backend_log = log_dir / "backend.log"
+    if backend_log.is_file():
+        try:
+            curr_size = backend_log.stat().st_size
+            last_pos = offsets.get("backend.log", max(0, curr_size - 30000))
+            if curr_size < last_pos:
+                last_pos = 0
+
+            with open(backend_log, "r", errors="ignore") as f:
+                f.seek(last_pos)
+                lines = f.readlines()
+                new_offsets["backend.log"] = f.tell()
+
+            for line in lines[-max_lines:]:
+                m = _UVICORN_PATTERN.search(line)
+                if not m:
+                    continue
+                ip_raw, method, path, proto, status_str, status_msg = m.groups()
+                if path.startswith("/healthz"):
+                    continue
+
+                status = int(status_str)
+                ip = ip_raw.rsplit(":", 1)[0].strip("[]")
+
+                if "/media/" in path:
+                    if path.endswith(".m3u8"):
+                        source = "HLS MANIFEST"
+                    elif "/thumbnails/" in path or path.endswith((".webp", ".jpg", ".png")):
+                        source = "HLS THUMB"
+                    elif "/audio/" in path:
+                        source = "HLS AUDIO"
+                    elif path.endswith(".vtt"):
+                        source = "SUBTITLE"
+                    else:
+                        source = "HLS VIDEO"
+                elif path.startswith("/api/"):
+                    source = "API"
+                else:
+                    source = "HTTP"
+
+                clean_path = path
+                if len(clean_path) > 75:
+                    parts = clean_path.split("/")
+                    if len(parts) > 4:
+                        clean_path = f"/{parts[1]}/…/{parts[-2]}/{parts[-1]}"
+
+                clock = time.strftime("%H:%M:%S")
+                entries.append({
+                    "timestamp": clock,
+                    "source": source,
+                    "level": "INFO" if status < 400 else "ERROR",
+                    "method": method,
+                    "path": clean_path,
+                    "ip": ip,
+                    "status": status,
+                    "status_msg": status_msg.strip(),
+                    "raw": f"[{source:12}] {status} {method:4} {clean_path} ({ip})",
+                })
+        except Exception:
+            pass
+
+    # 2. Read cloudflare.log (tunnel connection health, edge events)
+    cf_log = log_dir / "cloudflare.log"
+    if cf_log.is_file():
+        try:
+            curr_size = cf_log.stat().st_size
+            last_pos = offsets.get("cloudflare.log", max(0, curr_size - 15000))
+            if curr_size < last_pos:
+                last_pos = 0
+
+            with open(cf_log, "r", errors="ignore") as f:
+                f.seek(last_pos)
+                cf_lines = f.readlines()
+                new_offsets["cloudflare.log"] = f.tell()
+
+            for line in cf_lines:
+                line_str = line.strip()
+                if not line_str:
+                    continue
+                if any(k in line_str for k in ("Registered tunnel connection", "Connection registered", "Your quick Tunnel", "tunnel connection curve")):
+                    clock = time.strftime("%H:%M:%S")
+                    msg = line_str
+                    if "INF" in msg:
+                        msg = msg.split("INF", 1)[-1].strip()
+                    entries.append({
+                        "timestamp": clock,
+                        "source": "CLOUDFLARE",
+                        "level": "SUCCESS",
+                        "message": msg,
+                        "raw": f"[CLOUDFLARE  ] 🟢 {msg}",
+                    })
+                elif "ERR" in line_str or "error" in line_str.lower():
+                    clock = time.strftime("%H:%M:%S")
+                    entries.append({
+                        "timestamp": clock,
+                        "source": "CLOUDFLARE",
+                        "level": "ERROR",
+                        "message": line_str,
+                        "raw": f"[CLOUDFLARE  ] 🔴 {line_str}",
+                    })
+        except Exception:
+            pass
+
+    return entries, new_offsets
+

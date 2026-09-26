@@ -32,4 +32,5 @@ cd "$BACKEND_DIR"
 
 exec "$BACKEND_PYTHON" -m app.tui \
   --db "$TUI_DB" \
-  --backend-url "http://${BACKEND_HOST}:${BACKEND_PORT}"
+  --backend-url "http://${BACKEND_HOST}:${BACKEND_PORT}" \
+  --log-dir "$BACKEND_DIR/cinema/logs"

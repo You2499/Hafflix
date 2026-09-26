@@ -14,7 +14,8 @@ BACKEND_PORT="${BACKEND_PORT:-8000}"
 FRONTEND_HOST="${FRONTEND_HOST:-127.0.0.1}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 
-# Production frontend exposed through Microsoft Dev Tunnels
+# Production frontend exposed publicly (dual-stack IPv6/IPv4)
+PUBLIC_FRONTEND_HOST="${PUBLIC_FRONTEND_HOST:-::}"
 PUBLIC_FRONTEND_PORT="${PUBLIC_FRONTEND_PORT:-3001}"
 
 BACKEND_ORIGIN="${BACKEND_ORIGIN:-http://${BACKEND_HOST}:${BACKEND_PORT}}"
@@ -144,6 +145,7 @@ backend_pid=''
 worker_pid=''
 frontend_pid=''
 public_frontend_pid=''
+cloudflared_pid=''
 monitor_pid=''
 
 cleanup() {
@@ -152,6 +154,7 @@ cleanup() {
   trap - EXIT INT TERM
 
   for pid in \
+    "$cloudflared_pid" \
     "$public_frontend_pid" \
     "$frontend_pid" \
     "$worker_pid" \
@@ -325,7 +328,7 @@ printf 'start.sh: building production frontend for port %s...\n' "$PUBLIC_FRONTE
     BACKEND_ORIGIN="$BACKEND_ORIGIN" \
     NEXT_DIST_DIR=".next-prod" \
     "$NEXT_BIN" start \
-    --hostname "$FRONTEND_HOST" \
+    --hostname "$PUBLIC_FRONTEND_HOST" \
     --port "$PUBLIC_FRONTEND_PORT"
 
 ) >"$LOG_DIR/public-frontend.log" 2>&1 &
@@ -423,6 +426,31 @@ if [[ "$public_frontend_ready" -eq 0 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Cloudflare Public Tunnel
+# ---------------------------------------------------------------------------
+
+cf_url=""
+if command -v cloudflared >/dev/null 2>&1; then
+  printf 'start.sh: starting Cloudflare Tunnel for port %s...\n' "$PUBLIC_FRONTEND_PORT"
+  cloudflared tunnel \
+    --no-autoupdate \
+    --url "http://127.0.0.1:${PUBLIC_FRONTEND_PORT}" \
+    >"$LOG_DIR/cloudflare.log" 2>&1 &
+  cloudflared_pid=$!
+
+  # Wait up to 5s for Cloudflare tunnel URL to appear in log
+  for _ in {1..10}; do
+    if [[ -f "$LOG_DIR/cloudflare.log" ]]; then
+      cf_url=$(grep -o 'https://[^ ]*\.trycloudflare\.com' "$LOG_DIR/cloudflare.log" | tail -n 1 || true)
+      if [[ -n "$cf_url" ]]; then
+        break
+      fi
+    fi
+    sleep 0.5
+  done
+fi
+
+# ---------------------------------------------------------------------------
 # Ready
 # ---------------------------------------------------------------------------
 
@@ -430,14 +458,15 @@ printf '\n=======================================================\n'
 printf '  Cinema v3 is now ready!\n'
 printf '  Local DEV:       http://%s:%s\n' \
   "$FRONTEND_HOST" "$FRONTEND_PORT"
-printf '  Public frontend: http://%s:%s\n' \
+printf '  Public Frontend: http://%s:%s\n' \
   "$FRONTEND_HOST" "$PUBLIC_FRONTEND_PORT"
+if [[ -n "$cf_url" ]]; then
+  printf '  Cloudflare Link: %s\n' "$cf_url"
+fi
 printf '  Admin / Ingest:  http://%s:%s/admin\n' \
   "$FRONTEND_HOST" "$FRONTEND_PORT"
 printf '  Backend Docs:    http://%s:%s/docs\n' \
   "$BACKEND_HOST" "$BACKEND_PORT"
-printf '  Public Tunnel:   devtunnel host -p %s --allow-anonymous\n' \
-  "$PUBLIC_FRONTEND_PORT"
 printf '  Streaming Logs:  tail -f %s/*.log\n' "$LOG_DIR"
 printf '=======================================================\n\n'
 
@@ -559,7 +588,8 @@ if [[ "$dashboard_enabled" -eq 1 ]]; then
 
     exec "$BACKEND_PYTHON" -m app.tui \
       --db "$BACKEND_DIR/cinema/cinema.db" \
-      --backend-url "http://${BACKEND_HOST}:${BACKEND_PORT}"
+      --backend-url "http://${BACKEND_HOST}:${BACKEND_PORT}" \
+      --log-dir "$LOG_DIR"
   ) || dashboard_status=$?
 
   kill "$monitor_pid" 2>/dev/null || true
