@@ -845,6 +845,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           playsInline
           preload="auto"
           crossOrigin="anonymous"
+          style={{ transform: "translateZ(0)", isolation: "isolate" }}
           onClick={(e) => {
             const isTouch =
               ("pointerType" in e.nativeEvent && (e.nativeEvent as PointerEvent).pointerType === "touch") ||

@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, Settings2 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import type { MediaFamily } from "@/types/v3";
 import { FAMILY_PREFERENCE } from "@/core/playback/MediaFamilySelector";
 import { familyCodecHdr, formatDataPerHour, formatRenditionLabel } from "@/lib/formatters";
@@ -77,6 +78,21 @@ export function QualityMenu({
       ? labelFor(locked.family, lockedLevel)
       : "Quality";
 
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutsideClick = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    document.addEventListener("pointerdown", handleOutsideClick);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsideClick);
+    };
+  }, [open, onClose]);
+
   const rowClass = (isSelected: boolean) =>
     `flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-left font-sans text-xs transition-colors duration-150 ease-out ${
       isSelected
@@ -85,7 +101,7 @@ export function QualityMenu({
     }`;
 
   return (
-    <div className="relative">
+    <div ref={menuRef} className="relative">
       <button
         type="button"
         onClick={onToggle}
@@ -98,16 +114,8 @@ export function QualityMenu({
       </button>
 
       {open && (
-        <>
-          <button
-            type="button"
-            aria-label="Close quality menu"
-            tabIndex={-1}
-            onClick={onClose}
-            className="fixed inset-0 z-40 cursor-default"
-          />
-          <div className="absolute bottom-full right-0 z-50 mb-3 w-64 overflow-hidden rounded-[16px] bg-[#242424] ring-1 ring-inset ring-white/10 shadow-2xl shadow-black/80">
-            <div className="max-h-80 space-y-1 overflow-y-auto p-2 scrollbar-none">
+        <div className="absolute bottom-full right-0 z-50 mb-3 w-64 overflow-hidden rounded-[16px] bg-[#242424] border border-[#333333] shadow-xl shadow-black/60 transform-gpu">
+          <div className="max-h-80 space-y-1 overflow-y-auto p-2 scrollbar-none">
               <button
                 type="button"
                 onClick={() => {
@@ -157,7 +165,6 @@ export function QualityMenu({
               })}
             </div>
           </div>
-        </>
       )}
     </div>
   );

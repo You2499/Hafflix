@@ -214,9 +214,9 @@ function attachHlsJs(
     abrEwmaDefaultEstimateMax: 200_000_000,
     abrEwmaFastVoD: 4,
     abrEwmaSlowVoD: 12,
-    abrBandWidthFactor: 0.9,
-    // Conservative upgrades: only step up with real headroom.
-    abrBandWidthUpFactor: 0.75,
+    abrBandWidthFactor: 0.85,
+    // Conservative upgrades: only step up with real headroom (>1.4x required).
+    abrBandWidthUpFactor: 0.70,
     maxStarvationDelay: 4,
     maxLoadingDelay: 4,
     // Disable prefetching during startup to eliminate in-flight fragment aborts

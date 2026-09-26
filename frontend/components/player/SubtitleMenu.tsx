@@ -1,6 +1,7 @@
 "use client";
 
 import { Check } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 export interface SubtitleTrackOption {
   index: number;
@@ -26,6 +27,21 @@ export function SubtitleMenu({
   onToggle,
   onClose,
 }: SubtitleMenuProps) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutsideClick = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    document.addEventListener("pointerdown", handleOutsideClick);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsideClick);
+    };
+  }, [open, onClose]);
+
   const off = !tracks.some((t) => t.active && t.index !== -1);
 
   const rowClass = (isSelected: boolean) =>
@@ -41,7 +57,7 @@ export function SubtitleMenu({
   };
 
   return (
-    <div className="relative">
+    <div ref={menuRef} className="relative">
       <button
         type="button"
         onClick={onToggle}
@@ -53,35 +69,26 @@ export function SubtitleMenu({
       </button>
 
       {open && (
-        <>
-          <button
-            type="button"
-            aria-label="Close subtitles menu"
-            tabIndex={-1}
-            onClick={onClose}
-            className="fixed inset-0 z-40 cursor-default"
-          />
-          <div className="absolute bottom-full right-0 z-50 mb-3 w-64 overflow-hidden rounded-[16px] bg-[#242424] ring-1 ring-inset ring-white/10 shadow-2xl shadow-black/80">
-            <div className="max-h-60 space-y-0.5 overflow-y-auto p-2 scrollbar-none">
-              <button type="button" onClick={() => pick(-1)} className={rowClass(off)}>
-                <span>Off</span>
-                {off && <Check className="h-3.5 w-3.5" />}
-              </button>
+        <div className="absolute bottom-full right-0 z-50 mb-3 w-64 overflow-hidden rounded-[16px] bg-[#242424] border border-[#333333] shadow-xl shadow-black/60 transform-gpu">
+          <div className="max-h-60 space-y-0.5 overflow-y-auto p-2 scrollbar-none">
+            <button type="button" onClick={() => pick(-1)} className={rowClass(off)}>
+              <span>Off</span>
+              {off && <Check className="h-3.5 w-3.5" />}
+            </button>
 
-              {tracks.map((track) => (
-                <button
-                  key={track.index}
-                  type="button"
-                  onClick={() => pick(track.index)}
-                  className={rowClass(track.active)}
-                >
-                  <span className="truncate">{track.label || track.language}</span>
-                  {track.active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                </button>
-              ))}
-            </div>
+            {tracks.map((track) => (
+              <button
+                key={track.index}
+                type="button"
+                onClick={() => pick(track.index)}
+                className={rowClass(track.active)}
+              >
+                <span className="truncate">{track.label || track.language}</span>
+                {track.active && <Check className="h-3.5 w-3.5 shrink-0" />}
+              </button>
+            ))}
           </div>
-        </>
+        </div>
       )}
     </div>
   );

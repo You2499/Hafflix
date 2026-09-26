@@ -95,9 +95,8 @@ export function PlayerOSD({
     setIsVisible(true);
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = null;
-    // Never auto-hide over a stall: a "playing" element with no data flow
-    // looks identical to a frozen app.
-    if (isPlaying && !isStalled) {
+    // Never auto-hide over a stall or while any popover menu (quality, subtitles) is open.
+    if (isPlaying && !isStalled && !openMenu) {
       hideTimerRef.current = window.setTimeout(() => {
         setIsVisible(false);
       }, 2800);
@@ -105,9 +104,9 @@ export function PlayerOSD({
   };
 
   // Arm the auto-hide timer on mount / when playback starts so the OSD is
-  // never pinned on screen, and always release it on unmount.
+  // never pinned on screen, and always release it on unmount or when menus open.
   useEffect(() => {
-    if (isPlaying && !isStalled) {
+    if (isPlaying && !isStalled && !openMenu) {
       resetHideTimer();
     } else {
       setIsVisible(true);
@@ -122,7 +121,7 @@ export function PlayerOSD({
         hideTimerRef.current = null;
       }
     };
-  }, [isPlaying, isStalled]);
+  }, [isPlaying, isStalled, openMenu]);
 
   useEffect(() => {
     if (!video) return;
@@ -190,8 +189,12 @@ export function PlayerOSD({
         return;
       }
       if (!video) return;
-      // Escape closes modal overlays first, then stats, then exits fullscreen.
+      // Escape closes open menus first, then modal overlays, then stats, then exits fullscreen.
       if (e.key === "Escape") {
+        if (openMenu) {
+          setOpenMenu(null);
+          return;
+        }
         if (showKeyboardHelp) {
           setShowKeyboardHelp(false);
           return;

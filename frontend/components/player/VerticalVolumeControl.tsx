@@ -137,7 +137,7 @@ export function VerticalVolumeControl({
     >
       {/* Vertical Slider Popover */}
       <div
-        className={`absolute bottom-full left-1/2 z-50 mb-3 -translate-x-1/2 flex flex-col items-center rounded-[16px] border border-[#333333] bg-[#242424] p-3 shadow-2xl shadow-black/80 transition-all duration-150 ease-out ${
+        className={`absolute bottom-full left-1/2 z-50 mb-3 -translate-x-1/2 flex flex-col items-center rounded-[16px] border border-[#333333] bg-[#242424] p-3 shadow-xl shadow-black/60 transform-gpu transition-all duration-150 ease-out ${
           isOpen || isDragging
             ? "opacity-100 scale-100 pointer-events-auto"
             : "opacity-0 scale-95 pointer-events-none"
