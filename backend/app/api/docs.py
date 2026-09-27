@@ -117,9 +117,10 @@ DOCS_HTML = f"""<!DOCTYPE html>
       right: 0 !important;
       z-index: 50 !important;
       width: 100% !important;
-      height: 64px !important;
+      height: 65px !important;
       background-color: var(--bg-surface) !important;
       border-bottom: 1px solid var(--border-subtle) !important;
+      box-sizing: border-box !important;
       display: flex !important;
       align-items: center !important;
       isolation: isolate !important;
@@ -127,10 +128,23 @@ DOCS_HTML = f"""<!DOCTYPE html>
 
     .header-inner {{
       width: 100%;
-      height: 100%;
+      height: 64px;
       display: flex;
       align-items: center;
       padding: 0 24px;
+      box-sizing: border-box;
+    }}
+
+    @media (min-width: 1024px) {{
+      .header-inner {{
+        padding: 0 32px;
+      }}
+    }}
+
+    @media (min-width: 1280px) {{
+      .header-inner {{
+        padding: 0 40px;
+      }}
     }}
 
     .header-left {{
@@ -155,35 +169,47 @@ DOCS_HTML = f"""<!DOCTYPE html>
     }}
 
     .brand-badge {{
+      font-family: var(--font-inter);
       font-size: 13px;
       font-weight: 600;
-      color: var(--text-primary);
-      letter-spacing: -0.01em;
-      line-height: 1;
+      line-height: 1.5;
+      letter-spacing: normal;
+      color: #FFFFFF;
+      display: inline-block;
     }}
 
     /* ----------------------------------------------------------------------- */
-    /* Absolute Viewport Layout: Eliminates All Bottom Cut-Offs & Blockers     */
+    /* Viewport Layout & Natural Scrolling: Zero Blocker Shields               */
     /* ----------------------------------------------------------------------- */
     #docs-viewport {{
       position: fixed !important;
-      top: 64px !important;
+      top: 65px !important;
       bottom: 0 !important;
       left: 0 !important;
       right: 0 !important;
       overflow: hidden !important;
     }}
 
-    .scalar-app,
-    .references-layout {{
+    #docs-viewport > .scalar-app,
+    #docs-viewport .references-layout {{
       position: absolute !important;
-      top: 0 !important;
-      bottom: 0 !important;
-      left: 0 !important;
-      right: 0 !important;
+      inset: 0 !important;
       height: 100% !important;
       max-height: 100% !important;
       overflow: hidden !important;
+    }}
+
+    /* HeadlessUI portal containers must never cover the screen or block pointer/wheel events */
+    #headlessui-portal-root {{
+      pointer-events: none !important;
+      position: static !important;
+      width: 0 !important;
+      height: 0 !important;
+      overflow: visible !important;
+    }}
+
+    #headlessui-portal-root > * {{
+      pointer-events: auto !important;
     }}
 
     aside.t-doc__sidebar {{
@@ -207,12 +233,21 @@ DOCS_HTML = f"""<!DOCTYPE html>
       box-sizing: border-box !important;
     }}
 
-    /* Main documentation area scrolls cleanly from top to bottom */
-    .references-rendered,
-    .narrow-references-container {{
+    /* Main documentation area scrolls cleanly and naturally from top to bottom */
+    .references-rendered {{
       height: 100% !important;
       max-height: 100% !important;
       overflow-y: auto !important;
+      overflow-x: hidden !important;
+      -webkit-overflow-scrolling: touch !important;
+      box-sizing: border-box !important;
+    }}
+
+    .narrow-references-container {{
+      height: auto !important;
+      max-height: none !important;
+      overflow-y: visible !important;
+      overflow-x: visible !important;
       padding-bottom: 120px !important;
       box-sizing: border-box !important;
     }}
