@@ -224,13 +224,18 @@ DOCS_HTML = f"""<!DOCTYPE html>
       box-sizing: border-box !important;
     }}
 
-    /* Sidebar list scrolls smoothly with ample bottom breathing room */
+    /* Sidebar list stays completely fixed in place and never scrolls down */
     aside.t-doc__sidebar ul {{
-      flex: 1 1 0% !important;
+      flex: 1 1 auto !important;
       min-height: 0 !important;
-      overflow-y: auto !important;
-      padding-bottom: 80px !important;
+      overflow: hidden !important;
+      padding-bottom: 24px !important;
       box-sizing: border-box !important;
+    }}
+
+    /* Hide empty spacer in aside so list has full natural height */
+    aside.t-doc__sidebar > div:last-child {{
+      display: none !important;
     }}
 
     /* Main documentation area scrolls cleanly and naturally from top to bottom */
@@ -352,6 +357,22 @@ DOCS_HTML = f"""<!DOCTYPE html>
           if (parent) parent.remove();
           else a.remove();
         }});
+
+        // Forward sidebar wheel scroll to main documentation and lock sidebar at top
+        const aside = document.querySelector("aside");
+        if (aside && !aside.__wheelBound) {{
+          aside.__wheelBound = true;
+          aside.addEventListener("wheel", (e) => {{
+            const main = document.querySelector(".references-rendered");
+            if (main) {{
+              main.scrollTop += e.deltaY;
+            }}
+          }}, {{ passive: true }});
+        }}
+        const ul = document.querySelector("aside ul");
+        if (ul && ul.scrollTop !== 0) {{
+          ul.scrollTop = 0;
+        }}
       }};
 
       purge();
