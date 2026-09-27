@@ -1,5 +1,11 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AdminTopBar } from "@/components/navigation/AdminTopBar";
+
+export const metadata: Metadata = {
+  title: "Hafflix Admin",
+  description: "Hafflix Cinema Administration Dashboard",
+};
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (

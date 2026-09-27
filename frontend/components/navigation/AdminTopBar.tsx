@@ -1,10 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ChevronDown } from "lucide-react";
 import { useGlobalTelemetry } from "@/hooks/useGlobalTelemetry";
 import { getStageTitle } from "@/lib/stage-descriptors";
 import { formatDuration } from "@/lib/formatters";
@@ -19,8 +18,7 @@ const TABS = [
 export function AdminTopBar() {
   const searchParams = useSearchParams();
   const currentTab = searchParams.get("tab") || "ingest";
-  const { activeJob, systemStatus, isServerHealthy, latencyMs } = useGlobalTelemetry();
-  const [showStatusPopover, setShowStatusPopover] = useState(false);
+  const { activeJob } = useGlobalTelemetry();
 
   const normalized =
     currentTab === "queue" || currentTab === "processing"
@@ -33,10 +31,10 @@ export function AdminTopBar() {
 
   return (
     <header
-      className="sticky top-0 z-50 w-full bg-[#0F0F0F]"
+      className="sticky top-0 z-50 w-full bg-[#0F0F0F] border-b border-[#1F1F1F]"
       style={{ backgroundColor: "#0F0F0F", isolation: "isolate" }}
     >
-      <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-5 lg:px-6">
+      <div className="flex h-16 w-full items-center justify-between gap-4 px-6 lg:px-8 xl:px-10">
         <div className="flex min-w-0 items-center gap-6">
           <Link href="/admin?tab=ingest" aria-label="Hafflix admin home" className="flex shrink-0 items-center gap-2.5 rounded-md">
             <Image
@@ -48,7 +46,7 @@ export function AdminTopBar() {
               decoding="async"
               className="h-6 w-auto"
             />
-            <span className="font-sans text-[13px] font-semibold text-white">Admin</span>
+            <span className="font-sans text-[13px] font-semibold text-white">ADMIN</span>
           </Link>
 
           <nav className="hidden min-w-0 items-center gap-1 md:flex" aria-label="Admin sections">
@@ -103,57 +101,9 @@ export function AdminTopBar() {
               <span>Idle</span>
             </div>
           )}
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowStatusPopover((prev) => !prev)}
-              className="sr-focusable flex h-9 items-center gap-2 rounded-md border border-[#222222] bg-[#181818] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:border-[#333333] hover:text-white"
-              aria-expanded={showStatusPopover}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isServerHealthy ? "bg-[#33D17A]" : "bg-[#FF4D4D]"
-                }`}
-              />
-              <span className="tnum hidden font-sans text-[11px] sm:inline">
-                {isServerHealthy ? "Ready" : "Disconnected"}
-              </span>
-              <ChevronDown className="h-3 w-3" />
-            </button>
-
-            {showStatusPopover && (
-              <div className="absolute right-0 z-50 mt-2 w-72 rounded-xl border border-[#333333] bg-[#2A2A2A] p-4 font-sans">
-                <div className="flex items-center justify-between border-b border-[#333333] pb-2">
-                  <span className="font-sans text-caption-uppercase uppercase text-[#888888]">Status</span>
-                  <span className="tnum font-sans text-[11px] text-[#A8A8A8]">
-                    {latencyMs !== null ? `${latencyMs} ms` : "Ready"}
-                  </span>
-                </div>
-                <div className="mt-3 space-y-2.5 font-sans text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#A8A8A8]">Engine</span>
-                    <span className="text-white">Ready</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#A8A8A8]">Storage</span>
-                    <span className="tnum text-white">
-                      {systemStatus.storage.freeFormatted}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#A8A8A8]">Worker</span>
-                    <span className="tnum text-white">
-                      {systemStatus.worker.claimedBy || "Active"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
       </div>
-      <nav className="flex items-center gap-1 overflow-x-auto px-5 md:hidden" aria-label="Admin sections mobile">
+      <nav className="flex items-center gap-1 overflow-x-auto px-6 md:hidden" aria-label="Admin sections mobile">
         {TABS.map((t) => (
           <Link
             key={t.id}
