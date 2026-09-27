@@ -27,7 +27,6 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
   const [treatmentLoaded, setTreatmentLoaded] = useState(false);
   const [treatmentFailed, setTreatmentFailed] = useState(false);
   const hasTreatment = !!job.titleTreatmentUrl && !treatmentFailed;
-  const stageUpper = job.currentStage ? String(job.currentStage).toUpperCase() : "ENCODING";
 
   return (
     <article className="group relative w-full select-none">
@@ -78,18 +77,10 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
             </div>
           )}
 
-          {/* Layer 4: Solid Status Pill (Top-Left) — ZERO PULSE */}
-          <div className="absolute left-2.5 top-2.5 z-20">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-bold uppercase tracking-wider text-white shadow backdrop-blur-sm ring-1 ring-inset ring-white/10">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#E60023] shrink-0" aria-hidden="true" />
-              PREPARING · {percent}%
-            </span>
-          </div>
-
-          {/* Layer 4: Stage & ETA Badge (Bottom-Right) */}
+          {/* Layer 4: ETA Badge (Bottom-Right) */}
           <div className="absolute right-2.5 bottom-2.5 z-20">
             <span className="rounded-full bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-medium text-[#D4D4D4] backdrop-blur-sm ring-1 ring-inset ring-white/10 tnum">
-              {stageUpper} · {eta}
+              {eta}
             </span>
           </div>
 
