@@ -19,8 +19,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Hafflix Cinema v3 — API Reference</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
+  <title>Hafflix API</title>
   
   <!-- Inter Google Font (Only Inter font everywhere) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -91,7 +90,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
     }}
 
     /* ----------------------------------------------------------------------- */
-    /* Hafflix Header (Exact match to Frontend /admin & CinemaHeader)         */
+    /* Hafflix Header (Matches Frontend /admin & CinemaHeader)                */
     /* ----------------------------------------------------------------------- */
     .hafflix-header {{
       position: sticky;
@@ -143,41 +142,6 @@ DOCS_HTML = f"""<!DOCTYPE html>
       color: var(--text-primary);
       letter-spacing: -0.01em;
       line-height: 1;
-    }}
-
-    .header-right {{
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }}
-
-    .status-pill {{
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      height: 36px;
-      padding: 0 10px;
-      background-color: #181818;
-      border: 1px solid #222222;
-      border-radius: 6px;
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--text-secondary);
-      user-select: none;
-    }}
-
-    .status-dot {{
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background-color: var(--status-green);
-      box-shadow: 0 0 6px rgba(51, 209, 122, 0.4);
-    }}
-
-    .chevron-icon {{
-      width: 12px;
-      height: 12px;
-      color: var(--text-muted);
     }}
 
     /* ----------------------------------------------------------------------- */
@@ -253,25 +217,14 @@ DOCS_HTML = f"""<!DOCTYPE html>
   </style>
 </head>
 <body>
-  <!-- Hafflix Cinema Official Header -->
+  <!-- Hafflix Official Header -->
   <header class="hafflix-header">
     <div class="header-inner">
       <div class="header-left">
-        <a href="/docs" aria-label="Hafflix API Docs" class="brand-link">
+        <a href="/docs" aria-label="Hafflix API" class="brand-link">
           <img src="{_LOGO_B64}" alt="Hafflix" class="brand-logo-img" />
-          <span class="brand-badge">Docs</span>
+          <span class="brand-badge">API</span>
         </a>
-      </div>
-
-      <div class="header-right">
-        <div class="status-pill">
-          <span class="status-dot"></span>
-          <span>Ready</span>
-          <!-- Lucide ChevronDown Icon -->
-          <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="6 9 12 15 18 9"></polyline>
-          </svg>
-        </div>
       </div>
     </div>
   </header>
@@ -281,7 +234,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
     <script
       id="api-reference"
       data-url="/openapi.json"
-      data-configuration='{{"theme":"none","darkMode":true,"showSidebar":true,"hideDownloadButton":true,"hideTestRequestButton":false,"searchHotKey":"k","metaData":{{"title":"Hafflix Cinema v3 API"}}}}'
+      data-configuration='{{"theme":"none","darkMode":true,"showSidebar":true,"hideDownloadButton":true,"hideTestRequestButton":false,"searchHotKey":"k","metaData":{{"title":"Hafflix API"}}}}'
       src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
   </div>
 
@@ -323,7 +276,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
 
 @router.api_route("/docs", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
 async def get_docs() -> HTMLResponse:
-    """Hafflix Cinema v3 API Documentation."""
+    """Hafflix API Documentation."""
     return HTMLResponse(content=DOCS_HTML)
 
 

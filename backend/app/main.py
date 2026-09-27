@@ -55,7 +55,7 @@ OPENAPI_TAGS = [
 def create_app() -> FastAPI:
     initialize_database()
     app = FastAPI(
-        title="Hafflix Cinema v3 API",
+        title="Hafflix API",
         description="High-performance cinema streaming, distributed transcode ladder, and media delivery platform.",
         version=settings.backend_version,
         openapi_tags=OPENAPI_TAGS,
