@@ -1,0 +1,93 @@
+import { httpRouter } from "convex/server";
+import { httpAction } from "./_generated/server";
+import { api } from "./_generated/api";
+
+const http = httpRouter();
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+};
+
+/**
+ * OPTIONS handler for CORS preflight.
+ */
+http.route({
+  path: "/api/save-progress-beacon",
+  method: "OPTIONS",
+  handler: httpAction(async () => {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }),
+});
+
+/**
+ * Handle navigator.sendBeacon or fetch keepalive on browser tab close/navigation.
+ */
+http.route({
+  path: "/api/save-progress-beacon",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    try {
+      const body = await request.json();
+      await ctx.runMutation(api.continueWatching.saveProgress, body);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Invalid payload";
+      return new Response(JSON.stringify({ error: message }), {
+        status: 400,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+  }),
+});
+
+/**
+ * OPTIONS handler for sync-movie CORS preflight.
+ */
+http.route({
+  path: "/api/sync-movie",
+  method: "OPTIONS",
+  handler: httpAction(async () => {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }),
+});
+
+/**
+ * Authenticated webhook endpoint for the Python backend pipeline / Admin metadata push.
+ */
+http.route({
+  path: "/api/sync-movie",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const authHeader = request.headers.get("Authorization");
+    const secret = process.env.CONVEX_SYNC_SECRET || "hafflix-cinema-convex-sync-secret-2026";
+
+    if (!authHeader || authHeader !== `Bearer ${secret}`) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+
+    try {
+      const body = await request.json();
+      const res = await ctx.runMutation(api.movies.upsertMovie, body);
+      return new Response(JSON.stringify({ ok: true, res }), {
+        status: 200,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Sync failed";
+      return new Response(JSON.stringify({ error: message }), {
+        status: 400,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+  }),
+});
+
+export default http;

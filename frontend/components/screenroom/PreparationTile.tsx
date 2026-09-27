@@ -37,7 +37,7 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
         className="sr-focusable block w-full rounded-[16px] text-left"
       >
         {/* Layer 0: Container with 16px radius, Surface Elevation & Vertical Lift */}
-        <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-[#141414] shadow-md transition-all duration-200 ease-out group-hover:-translate-y-1.5 group-hover:bg-[#1C1C1C] group-hover:shadow-[0_14px_32px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/[0.04] group-hover:ring-white/10 transform-gpu [isolation:isolate]">
+        <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-[#141414] shadow-md transition-all duration-200 ease-out group-hover:-translate-y-1 group-hover:bg-[#1C1C1C] group-hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/[0.04] transform-gpu [isolation:isolate]">
           {/* Layer 1: Cover Artwork */}
           <div className="absolute inset-0 brightness-[0.70] saturate-[0.60]">
             <TitleArtwork src={posterUrl} title={job.title} layout="wide" />

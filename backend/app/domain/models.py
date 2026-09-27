@@ -79,6 +79,7 @@ class LibraryAsset(ApiModel):
     duration_seconds: float | None = None
     poster_url: str | None = None
     title_treatment_url: str | None = None
+    title_treatment_source_url: str | None = None
     title_treatment_display: TitleDisplay | None = None
     master_manifest_url: str
     quality: QualityBadges
@@ -146,4 +147,9 @@ class PlaybackSource(ApiModel):
     iframe_index_url: str | None = None
     thumbnail_vtt_url: str | None = None
     quality: QualityBadges
+    poster_url: str | None = None
+    backdrop_url: str | None = None
+    release_year: int | None = None
+    runtime_min: int | None = None
+    synopsis: str | None = None
 

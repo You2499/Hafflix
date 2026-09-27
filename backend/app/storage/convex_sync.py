@@ -1,0 +1,127 @@
+"""Convex movie metadata sync — best-effort, fire-and-forget.
+
+After publication (or admin metadata edit), this module pushes a snapshot
+of the movie's metadata to the Convex `/api/sync-movie` HTTP action.
+It uses stdlib ``urllib`` so there is zero new production dependency.
+The sync runs on a daemon thread and never blocks the pipeline or API.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import urllib.request
+import urllib.error
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+# ── Configuration ────────────────────────────────────────────────────────────
+
+_CONVEX_SITE_URL = os.getenv(
+    "CONVEX_SITE_URL",
+    # Default: derive .site URL from the cloud URL
+    "https://sensible-lark-802.convex.site",
+)
+_CONVEX_SYNC_SECRET = os.getenv(
+    "CONVEX_SYNC_SECRET",
+    "hafflix-cinema-convex-sync-secret-2026",
+)
+_ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/sync-movie"
+_TIMEOUT_SECONDS = 10
+
+
+# ── Public API ───────────────────────────────────────────────────────────────
+
+def sync_movie_to_convex(payload: dict[str, Any]) -> None:
+    """Fire-and-forget push of movie metadata to Convex.
+
+    Runs in a daemon thread so the caller is never blocked.
+    Failures are logged but never raised to the pipeline.
+    """
+    thread = threading.Thread(
+        target=_do_sync,
+        args=(payload,),
+        daemon=True,
+        name="convex-sync",
+    )
+    thread.start()
+
+
+def build_sync_payload(
+    asset_id: str,
+    title: str,
+    *,
+    synopsis: str | None = None,
+    release_year: int | None = None,
+    runtime_min: int | None = None,
+    genres: list[str] | None = None,
+    poster_url: str | None = None,
+    backdrop_url: str | None = None,
+    duration_seconds: float = 0.0,
+    quality_badges: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a Convex-compatible upsertMovie payload from Asset fields."""
+    badges = quality_badges or {}
+    return {
+        "assetId": asset_id,
+        "title": title,
+        "synopsis": synopsis,
+        "releaseYear": release_year,
+        "runtimeMin": runtime_min,
+        "genres": genres or [],
+        "posterUrl": poster_url,
+        "backdropUrl": backdrop_url,
+        "durationSeconds": round(duration_seconds, 2),
+        "qualityBadges": {
+            "resolution": badges.get("resolution"),
+            "tierKey": badges.get("tier_key"),
+            "hdr": badges.get("hdr"),
+            "dolbyVision": bool(badges.get("dolby_vision", False)),
+            "audioLabel": badges.get("audio_label"),
+            "audioChannels": badges.get("audio_channels"),
+            "fps": badges.get("fps"),
+            "languages": badges.get("languages", []),
+        },
+    }
+
+
+# ── Internal ─────────────────────────────────────────────────────────────────
+
+def _do_sync(payload: dict[str, Any]) -> None:
+    """Blocking POST to Convex — called from a daemon thread."""
+    try:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            _ENDPOINT,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {_CONVEX_SYNC_SECRET}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            log.info(
+                "[CONVEX_SYNC] Synced movie '%s' → %s %s",
+                payload.get("title", "?"),
+                resp.status,
+                body[:200],
+            )
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")[:300]
+        log.warning(
+            "[CONVEX_SYNC] HTTP %d syncing '%s': %s",
+            exc.code,
+            payload.get("title", "?"),
+            body,
+        )
+    except Exception:
+        log.warning(
+            "[CONVEX_SYNC] Failed to sync '%s' to Convex (network/timeout)",
+            payload.get("title", "?"),
+            exc_info=True,
+        )

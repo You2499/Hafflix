@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AdminTopBar } from "@/components/navigation/AdminTopBar";
+import { AdminGuard } from "./AdminGuard";
 
 export const metadata: Metadata = {
   title: "Hafflix Admin",
@@ -9,11 +10,13 @@ export const metadata: Metadata = {
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-[#0F0F0F] font-sans text-white">
-      <Suspense fallback={<div className="h-16 w-full bg-[#0F0F0F]" />}>
-        <AdminTopBar />
-      </Suspense>
-      {children}
-    </div>
+    <AdminGuard>
+      <div className="min-h-screen bg-[#0F0F0F] font-sans text-white">
+        <Suspense fallback={<div className="h-16 w-full bg-[#0F0F0F]" />}>
+          <AdminTopBar />
+        </Suspense>
+        {children}
+      </div>
+    </AdminGuard>
   );
 }

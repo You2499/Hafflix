@@ -31,6 +31,7 @@ export type LibraryAsset = {
   durationSeconds: number | null;
   posterUrl: string | null;
   titleTreatmentUrl?: string | null;
+  titleTreatmentSourceUrl?: string | null;
   titleTreatmentDisplay?: TitleTreatmentDisplay | null;
   masterManifestUrl: string;
   quality: QualityBadges;
@@ -152,6 +153,11 @@ export type PlaybackSource = {
   iframeIndexUrl: string | null;
   thumbnailVttUrl?: string | null;
   quality: QualityBadges;
+  posterUrl?: string | null;
+  backdropUrl?: string | null;
+  releaseYear?: number | null;
+  runtimeMin?: number | null;
+  synopsis?: string | null;
 };
 
 export type MediaFamily =

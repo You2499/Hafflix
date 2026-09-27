@@ -13,6 +13,9 @@ import { ProcessingModal, UnavailableDialog } from "@/components/screenroom/Titl
 import { EmptyStage } from "@/components/screenroom/EmptyStage";
 import { NoticeToast } from "@/components/screenroom/primitives/NoticeToast";
 import { ErrorState } from "@/components/resilience/ErrorState";
+import { WatchlistModal } from "@/components/screenroom/WatchlistModal";
+import { ViewingHistoryModal } from "@/components/screenroom/ViewingHistoryModal";
+import { UserSettingsModal } from "@/components/screenroom/UserSettingsModal";
 import { useLibraryData } from "@/hooks/useLibraryData";
 import { useContinueWatching, ContinueItem } from "@/hooks/useContinueWatching";
 import { useCatalog } from "@/hooks/useCatalog";
@@ -47,6 +50,9 @@ export default function HafflixPage() {
 
   const [selectedAsset, setSelectedAsset] = useState<LibraryAsset | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [watchlistOpen, setWatchlistOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Deep-link id from `?title=` while the library is still loading.
   // The dialog stays open in skeleton mode until the asset resolves.
   const [pendingTitleId, setPendingTitleId] = useState<string | null>(null);
@@ -210,6 +216,9 @@ export default function HafflixPage() {
       <Masthead
         searchQuery={search}
         onSearchChange={setSearch}
+        onOpenWatchlist={() => setWatchlistOpen(true)}
+        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       {isLoading && !catalog.heroPick && !catalog.processingHero ? (
@@ -339,6 +348,27 @@ export default function HafflixPage() {
         isOpen={detailsOpen}
         onClose={closeDetails}
         resumeLabel={selectedAsset ? resumeFor(selectedAsset) : null}
+      />
+
+      <WatchlistModal
+        open={watchlistOpen}
+        onClose={() => setWatchlistOpen(false)}
+        onPlay={handlePlay}
+        onOpenDetails={openDetails}
+        assetsById={assetsById}
+      />
+
+      <ViewingHistoryModal
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        onPlay={handlePlay}
+        onOpenDetails={openDetails}
+        assetsById={assetsById}
+      />
+
+      <UserSettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
       />
 
       <ProcessingModal

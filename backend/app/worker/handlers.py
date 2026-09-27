@@ -1885,6 +1885,30 @@ class ProductionHandlers:
             "SUCCESS",
         )
         context.update_progress(100.0, {"step": "Published to library", "speed": "Live"})
+
+        # ── Convex metadata sync (best-effort, fire-and-forget) ──────────
+        try:
+            from app.storage.convex_sync import build_sync_payload, sync_movie_to_convex
+            import json as _json
+
+            badges = _json.loads(asset.quality_badges_json or "{}")
+            payload = build_sync_payload(
+                asset_id=asset.id,
+                title=asset.title,
+                synopsis=asset.synopsis,
+                release_year=asset.release_year,
+                runtime_min=asset.runtime_min if hasattr(asset, "runtime_min") else None,
+                genres=[],
+                poster_url=asset.poster_url,
+                backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
+                duration_seconds=asset.duration_seconds or 0.0,
+                quality_badges=badges,
+            )
+            sync_movie_to_convex(payload)
+            context.log("[PUBLISH] Convex movie sync dispatched (background)", "INFO")
+        except Exception:
+            context.log("[PUBLISH] Convex sync dispatch failed (non-blocking)", "WARNING")
+
         return ("PUBLISHED",)
 
 

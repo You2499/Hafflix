@@ -8,23 +8,26 @@ import { QueueManager } from "./QueueManager";
 import { LibraryManager } from "./LibraryManager";
 import { MetadataManager } from "./MetadataManager";
 import { DatabaseManager } from "./DatabaseManager";
+import { UsersManager } from "./UsersManager";
 import { useAdminOperations } from "@/hooks/useAdminOperations";
 
 export type AdminTab = "ingest" | "processing" | "queue" | "library" | "metadata" | "database" | "system";
 
-type VisibleTab = "ingest" | "processing" | "library" | "database";
+type VisibleTab = "ingest" | "processing" | "library" | "database" | "users";
 
 const TAB_HEADERS: Record<VisibleTab, { title: string; desc: string }> = {
   ingest: { title: "Ingest", desc: "Drop a master file or point at data/input/." },
   processing: { title: "Processing", desc: "Jobs waiting and running. Select a job to inspect stages, metrics, and logs." },
   library: { title: "Library", desc: "Playable titles and artwork. Delete removes files." },
   database: { title: "Database", desc: "Records, storage, and maintenance." },
+  users: { title: "Users", desc: "Viewer and administrator accounts, credentials, and access control." },
 };
 
 function normalizeTab(raw: string | null): VisibleTab {
   if (raw === "processing" || raw === "queue") return "processing";
   if (raw === "library" || raw === "metadata") return "library";
   if (raw === "database") return "database";
+  if (raw === "users") return "users";
   return "ingest";
 }
 
@@ -130,6 +133,10 @@ export function AdminManagement() {
 
       {activeTab === "database" && (
         <DatabaseManager onDataChanged={ops.refreshData} />
+      )}
+
+      {activeTab === "users" && (
+        <UsersManager />
       )}
     </div>
   );

@@ -16,9 +16,12 @@ import {
   parseMasterPlaylist,
   estimateResourceBandwidthBps,
 } from "@/core/playback/playlist";
+import { useMutation, useConvex } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import {
   createPlaybackSessionId,
   fetchWatchProgress,
+  getViewerId,
   recordPlaybackTelemetry,
   saveWatchProgress,
 } from "@/core/playback/watchState";
@@ -32,7 +35,7 @@ import type { QualityLevel } from "./QualityMenu";
 import { SubtitleOverlay } from "./SubtitleOverlay";
 import { StatsForNerds } from "./StatsForNerds";
 
-const SAVE_INTERVAL_SECONDS = 5;
+const SAVE_INTERVAL_SECONDS = 20;
 
 // Quality levels are unknown until the manifest is parsed and the real
 // rung list arrives via the "hls-levels" event. The menu shows Auto-only
@@ -49,6 +52,10 @@ export type AbrToast = {
 
 export function PlayerShell({ source }: { source: PlaybackSource }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const convex = useConvex();
+  const saveProgressMutation = useMutation(api.continueWatching.saveProgress);
+  const viewerId = getViewerId();
+
   // Live element state — children receive a real element, never a stale null.
   // videoRef.current is null during first render, so mirror it into state.
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
@@ -184,6 +191,25 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       if (!video.ended && video.currentTime < 1) return;
       if (!force && video.currentTime - lastSavedPosition < SAVE_INTERVAL_SECONDS) return;
       lastSavedPosition = video.currentTime;
+
+      // 1. Convex reactive save: timestamp and full movie metadata snapshot
+      void saveProgressMutation({
+        userId: viewerId,
+        assetId: source.assetId,
+        position_seconds: video.currentTime,
+        duration_seconds: video.duration,
+        completed: video.ended,
+        movie: {
+          title: source.title,
+          posterUrl: source.posterUrl ?? undefined,
+          backdropUrl: source.backdropUrl ?? undefined,
+          releaseYear: source.releaseYear ?? undefined,
+          runtimeMin: source.runtimeMin ?? Math.round(video.duration / 60),
+          synopsis: source.synopsis ?? undefined,
+        },
+      }).catch(() => undefined);
+
+      // 2. Local fallback/dual-write
       void saveWatchProgress(
         source.assetId,
         video.currentTime,
@@ -191,6 +217,43 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         video.ended,
       ).catch(() => undefined);
     };
+
+    const sendBeaconProgress = () => {
+      if (!hydrated || !video || video.currentTime < 1 || !Number.isFinite(video.duration)) return;
+      const payload = JSON.stringify({
+        userId: viewerId,
+        assetId: source.assetId,
+        position_seconds: video.currentTime,
+        duration_seconds: video.duration,
+        completed: video.ended,
+        movie: {
+          title: source.title,
+          posterUrl: source.posterUrl ?? undefined,
+          backdropUrl: source.backdropUrl ?? undefined,
+          releaseYear: source.releaseYear ?? undefined,
+          runtimeMin: source.runtimeMin ?? Math.round(video.duration / 60),
+          synopsis: source.synopsis ?? undefined,
+        },
+      });
+
+      const rawUrl = process.env.NEXT_PUBLIC_CONVEX_URL || "https://sensible-lark-802.convex.cloud";
+      const siteUrl = rawUrl.replace(".cloud", ".site").replace(/\/$/, "");
+      const beaconEndpoint = `${siteUrl}/api/save-progress-beacon`;
+
+      if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+        navigator.sendBeacon(beaconEndpoint, payload);
+      } else {
+        void fetch(beaconEndpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+          keepalive: true,
+        }).catch(() => undefined);
+      }
+    };
+
+    window.addEventListener("beforeunload", sendBeaconProgress);
+    window.addEventListener("pagehide", sendBeaconProgress);
 
     const onLoadedMetadata = () => {
       if (resumePosition !== null && video.duration > 0) {
@@ -577,14 +640,17 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     video.addEventListener("waiting", onWaiting);
     video.addEventListener("stalled", onWaiting);
 
-    // Hydrate watch progress. The server row wins; the ?t= link offset is
-    // only a fallback (slow/failed fetch, fresh profile, zeroed row).
-    void fetchWatchProgress(source.assetId)
+    // Hydrate watch progress from Convex with 5-second rewind context.
+    void convex
+      .query(api.continueWatching.getProgress, {
+        userId: viewerId,
+        assetId: source.assetId,
+      })
       .then((progress) => {
         if (disposed) return;
         hydrated = true;
         if (progress && !progress.completed && progress.position_seconds > 0) {
-          resumePosition = progress.position_seconds;
+          resumePosition = Math.max(0, Math.floor(progress.position_seconds - 5));
         } else if (urlResumeAt !== null) {
           resumePosition = urlResumeAt;
         }
@@ -596,13 +662,32 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       })
       .catch(() => {
         if (!disposed) {
-          hydrated = true;
-          if (urlResumeAt !== null) {
-            resumePosition = urlResumeAt;
-            if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-              onLoadedMetadata();
-            }
-          }
+          void fetchWatchProgress(source.assetId)
+            .then((progress) => {
+              if (disposed) return;
+              hydrated = true;
+              if (progress && !progress.completed && progress.position_seconds > 0) {
+                resumePosition = Math.max(0, Math.floor(progress.position_seconds - 5));
+              } else if (urlResumeAt !== null) {
+                resumePosition = urlResumeAt;
+              }
+              if (resumePosition !== null) {
+                if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+                  onLoadedMetadata();
+                }
+              }
+            })
+            .catch(() => {
+              if (!disposed) {
+                hydrated = true;
+                if (urlResumeAt !== null) {
+                  resumePosition = urlResumeAt;
+                  if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+                    onLoadedMetadata();
+                  }
+                }
+              }
+            });
         }
       });
 
@@ -641,7 +726,10 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     return () => {
       disposed = true;
       window.clearInterval(bandwidthTimer);
+      window.removeEventListener("beforeunload", sendBeaconProgress);
+      window.removeEventListener("pagehide", sendBeaconProgress);
       persist(true);
+      sendBeaconProgress();
       manager.detach(video);
       video.removeEventListener("loadedmetadata", onLoadedMetadata);
       video.removeEventListener("timeupdate", onTimeUpdate);

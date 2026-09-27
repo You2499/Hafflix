@@ -259,7 +259,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                   value={localTitle || activeCandidate?.clean_title || ""}
                   onChange={(e) => setLocalTitle(e.target.value)}
                   placeholder="e.g. Project Hail Mary"
-                  className="w-full h-10 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white outline-none focus:border-white"
+                  className="w-full h-10 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white outline-none focus:border-[#3A3A3A]"
                 />
               </div>
 
@@ -442,7 +442,7 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
                 value={uploadTitle}
                 onChange={(e) => setUploadTitle(e.target.value)}
                 placeholder="e.g. Blade Runner 2049"
-                className="w-full h-10 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white outline-none focus:border-white"
+                className="w-full h-10 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white outline-none focus:border-[#3A3A3A]"
               />
             </div>
 

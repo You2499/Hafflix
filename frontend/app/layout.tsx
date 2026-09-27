@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
+import { ConvexClientProvider } from "@/components/providers/ConvexClientProvider";
+import { AuthGate } from "@/components/auth/AuthGate";
 import "./globals.css";
 
 const inter = Inter({
@@ -32,7 +34,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className={`${inter.variable} bg-[#0A0A0A] text-white`}>
       <body className="min-h-screen bg-[#0A0A0A] font-sans text-white antialiased selection:bg-[#E60023]/30 selection:text-white">
-        {children}
+        <ConvexClientProvider><AuthGate>{children}</AuthGate></ConvexClientProvider>
       </body>
     </html>
   );

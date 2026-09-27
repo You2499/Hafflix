@@ -1,0 +1,117 @@
+import { mutation, query } from "./_generated/server";
+import { v } from "convex/values";
+
+const historyMovieValidator = v.object({
+  title: v.string(),
+  posterUrl: v.optional(v.string()),
+  releaseYear: v.optional(v.number()),
+  runtimeMin: v.optional(v.number()),
+});
+
+/**
+ * List all viewed titles in chronological order (newest playback session first).
+ */
+export const list = query({
+  args: {
+    userId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("viewing_history")
+      .withIndex("by_user_watched", (q) => q.eq("userId", args.userId))
+      .order("desc")
+      .collect();
+  },
+});
+
+/**
+ * Explicitly record a viewing session.
+ */
+export const recordSession = mutation({
+  args: {
+    userId: v.string(),
+    assetId: v.string(),
+    position_seconds: v.number(),
+    duration_seconds: v.number(),
+    completed: v.boolean(),
+    qualityBadge: v.optional(v.string()),
+    movie: historyMovieValidator,
+  },
+  handler: async (ctx, args) => {
+    // Only record to viewing history when the movie has been completely watched
+    if (!args.completed) {
+      return;
+    }
+
+    const existing = await ctx.db
+      .query("viewing_history")
+      .withIndex("by_user_asset", (q) =>
+        q.eq("userId", args.userId).eq("assetId", args.assetId)
+      )
+      .first();
+
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        watchedAt: Date.now(),
+        position_seconds: args.position_seconds,
+        duration_seconds: args.duration_seconds,
+        completed: args.completed || existing.completed,
+        sessionCount: existing.sessionCount + 1,
+        qualityBadge: args.qualityBadge ?? existing.qualityBadge,
+        movie: args.movie,
+      });
+    } else {
+      await ctx.db.insert("viewing_history", {
+        userId: args.userId,
+        assetId: args.assetId,
+        watchedAt: Date.now(),
+        position_seconds: args.position_seconds,
+        duration_seconds: args.duration_seconds,
+        completed: args.completed,
+        sessionCount: 1,
+        qualityBadge: args.qualityBadge,
+        movie: args.movie,
+      });
+    }
+  },
+});
+
+/**
+ * Remove an individual title from viewing history.
+ */
+export const remove = mutation({
+  args: {
+    userId: v.string(),
+    assetId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("viewing_history")
+      .withIndex("by_user_asset", (q) =>
+        q.eq("userId", args.userId).eq("assetId", args.assetId)
+      )
+      .first();
+    if (existing) {
+      await ctx.db.delete(existing._id);
+    }
+  },
+});
+
+/**
+ * Clear the entire viewing history for a user.
+ */
+export const clearAll = mutation({
+  args: {
+    userId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const items = await ctx.db
+      .query("viewing_history")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .collect();
+
+    for (const item of items) {
+      await ctx.db.delete(item._id);
+    }
+  },
+});

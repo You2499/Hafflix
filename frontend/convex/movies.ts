@@ -1,0 +1,88 @@
+import { mutation, query } from "./_generated/server";
+import { v } from "convex/values";
+
+const qualityBadgesValidator = v.object({
+  resolution: v.optional(v.string()),
+  tierKey: v.optional(v.string()),
+  hdr: v.optional(v.string()),
+  dolbyVision: v.boolean(),
+  audioLabel: v.optional(v.string()),
+  audioChannels: v.optional(v.number()),
+  fps: v.optional(v.number()),
+  languages: v.array(v.string()),
+});
+
+/**
+ * List all published movies synced from the pipeline.
+ */
+export const listPublished = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db
+      .query("movies")
+      .withIndex("by_publishedAt")
+      .order("desc")
+      .collect();
+  },
+});
+
+/**
+ * Get a specific movie by its pipeline assetId.
+ */
+export const getByAssetId = query({
+  args: {
+    assetId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("movies")
+      .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+      .first();
+  },
+});
+
+/**
+ * Upsert movie metadata pushed from the backend transcode/publish pipeline or Admin metadata edits.
+ */
+export const upsertMovie = mutation({
+  args: {
+    assetId: v.string(),
+    title: v.string(),
+    synopsis: v.optional(v.string()),
+    releaseYear: v.optional(v.number()),
+    runtimeMin: v.optional(v.number()),
+    genres: v.array(v.string()),
+    posterUrl: v.optional(v.string()),
+    backdropUrl: v.optional(v.string()),
+    durationSeconds: v.number(),
+    qualityBadges: qualityBadgesValidator,
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("movies")
+      .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+      .first();
+
+    const payload = {
+      assetId: args.assetId,
+      title: args.title,
+      synopsis: args.synopsis,
+      releaseYear: args.releaseYear,
+      runtimeMin: args.runtimeMin,
+      genres: args.genres,
+      posterUrl: args.posterUrl,
+      backdropUrl: args.backdropUrl,
+      durationSeconds: args.durationSeconds,
+      qualityBadges: args.qualityBadges,
+      publishedAt: existing?.publishedAt ?? Date.now(),
+    };
+
+    if (existing) {
+      await ctx.db.patch(existing._id, payload);
+      return { id: existing._id, action: "updated" };
+    } else {
+      const id = await ctx.db.insert("movies", payload);
+      return { id, action: "inserted" };
+    }
+  },
+});

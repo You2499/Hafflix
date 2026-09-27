@@ -132,16 +132,26 @@ dialog,
   will-change: opacity;
 }
 
-/* Screenroom focus + hit-area + announcer utilities */
-.sr-focusable:focus-visible {
-  outline: 2px solid #ffffff !important;
-  outline-offset: 2px !important;
+/* Screenroom focus + hit-area + announcer utilities
+   Hafflix focus language: no outlines, no rings, no white borders anywhere.
+   Keyboard focus mirrors hover (border/background lift) so focus never
+   draws a contrasting edge around masthead actions, search, rails, or dialogs. */
+.sr-focusable,
+.sr-focusable-over-art {
+  outline: none !important;
 }
 
+.sr-focusable:focus,
+.sr-focusable:focus-visible,
+.sr-focusable-over-art:focus,
 .sr-focusable-over-art:focus-visible {
-  outline: 2px solid #ffffff !important;
-  outline-offset: 3px !important;
-  box-shadow: 0 0 0 5px rgba(0, 0, 0, 0.85) !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Kill any residual native / Tailwind ring on focus across the cinema chrome. */
+*:focus-visible {
+  outline: none !important;
 }
 
 .sr-hit {
@@ -314,8 +324,8 @@ video::cue {
   }
   .hx-input:focus {
     outline: none;
-    border-color: #ffffff;
-    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.15);
+    border-color: #3a3a3a;
+    box-shadow: none;
   }
   .hx-label {
     font-size: 11px;

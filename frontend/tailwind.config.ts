@@ -91,7 +91,7 @@ const config: Config = {
         },
         border: "#262626",
         input: "#333333",
-        ring: "#FFFFFF",
+        ring: "transparent",
         background: "#0A0A0A",
         foreground: "#FFFFFF",
         primary: {

@@ -215,6 +215,29 @@ def update_asset_metadata(asset_id: str, payload: AssetMetadataUpdate) -> dict[s
         asset.updated_at = utc_now()
         session.commit()
 
+        # ── Convex sync for published assets (best-effort) ───────────
+        if asset.state == "READY":
+            try:
+                from app.storage.convex_sync import build_sync_payload, sync_movie_to_convex
+                import json as _json
+
+                badges = _json.loads(asset.quality_badges_json or "{}")
+                sync_payload = build_sync_payload(
+                    asset_id=asset.id,
+                    title=asset.title,
+                    synopsis=asset.synopsis,
+                    release_year=asset.release_year,
+                    runtime_min=asset.runtime_min if hasattr(asset, "runtime_min") else None,
+                    genres=[],
+                    poster_url=asset.poster_url,
+                    backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
+                    duration_seconds=asset.duration_seconds or 0.0,
+                    quality_badges=badges,
+                )
+                sync_movie_to_convex(sync_payload)
+            except Exception:
+                pass
+
         return {
             "success": True,
             "id": asset.id,

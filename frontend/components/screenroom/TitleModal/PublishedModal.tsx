@@ -3,6 +3,9 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Plus, Star } from "lucide-react";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { getViewerId } from "@/core/playback/watchState";
 import type { LibraryAsset } from "@/types/v3";
 import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
@@ -34,38 +37,42 @@ interface PublishedModalProps {
  */
 export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: PublishedModalProps) {
   const router = useRouter();
-  const [isSaved, setIsSaved] = useState(false);
+  const viewerId = getViewerId();
+
+  const isSavedQuery = useQuery(
+    api.watchlist.isInWatchlist,
+    asset?.id ? { userId: viewerId, assetId: asset.id } : "skip"
+  );
+  const toggleWatchlistMutation = useMutation(api.watchlist.toggle);
+
+  const [optimisticSaved, setOptimisticSaved] = useState<boolean | null>(null);
+  const isSaved = optimisticSaved !== null ? optimisticSaved : (isSavedQuery ?? false);
 
   useEffect(() => {
-    if (asset?.id) {
-      try {
-        const stored = localStorage.getItem("hafflix_watchlist");
-        if (stored) {
-          const ids: string[] = JSON.parse(stored);
-          setIsSaved(ids.includes(asset.id));
-        }
-      } catch {
-        // Ignore localStorage error
-      }
-    }
+    setOptimisticSaved(null);
   }, [asset?.id]);
 
-  const toggleWatchlist = () => {
+  const toggleWatchlist = async () => {
     if (!asset?.id) return;
+    const nextState = !isSaved;
+    setOptimisticSaved(nextState);
+
     try {
-      const stored = localStorage.getItem("hafflix_watchlist");
-      const ids: string[] = stored ? JSON.parse(stored) : [];
-      let next: string[];
-      if (ids.includes(asset.id)) {
-        next = ids.filter((id) => id !== asset.id);
-        setIsSaved(false);
-      } else {
-        next = [...ids, asset.id];
-        setIsSaved(true);
-      }
-      localStorage.setItem("hafflix_watchlist", JSON.stringify(next));
+      await toggleWatchlistMutation({
+        userId: viewerId,
+        assetId: asset.id,
+        movie: {
+          title: asset.title,
+          posterUrl: asset.posterUrl ?? undefined,
+          backdropUrl: asset.backdropUrl ?? undefined,
+          releaseYear: asset.releaseYear ?? undefined,
+          runtimeMin: asset.runtimeMin ?? undefined,
+          synopsis: asset.synopsis ?? undefined,
+          genres: asset.genres ?? [],
+        },
+      });
     } catch {
-      setIsSaved(!isSaved);
+      setOptimisticSaved(!nextState);
     }
   };
 

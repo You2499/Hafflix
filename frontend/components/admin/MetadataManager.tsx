@@ -409,7 +409,7 @@ export function MetadataManager() {
                     setPreviewImage(e.target.value || null);
                   }}
                   placeholder="/media/.../thumbnails/poster.webp or https://..."
-                  className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-white"
+                  className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
                 />
               </div>
             </div>
@@ -441,7 +441,7 @@ export function MetadataManager() {
                     onChange={(e) => setFormTitle(e.target.value)}
                     required
                     placeholder="e.g. Dune"
-                    className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-white"
+                    className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
                   />
                 </div>
 
@@ -454,7 +454,7 @@ export function MetadataManager() {
                     placeholder="2026"
                     min="1900"
                     max="2100"
-                    className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-white"
+                    className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
                   />
                 </div>
               </div>
@@ -467,7 +467,7 @@ export function MetadataManager() {
                   value={formSynopsis}
                   onChange={(e) => setFormSynopsis(e.target.value)}
                   placeholder="A quiet drama about…"
-                  className="sr-focusable w-full rounded-md border border-[#333333] bg-[#000000] p-3 font-sans text-[13px] leading-relaxed text-white placeholder:text-[#666666] outline-none focus:border-white"
+                  className="sr-focusable w-full rounded-md border border-[#333333] bg-[#000000] p-3 font-sans text-[13px] leading-relaxed text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
                 />
               </div>
 

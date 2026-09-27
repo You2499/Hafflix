@@ -26,6 +26,23 @@ class SpotlightStatus(BaseModel):
     is_manual: bool = False
 
 
+TREATMENT_SOURCE_STEM = "title-treatment-source"
+TREATMENT_SOURCE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def _treatment_source(asset_dir: Path) -> Path | None:
+    """Original poster the title treatment was cut from (title baked in).
+
+    Mirrors the stored-source lookup in the title-treatment endpoints so the
+    served URL never hardcodes an extension.
+    """
+    for suffix in TREATMENT_SOURCE_SUFFIXES:
+        candidate = asset_dir / f"{TREATMENT_SOURCE_STEM}{suffix}"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _treatment_display(asset_dir: Path) -> TitleDisplay | None:
     """Per-asset overlay geometry tuned in the Metadata tab.
 
@@ -112,6 +129,12 @@ def library() -> list[LibraryAsset]:
                 if treatment_path.is_file()
                 else None
             )
+            treatment_source_path = _treatment_source(asset_dir)
+            treatment_source_url = (
+                media_file_url(row.id, treatment_source_path.name, treatment_source_path)
+                if treatment_source_path is not None
+                else None
+            )
             treatment_display = _treatment_display(asset_dir)
             try:
                 genres = json.loads(row.genres_json or "[]")
@@ -132,6 +155,7 @@ def library() -> list[LibraryAsset]:
                     duration_seconds=row.duration_seconds,
                     poster_url=poster,
                     title_treatment_url=treatment_url,
+                    title_treatment_source_url=treatment_source_url,
                     title_treatment_display=treatment_display,
                     master_manifest_url=row.master_manifest_url or "",
                     quality=QualityBadges.model_validate(json.loads(row.quality_badges_json or "{}")),

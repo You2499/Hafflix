@@ -16,6 +16,17 @@ function randomId(): string {
 }
 
 export function getViewerId(): string {
+  if (typeof window === "undefined") return "ssr-placeholder";
+  // Prefer the authenticated session userId if available
+  try {
+    const session = localStorage.getItem("hafflix:session");
+    if (session) {
+      const parsed = JSON.parse(session);
+      if (parsed.userId) return parsed.userId;
+    }
+  } catch {
+    // Fall through to legacy ID
+  }
   const existing = localStorage.getItem(USER_ID_KEY);
   if (existing) return existing;
   const created = randomId();

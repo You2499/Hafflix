@@ -4,7 +4,7 @@ import React from "react";
 
 /**
  * Static Structural Hero Wireframe Loader:
- * Mirrors the exact 560px/620px geometry, padding, card constraints, and row spacing
+ * Mirrors the 380px/640px geometry, padding, card constraints, and row spacing
  * of Spotlight. Zero pulsing, zero shimmer, zero cumulative layout shift (CLS = 0).
  */
 export function SpotlightSkeleton() {
@@ -30,11 +30,11 @@ export function SpotlightSkeleton() {
       {/* Geometry matches uncaged Spotlight exactly */}
       <div
         aria-hidden="true"
-        className="relative z-10 flex min-h-[300px] sm:min-h-[360px] md:min-h-[440px] lg:min-h-[500px] w-full flex-col justify-end px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pb-4 sm:pb-5 lg:pb-6 pt-14 sm:pt-18"
+        className="relative z-10 flex min-h-[380px] sm:min-h-[460px] md:min-h-[560px] lg:min-h-[640px] w-full flex-col justify-end px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pb-4 sm:pb-5 lg:pb-8 pt-14 sm:pt-18"
       >
         <div className="w-full max-w-[620px] lg:max-w-[700px] space-y-4">
           {/* Title treatment / headline placeholder */}
-          <div className="h-[56px] sm:h-[80px] md:h-[105px] lg:h-[130px] w-3/4 max-w-[420px] rounded-md bg-[#1C1C1C]" />
+          <div className="h-[72px] sm:h-[96px] md:h-[128px] lg:h-[160px] w-3/4 max-w-[420px] rounded-md bg-[#1C1C1C]" />
 
           {/* Metadata line placeholder */}
           <div className="h-4 w-1/2 max-w-[260px] rounded bg-[#1C1C1C]" />

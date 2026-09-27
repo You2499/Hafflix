@@ -233,4 +233,9 @@ def playback(asset_id: str) -> PlaybackSource:
             quality=QualityBadges.model_validate(
                 json.loads(asset.quality_badges_json or "{}")
             ),
+            poster_url=asset.poster_url,
+            backdrop_url=asset.backdrop_url,
+            release_year=asset.release_year,
+            runtime_min=asset.runtime_min,
+            synopsis=asset.synopsis,
         )

@@ -19,12 +19,37 @@ interface ResumeRailProps {
 
 export function ResumeRail({ items, assetsById, onOpenDetails, onPlay, playingId, onRemove }: ResumeRailProps) {
   const cards = items.flatMap((item) => {
-    const asset = assetsById.get(item.asset_id);
+    const localAsset = assetsById.get(item.asset_id);
+    const asset: LibraryAsset | undefined = localAsset ?? (item.movie ? {
+      id: item.asset_id,
+      title: item.movie.title,
+      durationSeconds: item.duration_seconds,
+      posterUrl: item.movie.posterUrl ?? null,
+      backdropUrl: item.movie.backdropUrl ?? null,
+      releaseYear: item.movie.releaseYear ?? null,
+      synopsis: item.movie.synopsis ?? null,
+      genres: [],
+      runtimeMin: item.movie.runtimeMin ?? Math.round(item.duration_seconds / 60),
+      masterManifestUrl: `/media/${item.asset_id}/master.m3u8`,
+      quality: {
+        resolution: "1080p",
+        tierKey: "1080p",
+        hdr: null,
+        dolbyVision: false,
+        audioChannels: 2,
+        audioLabel: "Stereo",
+        fps: 24,
+        languages: ["en"],
+      },
+    } : undefined);
+
     if (!asset) return [];
+
     const fraction =
       item.duration_seconds > 0
         ? Math.max(0, Math.min(1, item.position_seconds / item.duration_seconds))
         : 0;
+
     return [{
       item,
       asset,

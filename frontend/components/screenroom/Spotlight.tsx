@@ -17,10 +17,12 @@ interface SpotlightProps {
 
 /**
  * High-End Cinematic Feature Billboard:
- * - 560px (mobile) to 620px (desktop) viewport anchoring
+ * - 380px (mobile) to 640px (desktop) viewport anchoring; taller content
+ *   grows naturally upward over the full-bleed backdrop (bottom-anchored)
  * - 3-Way Compound Cinematic Gradient Veil (bottom, left, and top vignette)
  * - Layer 2: Floating Obsidian Card Panel (#141414/85, 16px radius, backdrop blur)
  * - Layer 3: Title Treatment or Inter display-xl headline (70px / -1.2px tracking)
+ * - Layer 3: Full unclamped synopsis — never truncated with ellipsis
  * - Layer 4: Action cluster (Play + More info OR Solid preparing pill + ETA + progress rule)
  * - Zero AI Slop: No pulsing, no fake spinners, no weird gradients.
  */
@@ -56,7 +58,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob }: SpotlightPro
       </div>
 
       {/* Layer 2: Viewport-Anchored Content Container shifted to left with standard gutter */}
-      <div className="relative z-10 flex min-h-[300px] sm:min-h-[360px] md:min-h-[440px] lg:min-h-[500px] w-full flex-col justify-end px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pb-4 sm:pb-5 lg:pb-6 pt-14 sm:pt-18">
+      <div className="relative z-10 flex min-h-[380px] sm:min-h-[460px] md:min-h-[560px] lg:min-h-[640px] w-full flex-col justify-end px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pb-4 sm:pb-5 lg:pb-8 pt-14 sm:pt-18">
         <div className="w-full max-w-[620px] lg:max-w-[700px]">
           {/* Layer 4 (Processing): Solid Preparing Status Pill — ZERO PULSE */}
           {isProcessing && job && (
@@ -68,7 +70,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob }: SpotlightPro
 
           {/* Layer 3: Title Treatment SVG/PNG or Inter Display-XL Headline */}
           {treatmentUrl && !treatmentFailed ? (
-            <div className="mb-3.5 sm:mb-4 h-[56px] sm:h-[80px] md:h-[105px] lg:h-[130px] max-w-[240px] sm:max-w-[340px] md:max-w-[420px] lg:max-w-[460px] flex items-end overflow-hidden drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
+            <div className="mb-3.5 sm:mb-4 h-[72px] sm:h-[96px] md:h-[128px] lg:h-[160px] max-w-[260px] sm:max-w-[360px] md:max-w-[440px] lg:max-w-[480px] flex items-end overflow-hidden drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={treatmentUrl}
@@ -76,11 +78,11 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob }: SpotlightPro
                 draggable={false}
                 decoding="async"
                 onError={() => setTreatmentFailed(true)}
-                className="max-h-[56px] sm:max-h-[80px] md:max-h-[105px] lg:max-h-[130px] w-auto max-w-full object-contain object-left"
+                className="max-h-[72px] sm:max-h-[96px] md:max-h-[128px] lg:max-h-[160px] w-auto max-w-full object-contain object-left"
               />
             </div>
           ) : (
-            <div className="mb-3.5 sm:mb-4 min-h-[56px] sm:min-h-[80px] md:min-h-[105px] lg:min-h-[130px] flex items-end">
+            <div className="mb-3.5 sm:mb-4 min-h-[72px] sm:min-h-[96px] md:min-h-[128px] lg:min-h-[160px] flex items-end">
               <h1 className="line-clamp-2 max-w-[620px] font-sans text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
                 {title}
               </h1>
@@ -112,9 +114,9 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob }: SpotlightPro
             </>
           )}
 
-          {/* Layer 3: Synopsis in Inter body-md (16px, 1.4 line-height, text #D4D4D4) */}
+          {/* Layer 3: Full synopsis in Inter body-md (16px, 1.4 line-height, text #D4D4D4) — never clamped */}
           {asset?.synopsis && (
-            <p className="mt-3 line-clamp-3 max-w-[560px] font-sans text-body-md leading-[1.4] text-[#D4D4D4] font-normal drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+            <p className="mt-3 max-w-[560px] font-sans text-body-md leading-[1.4] text-[#D4D4D4] font-normal drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
               {asset.synopsis}
             </p>
           )}

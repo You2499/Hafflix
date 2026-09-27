@@ -1,0 +1,105 @@
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+export default defineSchema({
+  // 1. Published Movies (Synced from Backend Pipeline)
+  movies: defineTable({
+    assetId: v.string(),
+    title: v.string(),
+    synopsis: v.optional(v.string()),
+    releaseYear: v.optional(v.number()),
+    runtimeMin: v.optional(v.number()),
+    genres: v.array(v.string()),
+    posterUrl: v.optional(v.string()),
+    backdropUrl: v.optional(v.string()),
+    durationSeconds: v.number(),
+    qualityBadges: v.object({
+      resolution: v.optional(v.string()),
+      tierKey: v.optional(v.string()),
+      hdr: v.optional(v.string()),
+      dolbyVision: v.boolean(),
+      audioLabel: v.optional(v.string()),
+      audioChannels: v.optional(v.number()),
+      fps: v.optional(v.number()),
+      languages: v.array(v.string()),
+    }),
+    publishedAt: v.number(),
+  })
+    .index("by_assetId", ["assetId"])
+    .index("by_publishedAt", ["publishedAt"]),
+
+  // 2. Watchlist (User Bookmarks with Denormalized Metadata)
+  watchlist: defineTable({
+    userId: v.string(),
+    assetId: v.string(),
+    addedAt: v.number(),
+    movie: v.object({
+      title: v.string(),
+      posterUrl: v.optional(v.string()),
+      backdropUrl: v.optional(v.string()),
+      releaseYear: v.optional(v.number()),
+      runtimeMin: v.optional(v.number()),
+      synopsis: v.optional(v.string()),
+      genres: v.array(v.string()),
+    }),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_asset", ["userId", "assetId"])
+    .index("by_user_added", ["userId", "addedAt"]),
+
+  // 3. Continue Watching (Active Resumable Titles)
+  continue_watching: defineTable({
+    userId: v.string(),
+    assetId: v.string(),
+    position_seconds: v.number(),
+    duration_seconds: v.number(),
+    completed: v.boolean(),
+    updatedAt: v.number(),
+    movie: v.object({
+      title: v.string(),
+      posterUrl: v.optional(v.string()),
+      backdropUrl: v.optional(v.string()),
+      releaseYear: v.optional(v.number()),
+      runtimeMin: v.optional(v.number()),
+      synopsis: v.optional(v.string()),
+    }),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_asset", ["userId", "assetId"])
+    .index("by_updated_at", ["updatedAt"]),
+
+  // 4. Viewing History (Chronological Lifetime Audit Trail)
+  viewing_history: defineTable({
+    userId: v.string(),
+    assetId: v.string(),
+    watchedAt: v.number(),
+    position_seconds: v.number(),
+    duration_seconds: v.number(),
+    completed: v.boolean(),
+    sessionCount: v.number(),
+    qualityBadge: v.optional(v.string()),
+    movie: v.object({
+      title: v.string(),
+      posterUrl: v.optional(v.string()),
+      releaseYear: v.optional(v.number()),
+      runtimeMin: v.optional(v.number()),
+    }),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_watched", ["userId", "watchedAt"])
+    .index("by_user_asset", ["userId", "assetId"]),
+
+  // 5. Users & Credentials (Admin Provisioning & Viewer Settings)
+  users: defineTable({
+    username: v.string(),
+    passwordHash: v.string(), // Hex string of PBKDF2 derived key
+    salt: v.string(),         // Hex string of 256-bit cryptographic salt
+    iterations: v.number(),   // 100,000 iterations
+    role: v.union(v.literal("admin"), v.literal("viewer")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    active: v.boolean(),
+  })
+    .index("by_username", ["username"])
+    .index("by_role", ["role"]),
+});
