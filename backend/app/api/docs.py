@@ -7,12 +7,27 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 router = APIRouter(tags=["documentation"])
 
-# Resolve logo from frontend/public
-_LOGO_FILE = Path(__file__).resolve().parents[3] / "frontend" / "public" / "hafflix-logo.png"
+# Resolve static asset paths
+_BASE_DIR = Path(__file__).resolve().parents[3]
+_LOGO_FILE = _BASE_DIR / "frontend" / "public" / "hafflix-logo.png"
+_FAVICON_FILE = _BASE_DIR / "frontend" / "app" / "favicon.ico"
+_ICON_FILE = _BASE_DIR / "frontend" / "app" / "icon.png"
+
+# Encode assets as base64 data URIs for instant, zero-failure rendering
 if _LOGO_FILE.exists():
     _LOGO_B64 = f"data:image/png;base64,{base64.b64encode(_LOGO_FILE.read_bytes()).decode('ascii')}"
 else:
     _LOGO_B64 = "/hafflix-logo.png"
+
+if _FAVICON_FILE.exists():
+    _FAVICON_B64 = f"data:image/x-icon;base64,{base64.b64encode(_FAVICON_FILE.read_bytes()).decode('ascii')}"
+else:
+    _FAVICON_B64 = "/favicon.ico"
+
+if _ICON_FILE.exists():
+    _ICON_B64 = f"data:image/png;base64,{base64.b64encode(_ICON_FILE.read_bytes()).decode('ascii')}"
+else:
+    _ICON_B64 = "/hafflix-logo.png"
 
 DOCS_HTML = f"""<!DOCTYPE html>
 <html lang="en">
@@ -20,6 +35,11 @@ DOCS_HTML = f"""<!DOCTYPE html>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Hafflix API</title>
+  
+  <!-- Hafflix Official Favicon -->
+  <link rel="icon" type="image/x-icon" href="{_FAVICON_B64}" />
+  <link rel="icon" type="image/png" sizes="32x32" href="{_ICON_B64}" />
+  <link rel="apple-touch-icon" href="{_ICON_B64}" />
   
   <!-- Inter Google Font (Only Inter font everywhere) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -36,7 +56,6 @@ DOCS_HTML = f"""<!DOCTYPE html>
       --border-active: #333333;
       --brand-red: #E50914;
       --brand-red-hover: #F40612;
-      --status-green: #33D17A;
       --text-primary: #FFFFFF;
       --text-secondary: #A8A8A8;
       --text-muted: #666666;
@@ -62,8 +81,8 @@ DOCS_HTML = f"""<!DOCTYPE html>
       --scalar-sidebar-color-2: #A8A8A8;
       --scalar-sidebar-border-color: #1F1F1F;
       --refs-header-height: 0px !important;
-      --refs-sidebar-height: calc(100vh - 64px) !important;
-      --scalar-sidebar-height: calc(100vh - 64px) !important;
+      --refs-sidebar-height: 100% !important;
+      --scalar-sidebar-height: 100% !important;
     }}
 
     /* Global reset & typography enforcement: INTER ONLY EVERYWHERE */
@@ -77,33 +96,33 @@ DOCS_HTML = f"""<!DOCTYPE html>
     }}
 
     html, body {{
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100vh;
-      max-height: 100vh;
-      overflow: hidden; /* Prevent body scrolling so sidebar and content scroll cleanly */
-      background-color: var(--bg-canvas);
-      color: var(--text-primary);
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      overflow: hidden !important;
+      background-color: var(--bg-canvas) !important;
+      color: var(--text-primary) !important;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
     }}
 
     /* ----------------------------------------------------------------------- */
-    /* Hafflix Header (Matches Frontend /admin & CinemaHeader)                */
+    /* Hafflix Header (Clean, Matches Frontend /admin, Zero Pills)             */
     /* ----------------------------------------------------------------------- */
     .hafflix-header {{
-      position: sticky;
-      top: 0;
-      z-index: 50;
-      width: 100%;
-      height: 64px;
-      background-color: var(--bg-surface);
-      border-bottom: 1px solid var(--border-subtle);
-      display: flex;
-      align-items: center;
-      isolation: isolate;
-      flex-shrink: 0;
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      z-index: 50 !important;
+      width: 100% !important;
+      height: 64px !important;
+      background-color: var(--bg-surface) !important;
+      border-bottom: 1px solid var(--border-subtle) !important;
+      display: flex !important;
+      align-items: center !important;
+      isolation: isolate !important;
     }}
 
     .header-inner {{
@@ -111,7 +130,6 @@ DOCS_HTML = f"""<!DOCTYPE html>
       height: 100%;
       display: flex;
       align-items: center;
-      justify-content: space-between;
       padding: 0 24px;
     }}
 
@@ -145,44 +163,71 @@ DOCS_HTML = f"""<!DOCTYPE html>
     }}
 
     /* ----------------------------------------------------------------------- */
-    /* Layout & Sidebar Height Constraint (Fixes viewport overflow bug)        */
+    /* Absolute Viewport Layout: Eliminates All Bottom Cut-Offs & Blockers     */
     /* ----------------------------------------------------------------------- */
     #docs-viewport {{
-      width: 100%;
-      height: calc(100vh - 64px);
-      max-height: calc(100vh - 64px);
-      overflow: hidden;
-      position: relative;
+      position: fixed !important;
+      top: 64px !important;
+      bottom: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      overflow: hidden !important;
     }}
 
     .scalar-app,
-    .scalar-api-reference,
     .references-layout {{
-      height: calc(100vh - 64px) !important;
-      max-height: calc(100vh - 64px) !important;
+      position: absolute !important;
+      top: 0 !important;
+      bottom: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      height: 100% !important;
+      max-height: 100% !important;
       overflow: hidden !important;
     }}
 
     aside.t-doc__sidebar {{
-      height: calc(100vh - 64px) !important;
-      max-height: calc(100vh - 64px) !important;
+      height: 100% !important;
+      max-height: 100% !important;
       top: 0 !important;
-      overflow-y: auto !important;
-      padding-bottom: 32px !important;
+      display: flex !important;
+      flex-direction: column !important;
+      overflow: hidden !important;
       background-color: var(--bg-surface) !important;
       border-right: 1px solid var(--border-subtle) !important;
+      box-sizing: border-box !important;
     }}
 
-    .narrow-references-container,
-    .references-rendered {{
-      height: calc(100vh - 64px) !important;
-      max-height: calc(100vh - 64px) !important;
+    /* Sidebar list scrolls smoothly with ample bottom breathing room */
+    aside.t-doc__sidebar ul {{
+      flex: 1 1 0% !important;
+      min-height: 0 !important;
       overflow-y: auto !important;
+      padding-bottom: 80px !important;
+      box-sizing: border-box !important;
+    }}
+
+    /* Main documentation area scrolls cleanly from top to bottom */
+    .references-rendered,
+    .narrow-references-container {{
+      height: 100% !important;
+      max-height: 100% !important;
+      overflow-y: auto !important;
+      padding-bottom: 120px !important;
+      box-sizing: border-box !important;
     }}
 
     /* ----------------------------------------------------------------------- */
-    /* Complete Purge of Scalar AI, MCP, Developer Tools & Scalar Footer      */
+    /* Complete Removal of Client Libraries, OpenAPI 3.1.0, AI, and MCP        */
     /* ----------------------------------------------------------------------- */
+    /* Hide Client Libraries section */
+    .scalar-reference-intro-clients,
+    .client-libraries-heading,
+    .section-column:has(.scalar-reference-intro-clients),
+    .introduction-card:has(.scalar-reference-intro-clients) {{
+      display: none !important;
+    }}
+
     /* Hide Ask AI button in sidebar */
     aside.t-doc__sidebar > div:first-child button:last-of-type,
     button:has-text("Ask AI"),
@@ -217,7 +262,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
   </style>
 </head>
 <body>
-  <!-- Hafflix Official Header -->
+  <!-- Hafflix Clean Header -->
   <header class="hafflix-header">
     <div class="header-inner">
       <div class="header-left">
@@ -234,7 +279,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
     <script
       id="api-reference"
       data-url="/openapi.json"
-      data-configuration='{{"theme":"none","darkMode":true,"showSidebar":true,"hideDownloadButton":true,"hideTestRequestButton":false,"searchHotKey":"k","metaData":{{"title":"Hafflix API"}}}}'
+      data-configuration='{{"theme":"none","darkMode":true,"showSidebar":true,"hideDownloadButton":true,"hideTestRequestButton":false,"hideClientButton":true,"searchHotKey":"k","metaData":{{"title":"Hafflix API"}}}}'
       src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
   </div>
 
@@ -253,6 +298,19 @@ DOCS_HTML = f"""<!DOCTYPE html>
           }}
         }});
 
+        // Remove Client Libraries card
+        document.querySelectorAll(".scalar-reference-intro-clients, .client-libraries-heading, [class*='scalar-reference-intro-clients']").forEach(el => {{
+          const col = el.closest(".section-column") || el.closest(".introduction-card") || el;
+          col.remove();
+        }});
+
+        // Remove OpenAPI 3.1.0 text & badge
+        document.querySelectorAll(".badge, span, div").forEach(el => {{
+          if ((el.textContent || "").trim() === "OpenAPI 3.1.0") {{
+            el.remove();
+          }}
+        }});
+
         // Purge any scalar.com footer links
         document.querySelectorAll("a[href*='scalar.com']").forEach(a => {{
           const parent = a.closest(".darklight-reference") || a.parentElement;
@@ -264,7 +322,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
       purge();
       const obs = new MutationObserver(purge);
       obs.observe(document.documentElement, {{ childList: true, subtree: true }});
-      setInterval(purge, 500);
+      setInterval(purge, 400);
       window.addEventListener("DOMContentLoaded", purge);
       window.addEventListener("load", purge);
     }})();
@@ -280,7 +338,15 @@ async def get_docs() -> HTMLResponse:
     return HTMLResponse(content=DOCS_HTML)
 
 
-@router.get("/hafflix-logo.png", include_in_schema=False)
+@router.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+async def get_favicon():
+    """Serve official Hafflix favicon."""
+    if _FAVICON_FILE.exists():
+        return FileResponse(_FAVICON_FILE, media_type="image/x-icon")
+    return Response(status_code=404)
+
+
+@router.api_route("/hafflix-logo.png", methods=["GET", "HEAD"], include_in_schema=False)
 async def get_logo():
     """Serve official Hafflix logo for documentation and branding."""
     if _LOGO_FILE.exists():
