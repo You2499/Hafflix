@@ -70,7 +70,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob }: SpotlightPro
 
           {/* Layer 3: Title Treatment SVG/PNG or Inter Display-XL Headline */}
           {treatmentUrl && !treatmentFailed ? (
-            <div className="mb-3.5 sm:mb-4 h-[72px] sm:h-[96px] md:h-[128px] lg:h-[160px] max-w-[260px] sm:max-w-[360px] md:max-w-[440px] lg:max-w-[480px] flex items-end overflow-hidden drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
+            <div className="mb-3.5 sm:mb-4 h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] max-w-[220px] sm:max-w-[360px] md:max-w-[440px] lg:max-w-[480px] flex items-end overflow-hidden drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={treatmentUrl}
@@ -78,11 +78,11 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob }: SpotlightPro
                 draggable={false}
                 decoding="async"
                 onError={() => setTreatmentFailed(true)}
-                className="max-h-[72px] sm:max-h-[96px] md:max-h-[128px] lg:max-h-[160px] w-auto max-w-full object-contain object-left"
+                className="max-h-[56px] sm:max-h-[96px] md:max-h-[128px] lg:max-h-[160px] w-auto max-w-full object-contain object-left"
               />
             </div>
           ) : (
-            <div className="mb-3.5 sm:mb-4 min-h-[72px] sm:min-h-[96px] md:min-h-[128px] lg:min-h-[160px] flex items-end">
+            <div className="mb-3.5 sm:mb-4 min-h-[56px] sm:min-h-[96px] md:min-h-[128px] lg:min-h-[160px] flex items-end">
               <h1 className="line-clamp-2 max-w-[620px] font-sans text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
                 {title}
               </h1>
@@ -114,9 +114,9 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob }: SpotlightPro
             </>
           )}
 
-          {/* Layer 3: Full synopsis in Inter body-md (16px, 1.4 line-height, text #D4D4D4) — never clamped */}
+          {/* Layer 3: Full synopsis — 14px on mobile, body-md from sm up. Never clamped. */}
           {asset?.synopsis && (
-            <p className="mt-3 max-w-[560px] font-sans text-body-md leading-[1.4] text-[#D4D4D4] font-normal drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+            <p className="mt-3 max-w-[560px] font-sans text-sm sm:text-body-md leading-[1.4] text-[#D4D4D4] font-normal drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
               {asset.synopsis}
             </p>
           )}

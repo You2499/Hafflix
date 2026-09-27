@@ -17,6 +17,7 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ProfileAvatar } from "@/components/auth/ProfileAvatar";
+import { friendlyAuthError } from "@/components/auth";
 import { CustomTextInput } from "../primitives/CustomTextInput";
 import { CustomPasswordInput } from "../primitives/CustomPasswordInput";
 import { PasswordStrengthMeter } from "../primitives/PasswordStrengthMeter";
@@ -85,7 +86,7 @@ export function UsersManager() {
       setConfirmPassword("");
       setShowCreateModal(false);
     } catch (err: unknown) {
-      setCreateError(err instanceof Error ? err.message : "Failed to create user");
+      setCreateError(friendlyAuthError(err, "Failed to create user"));
     } finally {
       setCreateLoading(false);
     }
@@ -114,7 +115,7 @@ export function UsersManager() {
         setResetSuccess(null);
       }, 1200);
     } catch (err: unknown) {
-      setResetError(err instanceof Error ? err.message : "Failed to reset password");
+      setResetError(friendlyAuthError(err, "Failed to reset password"));
     } finally {
       setResetLoading(false);
     }

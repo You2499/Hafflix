@@ -6,7 +6,6 @@ interface ProfileAvatarProps {
   name: string;
   size?: "sm" | "md" | "lg" | "xl";
   className?: string;
-  hoverBorder?: boolean;
 }
 
 // Vibrant background color palettes matching Netflix's iconic profile avatars
@@ -30,7 +29,7 @@ function hashName(name: string): number {
 
 export function getAvatarInitial(name: string): string {
   const trimmed = name.trim() || name;
-  return trimmed.charAt(0).toUpperCase() || "?";
+  return trimmed.substring(0, 2).toUpperCase() || "?";
 }
 
 export function getAvatarPalette(name: string): { gradient: string; text: string } {
@@ -42,7 +41,6 @@ export function ProfileAvatar({
   name,
   size = "md",
   className = "",
-  hoverBorder = false,
 }: ProfileAvatarProps) {
   const initial = getAvatarInitial(name);
   const palette = getAvatarPalette(name);
@@ -50,17 +48,13 @@ export function ProfileAvatar({
   const sizeClasses = {
     sm: "w-8 h-8 rounded-[4px] text-xs",
     md: "w-12 h-12 rounded-[6px] text-base",
-    lg: "w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 lg:w-44 lg:h-44 rounded-md text-3xl sm:text-4xl",
+    lg: "w-24 h-24 sm:w-28 sm:h-28 md:w-28 md:h-28 lg:w-32 lg:h-32 rounded-md text-2xl sm:text-3xl",
     xl: "w-36 h-36 sm:w-44 sm:h-44 md:w-48 md:h-48 rounded-md text-5xl",
   };
 
-  const borderClass = hoverBorder
-    ? "border-2 border-transparent group-hover:border-[#444] group-hover:scale-105 transition-all duration-200 ease-out"
-    : "border border-[#262626]";
-
   return (
     <div
-      className={`relative aspect-square shrink-0 overflow-hidden flex items-center justify-center font-bold tracking-tight select-none shadow-md ${sizeClasses[size]} ${borderClass} ${className}`}
+      className={`relative aspect-square shrink-0 overflow-hidden flex items-center justify-center font-bold tracking-tight select-none shadow-md ${sizeClasses[size]} border border-[#262626] ${className}`}
       style={{
         background: palette.gradient,
         color: palette.text,

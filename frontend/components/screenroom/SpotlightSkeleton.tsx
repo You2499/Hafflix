@@ -34,7 +34,7 @@ export function SpotlightSkeleton() {
       >
         <div className="w-full max-w-[620px] lg:max-w-[700px] space-y-4">
           {/* Title treatment / headline placeholder */}
-          <div className="h-[72px] sm:h-[96px] md:h-[128px] lg:h-[160px] w-3/4 max-w-[420px] rounded-md bg-[#1C1C1C]" />
+          <div className="h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] w-3/4 max-w-[420px] rounded-md bg-[#1C1C1C]" />
 
           {/* Metadata line placeholder */}
           <div className="h-4 w-1/2 max-w-[260px] rounded bg-[#1C1C1C]" />

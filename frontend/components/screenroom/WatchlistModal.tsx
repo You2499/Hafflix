@@ -57,9 +57,12 @@ export function WatchlistModal({
       labelledBy="watchlist-dialog-title"
       width="xl"
       onClose={onClose}
-      className="h-[76vh] max-h-[88vh] flex flex-col p-0 overflow-hidden"
+      className="h-[76vh] max-h-[88vh] p-0 overflow-hidden"
     >
-      {/* Header — identical geometry to Viewing History */}
+      {/* Flex layout lives on this inner wrapper — never on the <dialog>
+          itself, or the closed dialog would paint inline (UA stylesheet
+          hides dialog:not([open]) only when author display is untouched). */}
+      <div className="flex h-full min-h-0 flex-col">
       {/* Header — layered title block, no divider lines (PublishedModal language) */}
       <div className="flex items-center justify-between px-6 py-5 sm:px-8">
         <div className="flex items-center gap-3">
@@ -185,6 +188,7 @@ export function WatchlistModal({
             })}
           </div>
         )}
+      </div>
       </div>
     </DialogShell>
   );

@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+#
+# ./rebuild — rebuild + redeploy the PUBLIC frontend (port 3001) WITHOUT
+# restarting anything else (backend :8000, worker, dev :3000, cloudflared
+# tunnel, dashboard all untouched, so the Cloudflare link never changes).
+#
+# Safety design (the dashboard tails logs by byte offset and watches the
+# tunnel log, so both must stay append-only and healthy throughout):
+#   1. Builds into a STAGING dir (.next-prod-next) — the live server keeps
+#      serving untouched files, zero error spam while compiling.
+#   2. Atomically swaps staging -> live, restarts ONLY the :3001 listener
+#      (resolved by port, never by stale PID).
+#   3. Health-gates the new server; on ANY failure it rolls back to the
+#      previous build and restarts that instead, then exits non-zero.
+#   4. Verifies the tunnel process + public URL are unchanged at the end.
+#
+set -Eeuo pipefail
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FRONTEND_DIR="$ROOT_DIR/frontend"
+LOG_DIR="$ROOT_DIR/backend/cinema/logs"
+BACKEND_ORIGIN="${BACKEND_ORIGIN:-http://127.0.0.1:8000}"
+PUBLIC_PORT=3001
+LIVE_DIR="$FRONTEND_DIR/.next-prod"
+STAGE_DIR="$FRONTEND_DIR/.next-prod-next"
+PREV_DIR="$FRONTEND_DIR/.next-prod-prev"
+NEXT_BIN="$FRONTEND_DIR/node_modules/.bin/next"
+
+log() { printf 'rebuild: %s\n' "$*"; }
+fail() { printf 'rebuild: %s\n' "$*" >&2; exit 1; }
+
+[[ -x "$NEXT_BIN" ]] || fail "frontend dependencies not found. Run: cd frontend && npm install"
+
+port_pids() { lsof -ti:"$PUBLIC_PORT" 2>/dev/null || true; }
+
+wait_for_port() { # $1 = want: "free" | "busy", $2 = timeout seconds
+  local want="$1" timeout="$2" i=0
+  while (( i < timeout )); do
+    if [[ -z "$(port_pids)" ]]; then [[ "$want" == "free" ]] && return 0
+    else [[ "$want" == "busy" ]] && return 0; fi
+    sleep 1; (( i++ )) || true
+  done
+  return 1
+}
+
+launch_3001() {
+  (
+    cd "$FRONTEND_DIR"
+    # Detached + append-only log: survives shell/dashboard detach, and the
+    # dashboard's byte-offset log tailing never sees a truncation.
+    nohup env \
+      BACKEND_ORIGIN="$BACKEND_ORIGIN" \
+      NEXT_DIST_DIR=".next-prod" \
+      "$NEXT_BIN" start \
+      --hostname "::" \
+      --port "$PUBLIC_PORT" \
+      >>"$LOG_DIR/public-frontend.log" 2>&1 &
+    disown || true
+  )
+}
+
+tunnel_url() {
+  grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$LOG_DIR/cloudflare.log" 2>/dev/null | tail -n 1 || true
+}
+
+rollback() {
+  log "health gate failed — rolling back to previous build"
+  local pids
+  pids="$(port_pids)"
+  [[ -n "$pids" ]] && kill -TERM $pids 2>/dev/null || true
+  wait_for_port free 30 || true
+  if [[ -d "$PREV_DIR" ]]; then
+    rm -rf "$LIVE_DIR"
+    mv "$PREV_DIR" "$LIVE_DIR"
+  fi
+  launch_3001
+}
+
+# --- 0. Preconditions -------------------------------------------------------
+CLOUDFLARED_PID="$(pgrep -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:${PUBLIC_PORT}" || true)"
+[[ -n "$CLOUDFLARED_PID" ]] || fail "cloudflared tunnel for :${PUBLIC_PORT} is not running — refusing to strand the public link"
+URL_BEFORE="$(tunnel_url)"
+log "tunnel pid ${CLOUDFLARED_PID} alive, public url ${URL_BEFORE:-unknown}"
+
+# --- 1. Staging build (live server untouched) --------------------------------
+log "building production bundle into staging dir (live :3001 unaffected)…"
+rm -rf "$STAGE_DIR"
+(
+  cd "$FRONTEND_DIR"
+  BACKEND_ORIGIN="$BACKEND_ORIGIN" NEXT_DIST_DIR=".next-prod-next" npm run build
+) >>"$LOG_DIR/public-frontend-build.log" 2>&1 || fail "staging build failed — live server untouched, see backend/cinema/logs/public-frontend-build.log"
+log "staging build OK"
+
+# --- 2. Atomic swap + restart only :3001 ------------------------------------
+log "swapping staging -> live and restarting :3001 only…"
+rm -rf "$PREV_DIR"
+if [[ -d "$LIVE_DIR" ]]; then
+  mv "$LIVE_DIR" "$PREV_DIR"
+fi
+mv "$STAGE_DIR" "$LIVE_DIR"
+OLD_PIDS="$(port_pids)"
+if [[ -n "$OLD_PIDS" ]]; then
+  kill -TERM $OLD_PIDS 2>/dev/null || true
+  wait_for_port free 30 || fail "port ${PUBLIC_PORT} did not free up (pid: $(port_pids)) — aborted, previous build preserved at .next-prod-prev"
+fi
+launch_3001
+
+# --- 3. Health gate (rollback on failure) -----------------------------------
+log "waiting for new :3001 to answer…"
+READY=0
+for _ in $(seq 1 60); do
+  if [[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PUBLIC_PORT}/" 2>/dev/null)" == "200" ]]; then
+    READY=1
+    break
+  fi
+  sleep 1
+done
+if (( READY == 0 )); then
+  rollback
+  fail "new :3001 never became healthy — rolled back to previous build"
+fi
+rm -rf "$PREV_DIR"
+
+# --- 4. Tunnel + neighbor verification --------------------------------------
+sleep 2
+CLOUDFLARED_AFTER="$(pgrep -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:${PUBLIC_PORT}" || true)"
+[[ -n "$CLOUDFLARED_AFTER" ]] || fail "cloudflared tunnel process vanished during rebuild!"
+URL_AFTER="$(tunnel_url)"
+if [[ -n "$URL_BEFORE" && -n "$URL_AFTER" && "$URL_BEFORE" != "$URL_AFTER" ]]; then
+  fail "public URL changed (${URL_BEFORE} -> ${URL_AFTER}) — investigate before sharing links"
+fi
+for probe in "http://127.0.0.1:3000/" "http://127.0.0.1:8000/api/v3/library"; do
+  curl -s -o /dev/null --max-time 10 "$probe" || log "warning: neighbor probe failed (left untouched): $probe"
+done
+log "done — :3001 serving fresh build, tunnel ${URL_AFTER:-unknown} unchanged, neighbors untouched"

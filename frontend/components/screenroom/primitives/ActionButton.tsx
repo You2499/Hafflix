@@ -40,10 +40,12 @@ interface ActionButtonProps {
 
 function classes(variant: ActionVariant, size: ActionSize, pressed: boolean | undefined, fullWidth: boolean): string {
   const base = "sr-focusable inline-flex items-center justify-center gap-2 rounded-md transition-colors duration-150 ease-out";
+  // Type scales down one notch below sm so hero/modal CTAs stay composed
+  // on phones; desktop geometry is untouched. Heights stay tappable.
   const sizing =
     size === "lg"
-      ? "h-12 px-7 font-sans text-base font-semibold"
-      : "h-10 px-4 font-sans text-[13px] font-semibold";
+      ? "h-11 px-6 font-sans text-sm font-semibold sm:h-12 sm:px-7 sm:text-base"
+      : "h-10 px-4 font-sans text-xs font-semibold sm:text-[13px]";
   const width = fullWidth ? " w-full" : "";
   switch (variant) {
     case "play":

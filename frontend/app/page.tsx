@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { Masthead } from "@/components/screenroom/Masthead";
 import { Spotlight } from "@/components/screenroom/Spotlight";
 import { SpotlightSkeleton } from "@/components/screenroom/SpotlightSkeleton";
@@ -27,8 +28,10 @@ import { readTitleIdFromUrl, writeTitleIdToUrl } from "@/lib/title-dialog-url";
 import type { CatalogSort } from "@/lib/catalog-selectors";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 
-function friendlyError(message: string): { title: string; body: string } {
-  if (/processing/i.test(message)) {
+// App easing — matches the auth motion language (opacity-only entrances).
+const EASE: [number, number, number, number] = [0, 0, 0.2, 1];
+
+function friendlyError(message: string): { title: string; body: string } {  if (/processing/i.test(message)) {
     return { title: "Not ready yet", body: "This title is still being prepared." };
   }
   if (/HTTP 4\d\d/.test(message)) {
@@ -62,9 +65,28 @@ export default function HafflixPage() {
   const [failureOpen, setFailureOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; action?: { label: string; onPress: () => void } } | null>(null);
 
-  const { items: continueItems, remove: removeContinue, reload: reloadContinue } =
+  const { items: continueItems, isLoading: continueLoading, remove: removeContinue, reload: reloadContinue } =
     useContinueWatching(!isLoading);
   const assetsById = useMemo(() => new Map(library.map((a) => [a.id, a])), [library]);
+
+  // Rails paint atomically: genre rows hold their skeletons until Convex
+  // continue-watching has ALSO resolved, so the resume rail can never pop
+  // in late and shove content down. A grace timeout guarantees a Convex
+  // stall degrades to "no resume rail" instead of wedging on skeletons.
+  const [convexSettled, setConvexSettled] = useState(false);
+  useEffect(() => {
+    if (isLoading) {
+      setConvexSettled(false);
+      return;
+    }
+    if (!continueLoading) {
+      setConvexSettled(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setConvexSettled(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [isLoading, continueLoading]);
+  const railsReady = !isLoading && convexSettled;
 
   const catalog = useCatalog(library, processing, continueItems, search, sort);
 
@@ -221,6 +243,16 @@ export default function HafflixPage() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
+      {/* Content fades in exactly once on mount — never remounts, so data
+          arriving later swaps skeleton to content in place with zero
+          opacity restarts. Rails still paint atomically via railsReady
+          below. Overlays (modals, toast) live outside so data refreshes
+          never remount them. */}
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.3, ease: EASE }}
+      >
       {isLoading && !catalog.heroPick && !catalog.processingHero ? (
         <SpotlightSkeleton />
       ) : showHero ? (
@@ -265,7 +297,7 @@ export default function HafflixPage() {
 
           <GenreRails
             rows={catalog.genreRows}
-            isLoading={isLoading}
+            isLoading={!railsReady}
             onOpenDetails={openDetails}
             onPlay={handlePlay}
             playingId={measuringId}
@@ -342,6 +374,7 @@ export default function HafflixPage() {
           )}
         </>
       )}
+      </motion.div>
 
       <PublishedModal
         asset={selectedAsset}

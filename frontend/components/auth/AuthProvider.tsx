@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, Fragment, ReactNode } from "react";
+import { AnimatePresence, MotionConfig } from "framer-motion";
 import { usePathname } from "next/navigation";
 import { ProfileSelector } from "./ProfileSelector";
 import { AuthLoadingScreen } from "./AuthLoadingScreen";
@@ -107,14 +108,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  // If no session on main viewer interface, show profile selector
-  if (!session) {
-    return <ProfileSelector onLogin={handleLogin} />;
-  }
-
+  // Auth <-> app handoff: overlapped crossfade, not a sequential wait.
+  // The auth screen is fixed-position, so the app mounts (and starts
+  // fetching) underneath while auth fades out above it — no dead beat,
+  // ~250ms earlier data fetch, zero layout interplay. Motion is scoped to
+  // this auth boundary only — MotionConfig also honors reduced-motion.
   return (
     <AuthContext value={{ session, logout, isAdmin }}>
-      {children}
+      <MotionConfig reducedMotion="user">
+        <AnimatePresence>
+          {!session ? (
+            <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
+          ) : (
+            <Fragment key="auth-app">{children}</Fragment>
+          )}
+        </AnimatePresence>
+      </MotionConfig>
     </AuthContext>
   );
 }

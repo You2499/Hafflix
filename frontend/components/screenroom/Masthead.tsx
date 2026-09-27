@@ -40,6 +40,10 @@ export function Masthead({
   const { session, logout } = useAuth();
   const users = useQuery(api.users.list);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Mobile (<sm): the search field collapses to an icon per the responsive
+  // spec and expands into a full-width row on tap — the bar itself never
+  // scrolls horizontally.
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const username = session?.username ?? "";
   const avatarPalette = getAvatarPalette(username || "?");
@@ -78,7 +82,13 @@ export function Masthead({
 
       if (e.key === "/") {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        if (window.matchMedia("(max-width: 639px)").matches) {
+          // Icon-collapsed search on mobile: expand the full-width row
+          // (its input autofocuses on mount) instead of focusing nothing.
+          setMobileSearchOpen(true);
+        } else {
+          searchInputRef.current?.focus();
+        }
       } else if ((e.key === "w" || e.key === "W") && onOpenWatchlist) {
         e.preventDefault();
         onOpenWatchlist();
@@ -105,14 +115,14 @@ export function Masthead({
 
   return (
     <header
-      className={`sticky top-0 z-40 h-16 w-full -mb-16 transition-all duration-300 ${
-        scrolled
+      className={`sticky top-0 z-40 w-full -mb-16 transition-all duration-300 ${
+        scrolled || mobileSearchOpen
           ? "bg-[#0A0A0A]/90 shadow-[0_4px_24px_rgba(0,0,0,0.7)] backdrop-blur-md"
           : "bg-gradient-to-b from-black/85 via-black/35 to-transparent"
       }`}
       style={{ isolation: "isolate" }}
     >
-      <div className="flex h-full w-full items-center justify-between gap-4 px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14">
+      <div className="flex h-16 w-full items-center justify-between gap-3 px-5 sm:gap-4 sm:px-8 md:px-10 lg:px-12 xl:px-14">
         {/* Brand Logo */}
         <Link
           href="/"
@@ -162,8 +172,8 @@ export function Masthead({
             <History className="h-4 w-4" />
           </button>
 
-          {/* 3. Search Box */}
-          <div className="relative flex items-center w-40 sm:w-60 md:w-72 lg:w-80">
+          {/* 3. Search Box (sm+: inline pill · mobile: icon that expands below) */}
+          <div className="relative hidden items-center sm:flex md:w-72 lg:w-80 sm:w-60">
             <Search
               className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#8E8E8E]"
               aria-hidden="true"
@@ -183,7 +193,7 @@ export function Masthead({
                 }
               }}
               placeholder="Search titles..."
-              className="h-9 sm:h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-9 sm:pl-10 pr-9 sm:pr-10 font-sans text-xs sm:text-sm text-white placeholder:text-[#8E8E8E] transition-all duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
+              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-sm text-white placeholder:text-[#8E8E8E] transition-all duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
             />
             {searchQuery ? (
               <button
@@ -193,19 +203,31 @@ export function Masthead({
                   onSearchChange("");
                   searchInputRef.current?.focus();
                 }}
-                className="absolute right-2.5 sm:right-3 flex h-5 w-5 items-center justify-center rounded-full text-[#8E8E8E] outline-none hover:text-white"
+                className="absolute right-3 flex h-5 w-5 items-center justify-center rounded-full text-[#8E8E8E] outline-none hover:text-white"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             ) : (
               <kbd
                 aria-hidden="true"
-                className="tnum pointer-events-none absolute right-3 hidden sm:flex h-4 w-4 items-center justify-center rounded border border-[#3A3A3A] bg-[#242424] font-mono text-[10px] text-[#8E8E8E]"
+                className="tnum pointer-events-none absolute right-3 flex h-4 w-4 items-center justify-center rounded border border-[#3A3A3A] bg-[#242424] font-mono text-[10px] text-[#8E8E8E]"
               >
                 /
               </kbd>
             )}
           </div>
+
+          {/* 3b. Mobile search icon (expands to full-width row below) */}
+          <button
+            type="button"
+            onClick={() => setMobileSearchOpen((open) => !open)}
+            aria-label="Search titles"
+            aria-expanded={mobileSearchOpen}
+            title="Search"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:border-[#444] hover:bg-[#1C1C1C] hover:text-white focus-visible:border-[#444] focus-visible:bg-[#1C1C1C] focus-visible:text-white sm:hidden"
+          >
+            <Search className="h-4 w-4" />
+          </button>
 
           {/* 4. Profile avatar + account popover */}
           <div className="relative">
@@ -255,10 +277,8 @@ export function Masthead({
                     </div>
                   </div>
 
-                  <div className="h-px bg-[#1E1E1E]" />
-
                   {/* Menu actions */}
-                  <div className="p-2">
+                  <div className="px-2 pb-2 pt-1">
                     <button
                       type="button"
                       role="menuitem"
@@ -290,6 +310,44 @@ export function Masthead({
           </div>
         </div>
       </div>
+      {/* Mobile full-width search row (icon-toggled, autofocused) */}
+      {mobileSearchOpen && (
+        <div className="px-5 pb-3 sm:hidden">
+          <div className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#8E8E8E]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              role="searchbox"
+              aria-label="Search titles"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  if (searchQuery) onSearchChange("");
+                  else setMobileSearchOpen(false);
+                }
+              }}
+              placeholder="Search titles..."
+              autoFocus
+              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-sm text-white placeholder:text-[#8E8E8E] transition-all duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
+            />
+            <button
+              type="button"
+              aria-label={searchQuery ? "Reset query" : "Close search"}
+              onClick={() => {
+                if (searchQuery) onSearchChange("");
+                else setMobileSearchOpen(false);
+              }}
+              className="absolute right-3 flex h-5 w-5 items-center justify-center rounded-full text-[#8E8E8E] outline-none hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

@@ -1,37 +1,60 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useQuery, useMutation } from "convex/react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useQuery, useMutation, useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { CustomPasswordInput } from "@/components/primitives/CustomPasswordInput";
 import { ProfileAvatar } from "./ProfileAvatar";
 import { AuthLoadingScreen } from "./AuthLoadingScreen";
+import { friendlyAuthError } from "./authErrors";
 
 interface ProfileSelectorProps {
   onLogin: (session: { userId: string; username: string; role: string }) => void;
 }
 
+/**
+ * Auth page motion language — deliberately restrained to match the app:
+ * opacity + small vertical drifts only, single expo-out-ish easing.
+ * No springs, no scale/zoom, no rotation, no pulse, no gradients.
+ */
+const EASE: [number, number, number, number] = [0, 0, 0.2, 1];
+
+// Stagger is computed per index (plain initial/animate objects) rather than
+// declarative variants — identical curve, deterministic ordering.
+const STAGGER_STEP = 0.07;
+const STAGGER_BASE_DELAY = 0.1;
+
 export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
   const users = useQuery(api.users.list);
   const loginMutation = useMutation(api.users.login);
+  const convex = useConvex();
 
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
   const [password, setPassword] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isWarming, setIsWarming] = useState(false);
   const [error, setError] = useState("");
+
+  // The staggered entrance plays exactly once — the first time the grid
+  // mounts. Every return from the password view instead uses the descend
+  // language below. Deliberately a ref, not state: flipping `initial`
+  // through a re-render mid-entrance settles animations instantly, which
+  // is exactly the died-on-arrival bug this replaces.
+  const gridAnimated = useRef(false);
 
   // Keyboard navigation: Escape cancels selection
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && selectedUser) {
+      if (e.key === "Escape" && selectedUser && !isWarming) {
         handleBack();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedUser]);
+  }, [selectedUser, isWarming]);
 
   const handleBack = () => {
     setSelectedUser(null);
@@ -55,6 +78,23 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
       });
 
       if (result.success) {
+        // Pre-warm the continue-watching rail through the shared Convex
+        // client before entering the app: the result lands in the query
+        // cache, so the rail renders from cache on mount instead of
+        // popping in late and shoving the rails below it. Bounded and
+        // non-blocking — login always proceeds.
+        setIsWarming(true);
+        try {
+          await Promise.race([
+            convex.query(api.continueWatching.list, { userId: result.userId }),
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error("warm timeout")), 2500),
+            ),
+          ]);
+        } catch {
+          // Proceed regardless — the app covers misses with skeletons.
+        }
+        setIsWarming(false);
         onLogin({
           userId: result.userId,
           username: selectedUser.username,
@@ -64,137 +104,222 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
         setError("Invalid password");
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to sign in. Please try again.";
-      setError(message);
+      setError(friendlyAuthError(err, "Failed to sign in. Please try again."));
     } finally {
       setIsLoggingIn(false);
     }
   };
 
-  // Dedicated cinema loading screen while queries load
-  if (users === undefined) {
-    return <AuthLoadingScreen />;
-  }
-
-  const activeUsers = users.filter((u: { active: boolean }) => u.active);
+  // Profiles come from a live Convex subscription (useQuery) — when an
+  // admin adds a user, it appears here instantly with no refresh.
+  // Alphabetical so the grid order is stable everywhere.
+  const activeUsers = (users ?? [])
+    .filter((u: { active: boolean }) => u.active)
+    .sort((a, b) =>
+      a.username.localeCompare(b.username, undefined, { sensitivity: "base" }),
+    );
 
   return (
-    <main className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0A0A0A] overflow-hidden text-white font-sans select-none selection:bg-[#E60023] selection:text-white">
-      {/* Top Left Hafflix Logo */}
-      <div className="absolute top-8 left-8 sm:top-10 sm:left-14">
+    <motion.main
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.25, ease: EASE }}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
+      style={{
+        background: [
+          "radial-gradient(130% 100% at 50% 0%, rgba(230, 0, 35, 0.20) 0%, rgba(230, 0, 35, 0.05) 42%, transparent 66%)",
+          "radial-gradient(120% 90% at 50% 112%, rgba(230, 0, 35, 0.10) 0%, transparent 55%)",
+          "#0A0A0A",
+        ].join(","),
+      }}
+    >
+      {/* Hafflix lockup — identical bar geometry to the main Masthead (h-16, same gutters, h-6 mark) */}
+      <div className="absolute top-0 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14">
         <Image
           src="/hafflix-logo.png"
           alt="Hafflix"
           width={640}
           height={181}
           priority
-          className="h-7 sm:h-9 w-auto object-contain"
+          className="h-6 w-auto object-contain"
         />
       </div>
 
       <div className="w-full max-w-5xl px-6 flex flex-col items-center">
-        {!selectedUser ? (
-          /* Profile Selection Grid */
-          <div className="flex flex-col items-center w-full animate-in fade-in zoom-in-95 duration-200">
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-medium tracking-tight text-white mb-10 sm:mb-12">
-              Who&apos;s watching?
-            </h1>
-
-            {activeUsers.length === 0 ? (
-              <div className="text-center text-[#8E8E8E] flex flex-col items-center gap-3 py-8">
-                <p className="text-lg font-medium text-white">No profiles available</p>
-                <p className="text-sm max-w-sm text-[#A3A3A3]">
-                  Ask an administrator to create your account, or open the Admin Console to set up users.
-                </p>
-                <Link
-                  href="/admin?tab=users"
-                  className="mt-3 inline-flex items-center gap-2 rounded-md bg-[#E60023] px-5 py-2.5 text-xs font-semibold text-white shadow-lg transition-all duration-150 outline-none hover:bg-[#CC001F] focus-visible:bg-[#CC001F]"
-                >
-                  Create Profiles in Admin Console
-                </Link>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-8 md:gap-10">
-                {activeUsers.map((user) => (
-                  <button
-                    key={user._id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedUser(user);
-                      setPassword("");
-                      setError("");
-                    }}
-                    className="group flex flex-col items-center gap-3 sm:gap-4 transition-transform duration-200 ease-out rounded-md outline-none"
-                  >
-                    <ProfileAvatar
-                      name={user.username}
-                      size="lg"
-                      hoverBorder
-                    />
-                    <span className="font-sans text-sm sm:text-base md:text-lg text-[#808080] group-hover:text-white transition-colors duration-200 capitalize font-normal text-center truncate max-w-[120px] sm:max-w-[160px]">
-                      {user.username}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
-          /* Password Authentication Modal/Card */
-          <div className="flex flex-col items-center w-full max-w-sm animate-in fade-in zoom-in-95 duration-200">
-            <div className="mb-6 flex flex-col items-center">
-              <ProfileAvatar
-                name={selectedUser.username}
-                size="xl"
-                className="shadow-[0_16px_40px_rgba(0,0,0,0.85)]"
-              />
-              <h2 className="text-2xl font-semibold text-white mt-4 capitalize">
-                {selectedUser.username}
-              </h2>
-              <p className="text-xs text-[#8E8E8E] mt-1">Enter your password to start watching</p>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleLogin();
-              }}
-              className="w-full flex flex-col gap-4"
+        {/* Loader, grid and password crossfade through one presence boundary,
+            so the loading mark hands off to the staggered grid instead of
+            hard-cutting into it. Grid/password overlap (popLayout); the
+            loader exits first (wait) so its mark never collides. */}
+        <AnimatePresence mode="wait">
+          {users === undefined ? (
+            <motion.div
+              key="auth-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, transition: { duration: 0.18, ease: EASE } }}
+              transition={{ duration: 0.2, ease: EASE }}
+              className="flex flex-col items-center py-10"
             >
-              <CustomPasswordInput
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
-                disabled={isLoggingIn}
-                autoFocus
-              />
+              <AuthLoadingScreen bare />
+            </motion.div>
+          ) : (
+            <AnimatePresence mode="popLayout" key="views">
+              {!selectedUser ? (
+              /* Profile Selection Grid */
+            <motion.div
+              key="grid"
+              initial={
+                gridAnimated.current ? { opacity: 0, y: -14 } : { opacity: 0 }
+              }
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8, transition: { duration: 0.16, ease: EASE } }}
+              transition={{ duration: 0.25, ease: EASE }}
+              onAnimationComplete={() => {
+                gridAnimated.current = true;
+              }}
+              className="flex flex-col items-center w-full"
+            >
+              <motion.h1
+                initial={
+                  gridAnimated.current ? { opacity: 0, y: -14 } : { opacity: 0, y: 12 }
+                }
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, ease: EASE, delay: gridAnimated.current ? 0.04 : 0.05 }}
+                className="text-2xl sm:text-3xl md:text-4xl font-semibold tracking-tight text-white mb-8 sm:mb-10"
+              >
+                Who&apos;s watching?
+              </motion.h1>
 
-              {error && (
-                <div className="text-[#FF4D6D] text-xs text-center font-medium bg-[#E60023]/10 py-2.5 px-3 rounded-lg border border-[#E60023]/25">
-                  {error}
+              {activeUsers.length === 0 ? (
+                <motion.div
+                  initial={
+                    gridAnimated.current ? { opacity: 0, y: -14 } : { opacity: 0, y: 12 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, ease: EASE, delay: gridAnimated.current ? 0.04 : 0.12 }}
+                  className="text-center text-[#8E8E8E] flex flex-col items-center gap-3 py-8"
+                >
+                  <p className="text-lg font-medium text-white">No profiles available</p>
+                  <p className="text-sm max-w-sm text-[#A3A3A3]">
+                    Ask an administrator to create your account, or open the Admin Console to set up users.
+                  </p>
+                  <Link
+                    href="/admin?tab=users"
+                    className="mt-3 inline-flex items-center gap-2 rounded-md bg-[#E60023] px-5 py-2.5 text-xs font-semibold text-white shadow-lg transition-all duration-150 outline-none hover:bg-[#CC001F] focus-visible:bg-[#CC001F]"
+                  >
+                    Create Profiles in Admin Console
+                  </Link>
+                </motion.div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2 md:gap-2 lg:gap-4">
+                  {activeUsers.map((user, index) => (
+                    <motion.button
+                      key={user._id}
+                      type="button"
+                      initial={gridAnimated.current ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.35,
+                        ease: EASE,
+                        delay: gridAnimated.current ? 0 : STAGGER_BASE_DELAY + index * STAGGER_STEP,
+                      }}
+                      data-hover-lift="true"
+                      onClick={() => {
+                        gridAnimated.current = true;
+                        setSelectedUser(user);
+                        setPassword("");
+                        setError("");
+                      }}
+                      className="group flex flex-col items-center gap-3 rounded-2xl px-2.5 py-3 lg:px-4 lg:py-4 transition-colors duration-200 ease-out hover:bg-white/[0.06] outline-none"
+                    >
+                      <ProfileAvatar
+                        name={user.username}
+                        size="lg"
+                      />
+                      <span className="font-sans text-sm md:text-base text-[#808080] group-hover:text-white transition-colors duration-200 capitalize font-normal text-center truncate max-w-[110px] sm:max-w-[130px]">
+                        {user.username}
+                      </span>
+                    </motion.button>
+                  ))}
                 </div>
               )}
+            </motion.div>
+          ) : (
+            /* Password Authentication Modal/Card */
+            <motion.div
+              key="password"
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10, transition: { duration: 0.16, ease: EASE } }}
+              transition={{ duration: 0.32, ease: EASE }}
+              className="flex flex-col items-center w-full max-w-sm"
+            >
+              <div className="mb-6 flex flex-col items-center">
+                <ProfileAvatar
+                  name={selectedUser.username}
+                  size="xl"
+                  className="shadow-[0_16px_40px_rgba(0,0,0,0.85)]"
+                />
+                <h2 className="text-2xl font-semibold text-white mt-4 capitalize">
+                  {selectedUser.username}
+                </h2>
+                <p className="text-xs text-[#8E8E8E] mt-1">Enter your password to start watching</p>
+              </div>
 
-              <button
-                type="submit"
-                disabled={isLoggingIn}
-                className="w-full bg-[#E60023] hover:bg-[#CC001F] active:bg-[#B3001B] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-3 px-6 rounded-md text-sm transition-colors duration-150 flex items-center justify-center h-11 outline-none focus-visible:bg-[#CC001F]"
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleLogin();
+                }}
+                className="w-full flex flex-col gap-4"
               >
-                {isLoggingIn ? "Signing In…" : "Sign In"}
-              </button>
+                <CustomPasswordInput
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password"
+                  disabled={isLoggingIn || isWarming}
+                  autoFocus
+                />
 
-              <button
-                type="button"
-                onClick={handleBack}
-                disabled={isLoggingIn}
-                className="text-[#8E8E8E] hover:text-white transition-colors text-xs uppercase tracking-wider py-2 font-medium focus-visible:outline-none focus-visible:underline"
-              >
-                Cancel
-              </button>
-            </form>
-          </div>
+                <AnimatePresence>
+                  {error && (
+                    <motion.div
+                      key="login-error"
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.2, ease: EASE }}
+                      className="text-[#FF4D6D] text-xs text-center font-medium bg-[#E60023]/10 py-2.5 px-3 rounded-lg border border-[#E60023]/25"
+                    >
+                      {error}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <button
+                  type="submit"
+                  disabled={isLoggingIn || isWarming}
+                  className="w-full bg-[#E60023] hover:bg-[#CC001F] active:bg-[#B3001B] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-3 px-6 rounded-md text-sm transition-colors duration-150 flex items-center justify-center h-11 outline-none focus-visible:bg-[#CC001F]"
+                >
+                  {isLoggingIn ? "Signing In…" : "Sign In"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  disabled={isLoggingIn || isWarming}
+                  className="text-[#8E8E8E] hover:text-white transition-colors text-xs uppercase tracking-wider py-2 font-medium focus-visible:outline-none focus-visible:underline"
+                >
+                  Cancel
+                </button>
+              </form>
+            </motion.div>
+          )}
+          </AnimatePresence>
         )}
+        </AnimatePresence>
       </div>
-    </main>
+    </motion.main>
   );
 }

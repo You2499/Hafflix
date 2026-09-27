@@ -5,7 +5,8 @@ import Link from "next/link";
 import { CheckCircle2, KeyRound, Shield, ShieldAlert, X } from "lucide-react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useAuth } from "@/components/auth";
+import { useAuth, friendlyAuthError } from "@/components/auth";
+import { getAvatarInitial } from "@/components/auth/ProfileAvatar";
 import { DialogShell } from "./primitives/DialogShell";
 import { CustomPasswordInput } from "../primitives/CustomPasswordInput";
 import { PasswordStrengthMeter } from "../primitives/PasswordStrengthMeter";
@@ -58,8 +59,7 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
       setNewPassword("");
       setConfirmPassword("");
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to change password";
-      setError(message);
+      setError(friendlyAuthError(err, "Failed to change password. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -71,9 +71,8 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
     onClose();
   };
 
-  const initials = session?.username
-    ? session.username.substring(0, 2).toUpperCase()
-    : "??";
+  // Same two-letter avatar initial as the profile grid + account popover.
+  const initials = getAvatarInitial(session?.username ?? "");
 
   // Sanitize + capitalize for display: "gagan" -> "Gagan"
   const displayName =
