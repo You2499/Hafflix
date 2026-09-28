@@ -45,6 +45,12 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
   // is exactly the died-on-arrival bug this replaces.
   const gridAnimated = useRef(false);
 
+  // Whether Convex users were already resolved on mount. A cold mount
+  // (initial load / page refresh) passes through the loading phase, so
+  // the brand lockup earns its intro; a logout return lands on warm cache
+  // and must not replay it.
+  const usersWarmOnMount = useRef(users !== undefined);
+
   // Keyboard navigation: Escape cancels selection
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -137,13 +143,16 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
       }}
     >
       {/* Hafflix lockup — identical bar geometry to the main Masthead.
-          Hidden while loading (the centered mark owns that phase). Fades in
-          late so it lands with the composed grid, not ahead of it. */}
+          Hidden while loading (the centered mark owns that phase). The intro
+          plays only off the back of the loading phase (initial load /
+          refresh, when users resolve after mount). Logout returns land on
+          warm Convex cache (users already defined) so the mark simply
+          appears — never re-animates. */}
       {users !== undefined && (
       <motion.div
-        initial={{ opacity: 0 }}
+        initial={usersWarmOnMount.current ? false : { opacity: 0 }}
         animate={{ opacity: 1 }}
-        transition={{ duration: 0.4, ease: EASE, delay: 0.3 }}
+        transition={{ duration: 0.4, ease: EASE, delay: usersWarmOnMount.current ? 0 : 0.3 }}
         className="absolute top-2 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14"
       >
         <Image
