@@ -111,6 +111,16 @@ html body input[type="search"]::selection {
   user-select: text !important;
 }
 
+/* Admin is an ops surface, not cinema chrome: full text selection for
+   logs, terminals, tables and errors. Higher specificity than the ban
+   above, so it wins everywhere inside the wrapper. */
+.hx-allow-select,
+.hx-allow-select * {
+  -webkit-user-select: text !important;
+  -moz-user-select: text !important;
+  user-select: text !important;
+}
+
 .tnum {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;

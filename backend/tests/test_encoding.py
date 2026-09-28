@@ -259,3 +259,42 @@ def test_videotoolbox_resolution_matrix() -> None:
     assert resolve(_rung_spec("hevc"), False) is False
     # DV ignores the flag here; ffmpeg.py forces libx265 for DV specs.
     assert resolve(_rung_spec("hevc", dv=8), True) is True
+
+
+def _sample_command(tmp_path: Path, codec: str) -> list[str]:
+    encoder = Encoder(ffmpeg_binary="ffmpeg")
+    source = tmp_path / "source.mov"
+    source.write_bytes(b"source")
+    spec = VideoRenditionSpec(
+        width=1920,
+        height=1080,
+        codec=codec,  # type: ignore[arg-type]
+        quality_target=90.0,
+        max_bitrate_bps=5_000_000,
+    )
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], partial: Path, _cancel, **_kwargs) -> None:
+        commands.append(command)
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_bytes(b"encoded")
+
+    with patch.object(encoder, "_run", side_effect=fake_run):
+        encoder.encode_video_sample(
+            source, spec, tmp_path / "out.mp4", duration_seconds=8.0
+        )
+    assert len(commands) == 1
+    return commands[0]
+
+
+def test_sample_preset_is_numeric_for_svt_av1(tmp_path: Path) -> None:
+    """Regression: x264-style preset names are a hard ffmpeg error on
+    SVT-AV1 (failed every AV1 quality search outright)."""
+    command = _sample_command(tmp_path, "av1")
+    assert command[command.index("-preset") + 1] == "10"
+
+
+def test_sample_preset_stays_veryfast_for_x264_x265(tmp_path: Path) -> None:
+    for codec in ("h264", "hevc"):
+        command = _sample_command(tmp_path, codec)
+        assert command[command.index("-preset") + 1] == "veryfast"

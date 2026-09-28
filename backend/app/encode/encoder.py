@@ -391,11 +391,17 @@ class Encoder:
             partial,
             spec,
             use_videotoolbox=use_videotoolbox,
-            # VMAF search samples run at veryfast on software encoders
-            # (3-5x faster; finals still encode at default medium, which
-            # meets or exceeds sampled quality at the converged bitrate).
-            # VideoToolbox ignores preset entirely.
-            preset=None if use_videotoolbox else "veryfast",
+            # VMAF search samples run fast — but the preset must be valid
+            # for the codec: x264/x265 take names ("veryfast"), SVT-AV1
+            # takes numbers only (a name is a hard ffmpeg error, which
+            # failed every AV1 search outright). Preset 10 samples ~2x
+            # faster than the production 8 while staying close enough for
+            # search-curve purposes; finals still encode at default
+            # medium, which meets or exceeds sampled quality at the
+            # converged bitrate. VideoToolbox ignores preset entirely.
+            preset=None
+            if use_videotoolbox
+            else ("10" if spec.codec == "av1" else "veryfast"),
         )
         command[0] = self.ffmpeg_binary
         output_index = command.index(str(partial))

@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
     <AdminGuard>
-      <div className="min-h-screen bg-[#0F0F0F] font-sans text-white">
+      <div className="min-h-screen bg-[#0F0F0F] font-sans text-white hx-allow-select">
         <Suspense fallback={<div className="h-[72px] w-full bg-[#0F0F0F]" />}>
           <AdminTopBar />
         </Suspense>

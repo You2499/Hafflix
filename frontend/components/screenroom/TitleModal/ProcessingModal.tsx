@@ -2,7 +2,7 @@
 
 import React from "react";
 import { useRouter } from "next/navigation";
-import { Clock, Film, Play, Sparkles, X } from "lucide-react";
+import { Clock, Play, Sparkles, X } from "lucide-react";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 import { etaLabel } from "@/lib/catalog-selectors";
 import { formatDuration } from "@/lib/formatters";
@@ -96,7 +96,9 @@ export function ProcessingModal({
         {/* Header: Poster thumbnail + Title + 40px Close Button */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="relative h-14 sm:h-16 aspect-video shrink-0 overflow-hidden rounded-[10px] bg-transparent">
+            {/* Vertical treatment-source frame (page passes the source
+                webp first); brand mark when no art exists yet. */}
+            <div className="relative h-14 sm:h-16 aspect-[2/3] shrink-0 overflow-hidden rounded-[10px] bg-transparent">
               {posterUrl ? (
                 <SkeletonImage
                   src={posterUrl}
@@ -106,8 +108,14 @@ export function ProcessingModal({
                   toneClassName="bg-[#1C1C1C]"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center text-[#888888]">
-                  <Film className="h-5 w-5" />
+                <div className="flex h-full w-full items-center justify-center px-1.5" aria-hidden="true">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/hafflix-logo.png"
+                    alt=""
+                    draggable={false}
+                    className="w-full max-w-full object-contain"
+                  />
                 </div>
               )}
             </div>
@@ -210,9 +218,9 @@ export function ProcessingModal({
           </div>
         </div>
 
-        {/* Action Button */}
-        <div className="pt-2 flex justify-end gap-3">
-          {finishedAsset ? (
+        {/* Action Button — only once the title is ready to play */}
+        {finishedAsset && (
+          <div className="pt-2 flex justify-end gap-3">
             <ActionButton
               variant="play"
               size="lg"
@@ -224,16 +232,8 @@ export function ProcessingModal({
               }}
               leadingIcon="play"
             />
-          ) : (
-            <ActionButton
-              variant="secondary"
-              size="md"
-              label="Keep Browsing"
-              ariaLabel="Keep browsing"
-              onPress={onClose}
-            />
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </DialogShell>
   );
