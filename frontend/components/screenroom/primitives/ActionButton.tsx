@@ -46,8 +46,8 @@ function classes(variant: ActionVariant, size: ActionSize, pressed: boolean | un
   // on phones; desktop geometry is untouched. Heights stay tappable.
   const sizing =
     size === "lg"
-      ? "h-11 px-6 font-sans text-sm font-semibold sm:h-12 sm:px-7 sm:text-base"
-      : "h-10 px-4 font-sans text-xs font-semibold sm:text-[13px]";
+      ? "h-11 px-6 font-display text-sm font-semibold sm:h-12 sm:px-7 sm:text-base"
+      : "h-10 px-4 font-display text-xs font-semibold sm:text-[13px]";
   const width = fullWidth ? " w-full" : "";
   switch (variant) {
     case "play":

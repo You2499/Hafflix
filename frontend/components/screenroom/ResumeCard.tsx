@@ -30,7 +30,7 @@ interface ResumeCardProps {
  * L1: Cover artwork
  * L2: Bottom scrim (strictly bottom 35%)
  * L3: Title treatment
- * L4: Remaining duration badge anchored bottom-right (Inter caption-md tnum)
+ * L4: Remaining duration badge anchored bottom-right (Hafflix Sans caption-md tnum)
  * L5: Flush watch-progress rule at bottom edge
  * L6: Hover quick play button and dismiss button
  */

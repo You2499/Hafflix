@@ -20,7 +20,7 @@ export function SectionHeading({ eyebrow, title, count, action }: SectionHeading
             {eyebrow}
           </p>
         )}
-        <h2 className="mt-1 font-sans text-[22px] font-semibold leading-[1.25] tracking-[-0.3px] text-white">
+        <h2 className="mt-1 font-display text-[22px] font-semibold leading-[1.25] tracking-[-0.3px] text-white">
           {title}
         </h2>
       </div>

@@ -2,6 +2,37 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Hafflix Sans — custom family name over the Netflix Sans files.
+   Four static weights; display: swap so text never blocks on fonts. */
+@font-face {
+  font-family: "Hafflix Sans";
+  src: url("/fonts/NetflixSans-Light.otf") format("opentype");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hafflix Sans";
+  src: url("/fonts/NetflixSans-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hafflix Sans";
+  src: url("/fonts/NetflixSans-Medium.otf") format("opentype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hafflix Sans";
+  src: url("/fonts/NetflixSans-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --bg-obsidian: #0a0a0a;
   --bg-surface: #141414;
@@ -32,7 +63,8 @@
   --status-completed: #33d17a;
   --status-failed: #ff4d4d;
 
-  --font-sans: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-sans: "Hafflix Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-display: "Hafflix Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   --font-terminal: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --radius-sm: 8px;

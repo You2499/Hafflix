@@ -14,7 +14,7 @@ interface RailShellProps {
 
 /**
  * Edge-bleed rail:
- * - Pure Inter heading without count clutter
+ * - Pure Hafflix Sans heading without count clutter
  * - Shifted to left with standard cinematic gutter (px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14)
  * - Trackpad swipe physics with overscroll-x-contain
  * - Vertical pill navigation paddles (full card height clickable area, animated row sliding)

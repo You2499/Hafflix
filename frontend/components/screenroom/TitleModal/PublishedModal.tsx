@@ -175,7 +175,7 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel, resumeTime
             ) : (
               <h2
                 id="hx-details-title"
-                className="font-sans text-2xl sm:text-3xl md:text-4xl font-bold leading-tight tracking-tight text-white drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]"
+                className="font-display text-2xl sm:text-3xl md:text-4xl font-bold leading-tight tracking-tight text-white drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]"
               >
                 {asset.title}
               </h2>

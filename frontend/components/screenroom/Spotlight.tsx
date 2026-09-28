@@ -24,7 +24,7 @@ interface SpotlightProps {
  *   the card edge IS the boundary, so there is no page edge to melt.
  * - 3/4 viewport tall on desktop (75vh), compact on mobile (~440px).
  * - Full-bleed artwork inside the card + exponential bottom scrim for text.
- * - Title Treatment or Inter display-xl headline, full unclamped synopsis.
+ * - Title Treatment or Hafflix Sans display-xl headline, full unclamped synopsis.
  * - Action cluster (Play + More info OR preparing pill + ETA + progress).
  * - Zero AI Slop: No pulsing, no fake spinners, no weird gradients.
  */
@@ -150,7 +150,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
             </div>
           ) : (
             <div className="mb-3.5 sm:mb-4 min-h-[56px] sm:min-h-[96px] md:min-h-[128px] lg:min-h-[160px] flex items-end">
-              <h1 className="line-clamp-2 max-w-[620px] font-sans text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
+              <h1 className="line-clamp-2 max-w-[620px] font-display text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
                 {title}
               </h1>
             </div>

@@ -147,14 +147,14 @@ const config: Config = {
       },
       fontFamily: {
         sans: [
-          "var(--font-inter)",
-          "Inter",
+          "Hafflix Sans",
           "-apple-system",
           "BlinkMacSystemFont",
           "SF Pro Text",
           "system-ui",
           "sans-serif",
         ],
+        display: ["Hafflix Sans", "-apple-system", "system-ui", "sans-serif"],
         mono: [
           "ui-monospace",
           "SFMono-Regular",

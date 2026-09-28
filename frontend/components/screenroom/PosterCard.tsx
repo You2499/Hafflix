@@ -20,7 +20,7 @@ interface PosterCardProps {
  * L0: 16px container plane, #141414 surface, 1px subtle hairline border
  * L1: Cover artwork (eager/lazy, CLS-safe aspect-video)
  * L2: Bottom scrim restricted strictly to bottom 35% so artwork stays bright
- * L3: SVG/PNG title treatment (or Inter headline fallback)
+ * L3: SVG/PNG title treatment (or Hafflix Sans headline fallback)
  * L4: Format chips (4K, HDR, 5.1)
  * L6: Quick Play CTA & WCAG-compliant white focus ring
  */
