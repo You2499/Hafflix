@@ -26,7 +26,7 @@ import {
   saveWatchProgress,
 } from "@/core/playback/watchState";
 import type { BrowserCapability, MediaFamily, PlaybackSource } from "@/types/v3";
-import { FAMILY_PREFERENCE } from "@/core/playback/MediaFamilySelector";
+import { FAMILY_PREFERENCE, familyDecodable } from "@/core/playback/MediaFamilySelector";
 import { familyCodecHdr, formatRenditionLabel } from "@/lib/formatters";
 import { getProbedCapability } from "@/lib/capability";
 import { PlayerOSD } from "./PlayerOSD";
@@ -532,7 +532,14 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         forwardBufferS = 0;
       }
       const available = (Object.keys(source.mediaFamilyManifests) as MediaFamily[]);
-      const orderedAvailable = FAMILY_PREFERENCE.filter((f) => available.includes(f));
+      // Never auto-steer into a family this decoder can't handle (e.g. an
+      // AV1 rung on a pre-AV1 iPhone with fat bandwidth). Unproven
+      // capability fails open to today's behavior — the probe resolves
+      // before playback in every normal path.
+      const proven = capabilityStore.current;
+      const orderedAvailable = FAMILY_PREFERENCE.filter(
+        (f) => available.includes(f) && (!proven || familyDecodable(proven, f)),
+      );
       const floors = new Map<MediaFamily, number>();
       const ceilings = new Map<MediaFamily, number>();
       await Promise.all(

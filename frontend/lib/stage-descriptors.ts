@@ -32,6 +32,7 @@ export const ALL_STAGES: ProcessingStage[] = [
   "QC",
   "BROWSER_QUALIFICATION",
   "PUBLISH",
+  "CLEANUP",
 ];
 
 export const PHASES = [
@@ -40,7 +41,7 @@ export const PHASES = [
   { id: 3, name: "Visual & Audio Analysis", stages: ["SCENES", "COMPLEXITY", "THUMBNAILS", "SUBTITLES"] },
   { id: 4, name: "Perceptual Optimization", stages: ["ENCODE_PLAN", "QUALITY_SEARCH"] },
   { id: 5, name: "Multi-Rendition Transcode", stages: ["VIDEO", "AUDIO_DELIVERY", "PACKAGE", "HLS", "TRICKPLAY"] },
-  { id: 6, name: "Studio Certification", stages: ["MANIFESTS", "QC", "BROWSER_QUALIFICATION", "PUBLISH"] },
+  { id: 6, name: "Studio Certification", stages: ["MANIFESTS", "QC", "BROWSER_QUALIFICATION", "PUBLISH", "CLEANUP"] },
 ] as const;
 
 export const STAGE_METADATA: Record<ProcessingStage, StageInfo> = {
@@ -150,7 +151,7 @@ export const STAGE_METADATA: Record<ProcessingStage, StageInfo> = {
     phase: "Perceptual Optimization",
     phaseIndex: 4,
     descriptor: "Testing micro-samples with Netflix VMAF perceptual models across 10 renditions to discover the exact threshold of visually lossless quality.",
-    technicalDetails: "Convex-hull bisection search on 8.0s representative samples targeting perceptual VMAF >= 93.0.",
+    technicalDetails: "Convex-hull bisection search on 8.0s representative samples targeting perceptual VMAF >= 90.0.",
   },
   VIDEO: {
     index: 12,
@@ -232,6 +233,15 @@ export const STAGE_METADATA: Record<ProcessingStage, StageInfo> = {
     phaseIndex: 6,
     descriptor: "Atomically promoting the transcoded package to the production library, activating playback badges and direct streaming endpoints.",
     technicalDetails: "Atomic directory rename from staging to published, database status promotion, and badge activation.",
+  },
+  CLEANUP: {
+    index: 21,
+    stage: "CLEANUP",
+    title: "Reclaiming Encode Intermediates",
+    phase: "Studio Certification",
+    phaseIndex: 6,
+    descriptor: "Verifying every packaged rendition, then deleting the oversized encode files that packaging already consumed.",
+    technicalDetails: "Per-rendition playlist, init segment and media segment verification followed by intermediates removal with reclaimed-byte accounting.",
   },
 };
 

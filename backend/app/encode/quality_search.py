@@ -11,7 +11,7 @@ Metric = Callable[[int, float], float]
 
 @dataclass(frozen=True)
 class QualitySearchPolicy:
-    target_vmaf: float = 93.0
+    target_vmaf: float = 90.0
     minimum_bitrate_bps: int = 300_000
     maximum_bitrate_bps: int = 16_000_000
     iterations: int = 6

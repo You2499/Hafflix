@@ -23,6 +23,33 @@ Heartbeat = Callable[[], None]
 StageHandler = Callable[["StageContext"], Sequence[str]]
 
 
+class StaleCodeRestart(Exception):
+    """Raised when the source tree changed under a running worker.
+
+    Caught by the runtime (never by stage error handling): the job keeps
+    its checkpoints and the supervisor respawns fresh code. Never raised
+    mid-stage — only at stage boundaries, so zero work is ever lost.
+    """
+
+
+def code_fingerprint() -> float:
+    """Max mtime of tracked `app/**/*.py` — cheap staleness signal."""
+    import os
+
+    root = os.path.join(os.path.dirname(__file__), "..")
+    latest = 0.0
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for name in filenames:
+            if name.endswith(".py"):
+                try:
+                    mtime = os.path.getmtime(os.path.join(dirpath, name))
+                except OSError:
+                    continue
+                if mtime > latest:
+                    latest = mtime
+    return latest
+
+
 @dataclass(frozen=True)
 class StageContext:
     asset_id: str
@@ -174,7 +201,13 @@ class OfflinePipeline:
                 asset.updated_at = utc_now()
         session.commit()
 
-    def run_job(self, session: Session, job: ProcessingJob) -> None:
+    def run_job(
+        self,
+        session: Session,
+        job: ProcessingJob,
+        *,
+        code_baseline: float | None = None,
+    ) -> None:
         if job.status != JobStatus.RUNNING.value:
             raise ValueError("worker job must be RUNNING before execution")
 
@@ -193,6 +226,15 @@ class OfflinePipeline:
                 self.scheduler.release_claim(job)
                 session.commit()
                 return
+
+            # Freshness gate: code edits mid-job must never start another
+            # stage on stale logic (it once planned the wrong ladder for an
+            # in-flight title). Raises past stage error handling on purpose
+            # — checkpoints stand, supervisor respawns, job resumes fresh.
+            if code_baseline is not None and code_fingerprint() != code_baseline:
+                raise StaleCodeRestart(
+                    "worker code changed; exiting for supervisor respawn"
+                )
 
             stage = ProcessingStage(stage_record.stage)
             handler = self.handlers.get(stage)

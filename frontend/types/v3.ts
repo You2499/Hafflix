@@ -67,7 +67,8 @@ export type ProcessingStage =
   | "MANIFESTS"
   | "QC"
   | "BROWSER_QUALIFICATION"
-  | "PUBLISH";
+  | "PUBLISH"
+  | "CLEANUP";
 
 export type ProcessingJobCard = {
   id: string;

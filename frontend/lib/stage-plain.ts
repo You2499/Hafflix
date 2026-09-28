@@ -36,6 +36,7 @@ const STAGE_TO_PHASE: Record<string, number> = {
   QC: 6,
   BROWSER_QUALIFICATION: 6,
   PUBLISH: 6,
+  CLEANUP: 6,
 };
 
 export interface PlainStage {
@@ -65,6 +66,7 @@ const STAGE_PLAIN: Record<string, PlainStage> = {
   QC: { title: "Final check", line: "Verifying picture, sound and captions." },
   BROWSER_QUALIFICATION: { title: "Test play", line: "Playing once in a test browser." },
   PUBLISH: { title: "Adding to library", line: "Putting the finished title on the shelf." },
+  CLEANUP: { title: "Tidying up", line: "Removing the large files packaging already used." },
 };
 
 export function phaseForStage(stage: string): number {

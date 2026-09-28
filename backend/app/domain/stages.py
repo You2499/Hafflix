@@ -22,6 +22,7 @@ OFFLINE_STAGE_ORDER: tuple[ProcessingStage, ...] = (
     ProcessingStage.QC,
     ProcessingStage.BROWSER_QUALIFICATION,
     ProcessingStage.PUBLISH,
+    ProcessingStage.CLEANUP,
 )
 
 

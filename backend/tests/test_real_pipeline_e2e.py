@@ -220,8 +220,10 @@ def test_real_upload_worker_pipeline_reaches_ready(tmp_path: Path, monkeypatch) 
             assert asset.state == "READY"
             assert version.status == "PUBLISHED"
             assert job is not None and job.status == "COMPLETED"
-            assert len(stages) == 21
+            assert len(stages) == 22
             assert all(stage.status == "COMPLETED" for stage in stages)
+            by_stage = {stage.stage: stage for stage in stages}
+            assert by_stage["CLEANUP"].status == "COMPLETED"
             assert videos and all(row.ready and Path(row.path).is_file() for row in videos)
             assert audios and all(row.ready and Path(row.path).is_file() for row in audios)
             assert subtitles and all(
@@ -232,6 +234,10 @@ def test_real_upload_worker_pipeline_reaches_ready(tmp_path: Path, monkeypatch) 
             assert published_dir.is_dir()
             assert (published_dir / "master.m3u8").is_file()
             assert not staging_dir.exists()
+            # CLEANUP reclaimed the encode intermediates; rows point at
+            # the packaged playlists players actually read.
+            assert not (published_dir / "video").exists()
+            assert all("package" in row.path for row in videos)
 
         playback = playback_api.playback(result["asset_id"])
         assert playback.master_manifest_url == f"/media/{result['asset_id']}/master.m3u8"

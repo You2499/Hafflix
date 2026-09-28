@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BrowserCapability, MediaFamily } from "../../../types/v3";
-import { selectMediaFamily } from "../MediaFamilySelector";
+import { familyDecodable, selectMediaFamily } from "../MediaFamilySelector";
 
 const base: BrowserCapability = {
   nativeHls: true,
@@ -101,5 +101,33 @@ describe("selectMediaFamily", () => {
         hdrAv1,
       ),
     ).toBe("av1-hdr10");
+  });
+});
+
+describe("familyDecodable", () => {
+  it("mirrors the initial pick: AV1 needs proof, H264 is universal", () => {
+    // MSE desktop with verified AV1.
+    expect(
+      familyDecodable({ ...base, nativeHls: false, av1Verified: true }, "av1-sdr"),
+    ).toBe(true);
+    // Same stack, unverified AV1 strings alone are not enough.
+    expect(
+      familyDecodable({ ...base, nativeHls: false, av1: true }, "av1-sdr"),
+    ).toBe(false);
+    // Pre-AV1 iPhone (native HLS, no AV1 flag): only H264/HEVC decode.
+    expect(
+      familyDecodable({ ...base, av1: false }, "av1-sdr"),
+    ).toBe(false);
+    expect(
+      familyDecodable({ ...base, av1: false }, "h264-sdr"),
+    ).toBe(true);
+    // Firefox stays HEVC-capped even with HEVC strings.
+    expect(
+      familyDecodable({ ...base, firefoxCapped: true }, "hevc-sdr"),
+    ).toBe(false);
+    // HDR needs display proof, not just a decoder.
+    expect(
+      familyDecodable({ ...base, hdr: false }, "av1-hdr10"),
+    ).toBe(false);
   });
 });

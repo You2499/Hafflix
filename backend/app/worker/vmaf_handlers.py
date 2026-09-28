@@ -127,7 +127,7 @@ class VmafProductionHandlers(ProductionHandlers):
 
         _safe_log(
             context,
-            f"[QUALITY_SEARCH] Initiating convex-hull VMAF optimization across {total_renditions} renditions (target VMAF: 93.0)",
+            f"[QUALITY_SEARCH] Initiating convex-hull VMAF optimization across {total_renditions} renditions (target VMAF: {QualitySearchPolicy().target_vmaf:.1f})",
             "INFO",
             {"total_renditions": total_renditions},
         )
@@ -233,7 +233,7 @@ class VmafProductionHandlers(ProductionHandlers):
             )
             record(
                 f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] Starting VMAF search for {r_codec.upper()} {r_width}x{r_height} "
-                f"(cap: {maximum_bitrate // 1000:,} kbps, target: {getattr(policy, 'target_vmaf', 93.0):.1f})...",
+                f"(cap: {maximum_bitrate // 1000:,} kbps, target: {getattr(policy, 'target_vmaf', 90.0):.1f})...",
                 "INFO",
                 {"rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions}"},
             )
@@ -243,7 +243,7 @@ class VmafProductionHandlers(ProductionHandlers):
             if not result.target_reached:
                 record(
                     f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} "
-                    f"could not reach target VMAF {getattr(policy, 'target_vmaf', 93.0):.1f} "
+                    f"could not reach target VMAF {getattr(policy, 'target_vmaf', 90.0):.1f} "
                     f"(best {result.vmaf:.2f} at cap {maximum_bitrate // 1000:,} kbps) — "
                     "shipping capped bitrate, flagged for review",
                     "WARN",

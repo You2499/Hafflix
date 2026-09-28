@@ -13,11 +13,16 @@ export const FAMILY_PREFERENCE: readonly MediaFamily[] = [
 
 const PREFERENCE: MediaFamily[] = [...FAMILY_PREFERENCE];
 
-export function selectMediaFamily(
+/**
+ * Can this device decode this family at all — the same gates the initial
+ * pick uses, exposed so the auto-switcher and the quality menu never offer
+ * (or steer into) a family the decoder can't handle. Pure trading rule:
+ * unproven means no.
+ */
+export function familyDecodable(
   capabilities: BrowserCapability,
-  available: readonly MediaFamily[],
-  exclude: readonly MediaFamily[] = [],
-): MediaFamily | null {
+  family: MediaFamily,
+): boolean {
   const isHDR = capabilities.hdr;
   // Unqualified probes (timeout/degraded) must prefer SDR-safe: without
   // proof we never serve HDR on strings alone.
@@ -52,34 +57,41 @@ export function selectMediaFamily(
       ? true
       : capabilities.av1Verified === true;
 
+  // Dolby Vision & HDR10 require BOTH proven decoder capability AND an
+  // HDR display (dynamic-range: high) to prevent washed-out tone
+  // mapping on standard 250-300 nit 8-bit SDR sRGB displays.
+  if (family === "dolby-vision-p5") {
+    return capabilities.dolbyVisionP5 && hdrProven;
+  }
+  if (family === "dolby-vision-p8") {
+    return capabilities.dolbyVisionP8 && hdrProven;
+  }
+  if (family === "hevc-hdr10" || family === "hevc-hlg") {
+    if (!allowHevc || !hdrProven) return false;
+    return family === "hevc-hlg" ? hlgDecodable : hdrDecodable;
+  }
+  if (family === "av1-hdr10") {
+    return av1Proven && hdrProven;
+  }
+  if (family === "av1-sdr") {
+    return av1Proven;
+  }
+  if (family === "hevc-sdr") {
+    return allowHevc && hevcProven;
+  }
+  return capabilities.h264;
+}
+
+export function selectMediaFamily(
+  capabilities: BrowserCapability,
+  available: readonly MediaFamily[],
+  exclude: readonly MediaFamily[] = [],
+): MediaFamily | null {
   const match =
     PREFERENCE.find((family) => {
       if (!available.includes(family)) return false;
       if (exclude.includes(family)) return false;
-
-      // Dolby Vision & HDR10 require BOTH proven decoder capability AND an
-      // HDR display (dynamic-range: high) to prevent washed-out tone
-      // mapping on standard 250-300 nit 8-bit SDR sRGB displays.
-      if (family === "dolby-vision-p5") {
-        return capabilities.dolbyVisionP5 && hdrProven;
-      }
-      if (family === "dolby-vision-p8") {
-        return capabilities.dolbyVisionP8 && hdrProven;
-      }
-      if (family === "hevc-hdr10" || family === "hevc-hlg") {
-        if (!allowHevc || !hdrProven) return false;
-        return family === "hevc-hlg" ? hlgDecodable : hdrDecodable;
-      }
-      if (family === "av1-hdr10") {
-        return av1Proven && hdrProven;
-      }
-      if (family === "av1-sdr") {
-        return av1Proven;
-      }
-      if (family === "hevc-sdr") {
-        return allowHevc && hevcProven;
-      }
-      return capabilities.h264;
+      return familyDecodable(capabilities, family);
     }) ?? null;
 
   if (match) return match;

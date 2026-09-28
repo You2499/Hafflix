@@ -51,6 +51,7 @@ class ProcessingStage(StrEnum):
     QC = "QC"
     BROWSER_QUALIFICATION = "BROWSER_QUALIFICATION"
     PUBLISH = "PUBLISH"
+    CLEANUP = "CLEANUP"
 
 
 class QualityBadges(ApiModel):

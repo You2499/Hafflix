@@ -142,7 +142,7 @@ def mean_complexity(complexities: list[float] | tuple[float, ...] | None) -> flo
 
 def build_plan(
     source: SourceProbe,
-    target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc"),
+    target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc", "av1"),
     complexity_mean: float | None = None,
 ) -> EncodingPlan:
     if not target_codecs:
@@ -167,22 +167,33 @@ def build_plan(
             continue
         seen_codecs.add(codec)
         for width, height in ladder:
-            # Codec ladder policy (4K source = 7 rungs with AV1, 4 without):
-            # - AV1 carries 1080p and up (primary for capable clients; the
-            #   720p floor stays H.264-only, where AV1's edge is thinnest
-            #   and every legacy screen still needs a rung).
+            # Codec ladder policy (4 rungs: 720p H.264, 1080p H.264,
+            # 1080p AV1, 2160p HEVC):
+            # - AV1 carries the Full HD rung only (primary for capable
+            #   clients at the most-watched resolution; the 720p floor
+            #   stays H.264-only, where AV1's edge is thinnest and every
+            #   legacy screen still needs a rung).
             # - H.264 is the universal fallback at 720p + 1080p (no 1440p:
-            #   nothing prefers 10 Mbps H.264-1440 over HEVC-1080 below or
-            #   AV1/HEVC-2160 above — the middle is covered from both sides).
-            # - HEVC is slimmed to 1080p + top rung (Apple fallback).
+            #   nothing prefers 10 Mbps H.264-1440 over AV1-1080 below or
+            #   HEVC-2160 above — the middle is covered from both sides).
+            # - HEVC is the top rung plus 1080p only when AV1 is absent or
+            #   Dolby Vision rides it (RPU is HEVC-only). AV1 displaces
+            #   HEVC at Full HD: same role, ~40% fewer bits.
             #   Widths are exact: _ladder() is width-anchored, so these
             #   match on any aspect.
             if codec == "h264" and width >= 2560:
                 continue
-            if codec == "av1" and width < 1920:
+            if codec == "av1" and (width != 1920 or dv_delivery is not None):
                 continue
             if codec == "hevc" and (
                 width < 1920 or (width == 2560 and ladder[-1][0] >= 3840)
+            ):
+                continue
+            if (
+                codec == "hevc"
+                and width == 1920
+                and "av1" in target_codecs
+                and dv_delivery is None
             ):
                 continue
             # HDR discipline: H.264 carries SDR only. For HDR sources the
@@ -276,7 +287,7 @@ def build_plan(
 def build_verified_plan(
     source: SourceProbe,
     source_path: Path | str | None = None,
-    target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc"),
+    target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc", "av1"),
     complexity_mean: float | None = None,
     on_dolby_vision_fallback: Callable[[int, str], None] | None = None,
 ) -> EncodingPlan:

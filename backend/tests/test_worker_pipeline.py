@@ -169,3 +169,27 @@ def test_checkpoint_tokens_do_not_control_publication(tmp_path: Path, monkeypatc
             assert not REQUIRED_PUBLISH_CONDITIONS.issubset({"PUBLISHED"})
     finally:
         settings.library_root = original_library_root
+
+
+def test_stale_code_baseline_aborts_before_any_stage(tmp_path: Path) -> None:
+    import pytest
+
+    from app.worker.pipeline import StaleCodeRestart, code_fingerprint
+
+    session_factory = _session(tmp_path)
+    with session_factory() as session:
+        job = _seed_job(session)
+        calls: list[str] = []
+
+        def handler(context) -> tuple[str, ...]:
+            calls.append(context.stage.value)
+            return ()
+
+        handlers = {stage: handler for stage in OFFLINE_STAGE_ORDER}
+        with pytest.raises(StaleCodeRestart):
+            OfflinePipeline(handlers).run_job(
+                session, job, code_baseline=code_fingerprint() + 10_000.0
+            )
+        # Nothing executed, job untouched (still RUNNING, not failed).
+        assert calls == []
+        assert job.status == "RUNNING"

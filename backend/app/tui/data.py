@@ -16,7 +16,7 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 
@@ -107,7 +107,7 @@ def latest_metrics(logs: list[dict]) -> dict:
     the human-readable line does — so the message text is the primary
     source on a live job, not the fallback.
     """
-    wanted = ("speed", "speed_float", "fps", "bitrate_kbps", "vmaf", "frame")
+    wanted = ("speed", "speed_float", "fps", "bitrate_kbps", "vmaf", "frame", "cleanup_files", "cleanup_mb")
     for entry in reversed(logs):
         raw = entry.get("payload_json")
         if raw:
@@ -194,6 +194,77 @@ def format_eta(eta_seconds: object) -> str:
         return "--"
     if total <= 0:
         return "--"
+    hours, rest = divmod(total, 3600)
+    minutes, seconds = divmod(rest, 60)
+    if hours:
+        return f"{hours}h {minutes:02d}m"
+    if minutes:
+        return f"{minutes}m {seconds:02d}s"
+    return f"{seconds}s"
+
+
+def _parse_stamp(value: object) -> datetime | None:
+    """Parse every timestamp shape this codebase stores, normalized to
+    aware UTC: ISO strings (space or T separator, optional Z/offset/micros),
+    epoch seconds or milliseconds, and datetime objects. Two screens
+    disagreeing on elapsed has always traced back to shape handling here,
+    so every reader must come through this one function."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, bool):
+        return None
+    elif isinstance(value, (int, float)):
+        number = float(value)
+        if number <= 0:
+            return None
+        if number > 1e12:
+            number /= 1000.0
+        try:
+            moment = datetime.fromtimestamp(number, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            try:
+                number = float(text)
+            except ValueError:
+                return None
+            return _parse_stamp(number)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment
+
+
+def format_job_elapsed(job: object, now: datetime | None = None) -> str:
+    """Job elapsed with the API's job_elapsed_seconds semantics, verbatim:
+    wall clock from creation; terminal states (COMPLETED/FAILED/CANCELLED)
+    freeze at the end stamp; never negative, never blank when creation
+    parses. The processing modal reads the API value — this is what keeps
+    the TUI line identical to it."""
+    get = (
+        job.get
+        if isinstance(job, dict)
+        else getattr(job, "get", None) or (lambda key, default=None: getattr(job, key, default))
+    )
+    start = _parse_stamp(get("created_at"))
+    if start is None:
+        return "--"
+    moment = now or datetime.now(UTC)
+    status = get("status")
+    if status in ("COMPLETED", "FAILED", "CANCELLED"):
+        end = _parse_stamp(get("updated_at"))
+        if end is not None:
+            moment = end
+    total = max(0, int((moment - start).total_seconds()))
     hours, rest = divmod(total, 3600)
     minutes, seconds = divmod(rest, 60)
     if hours:

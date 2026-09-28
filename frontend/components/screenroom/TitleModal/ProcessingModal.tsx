@@ -40,9 +40,10 @@ const STAGE_METADATA: Record<string, { label: string; description: string; step:
   QC: { label: "Quality Control", description: "Verifying audio/video sync, frame accuracy, and manifest integrity.", step: 19 },
   BROWSER_QUALIFICATION: { label: "Playback Verification", description: "Verifying real-time playback qualification.", step: 20 },
   PUBLISH: { label: "Publishing to Library", description: "Registering title in the active catalog.", step: 21 },
+  CLEANUP: { label: "Reclaiming Space", description: "Verifying the package, then deleting the encode files it replaced.", step: 22 },
 };
 
-const TOTAL_STAGES = 21;
+const TOTAL_STAGES = 22;
 
 /**
  * Consumer-Facing Preparation Telemetry Dialog:

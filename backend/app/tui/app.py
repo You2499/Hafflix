@@ -763,11 +763,14 @@ class HafflixTop(App):
         m_line1.append(self.resolve_engine(job, logs, renditions), style="bold white")
 
         m_line2 = Text()
-        ended_at = None if job.get("status") == "RUNNING" else job.get("updated_at")
         m_line2.append("ELAPSED ", style="#777777")
-        m_line2.append(f"{ops.format_span(job.get('created_at'), ended_at):<16}", style="white")
+        m_line2.append(f"{ops.format_job_elapsed(job):<16}", style="white")
         if metrics.get("frame"):
             m_line2.append(f"FRAME #{metrics['frame']:,}", style="#888888")
+        if isinstance(metrics.get("cleanup_mb"), (int, float)):
+            files = metrics.get("cleanup_files")
+            detail = f"{files} files, " if isinstance(files, int) else ""
+            m_line2.append(f"RECLAIMED {detail}{metrics['cleanup_mb']:.1f}MB", style="#33D17A")
 
         metrics_row.update(Text.assemble(m_line1, "\n", m_line2))
         rung_row.update(self.rung_line(logs, renditions))

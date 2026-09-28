@@ -291,6 +291,7 @@ class ProductionHandlers:
             ProcessingStage.QC: self.qc,
             ProcessingStage.BROWSER_QUALIFICATION: self.browser_qualification,
             ProcessingStage.PUBLISH: self.publish,
+            ProcessingStage.CLEANUP: self.cleanup,
         }[stage]
 
     @staticmethod
@@ -1910,6 +1911,61 @@ class ProductionHandlers:
             context.log("[PUBLISH] Convex sync dispatch failed (non-blocking)", "WARNING")
 
         return ("PUBLISHED",)
+
+    def cleanup(self, context: StageContext) -> tuple[str, ...]:
+        """Reclaim encode intermediates now that the package delivers.
+
+        Verifies every packaged rendition carries its init segment plus
+        media segments, repoints each video row at its packaged playlist
+        (so path-exists invariants keep holding after the MP4s go), then
+        deletes published/video/*.mp4 (the shaka inputs — players only
+        ever read package/). Idempotent: an already-pruned tree succeeds
+        with zero bytes. Verification failure fails the stage loudly
+        instead of deleting blind.
+        """
+        from app.storage.prune import prune_video_intermediates
+
+        _, version, _ = self._records(context)
+        if not version.published_path:
+            raise RuntimeError("cleanup found no published path on the version")
+        published = Path(version.published_path)
+
+        context.log("[CLEANUP] [1/2] Verifying packaged renditions...", "INFO")
+        context.update_progress(20.0, {"step": "Verifying package"})
+        result = prune_video_intermediates(published, dry_run=True)
+        if result["reason"] not in ("ok", "nothing to prune"):
+            raise RuntimeError(f"cleanup refused: {result['reason']}")
+
+        context.log("[CLEANUP] [2/2] Pruning encode intermediates...", "INFO")
+        video_rows = list(
+            context.session.scalars(
+                select(VideoRendition).where(
+                    VideoRendition.asset_version_id == version.id
+                )
+            )
+        )
+        for row in video_rows:
+            playlist = published / "package" / row.id / "playlist.m3u8"
+            if playlist.is_file():
+                row.path = str(playlist)
+        for row in context.session.scalars(
+            select(AudioRendition).where(AudioRendition.asset_version_id == version.id)
+        ):
+            playlist = published / "package" / row.id / "playlist.m3u8"
+            if playlist.is_file():
+                row.path = str(playlist)
+        reclaimed = prune_video_intermediates(published, dry_run=False)
+        context.session.commit()
+        reclaimed_mb = round(int(reclaimed["bytes"]) / 1_000_000, 1)
+        context.log(
+            "[CLEANUP] Reclaimed "
+            f"{int(reclaimed['files'])} intermediate file(s) "
+            f"({reclaimed_mb:.1f} MB).",
+            "SUCCESS",
+            {"cleanup_files": int(reclaimed["files"]), "cleanup_mb": reclaimed_mb},
+        )
+        context.update_progress(100.0, {"step": "Intermediates pruned"})
+        return ("CLEANED",)
 
 
 def build_production_handlers(

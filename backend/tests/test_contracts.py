@@ -39,4 +39,4 @@ def test_api_models_emit_camel_case_contracts() -> None:
 def test_pipeline_is_offline_only() -> None:
     assert RUNTIME_PROCESSING_IS_FORBIDDEN is True
     assert OFFLINE_STAGE_ORDER[0] is ProcessingStage.INGEST
-    assert OFFLINE_STAGE_ORDER[-1] is ProcessingStage.PUBLISH
+    assert OFFLINE_STAGE_ORDER[-1] is ProcessingStage.CLEANUP

@@ -119,27 +119,11 @@ esac
 
 mkdir -p "$LOG_DIR"
 
-# Clear existing stale processes on target ports
-for port in "$BACKEND_PORT" "$FRONTEND_PORT" "$PUBLIC_FRONTEND_PORT"; do
-  pids=$(lsof -ti:"$port" 2>/dev/null || true)
-
-  if [[ -n "$pids" ]]; then
-    printf 'start.sh: clearing existing process on port %s (PID: %s)...\n' "$port" "$pids"
-
-    kill -TERM $pids 2>/dev/null || true
-
-    sleep 0.5
-  fi
-done
-
-# Clear stale worker processes
-stale_workers=$(pgrep -f "app.worker.cli" 2>/dev/null || true)
-
-if [[ -n "$stale_workers" ]]; then
-  printf 'start.sh: clearing stale worker processes (PID: %s)...\n' "$stale_workers"
-
-  kill -9 $stale_workers 2>/dev/null || true
-fi
+# Clear stale processes via stop.sh (TERM → wait → KILL escalation with
+# verification — plain TERM never sufficed: the worker traps it mid-stage
+# and orphaned ffmpeg encodes outlive everything). Aborts the boot if
+# anything survives.
+"$ROOT_DIR/stop.sh"
 
 backend_pid=''
 worker_pid=''
@@ -153,16 +137,57 @@ cleanup() {
 
   trap - EXIT INT TERM
 
-  for pid in \
+  # Escalating stop: plain TERM is ignored mid-stage by the worker and
+  # never reaches orphaned ffmpeg children, so wait, KILL, then verify —
+  # the same guarantee stop.sh gives (Ctrl+C must actually stop all).
+  stop_pids() {
+    local label="$1"
+    shift
+    # shellcheck disable=SC2086
+    local pids="$*"
+    if [[ -z "${pids// /}" ]]; then
+      return 0
+    fi
+    # shellcheck disable=SC2086
+    kill -TERM $pids 2>/dev/null || true
+    local waited=0
+    while [[ $waited -lt 8 ]]; do
+      sleep 1
+      waited=$((waited + 1))
+      local alive=""
+      # shellcheck disable=SC2086
+      for pid in $pids; do
+        if kill -0 "$pid" 2>/dev/null; then
+          alive="$alive $pid"
+        fi
+      done
+      if [[ -z "${alive// /}" ]]; then
+        return 0
+      fi
+      pids="$alive"
+    done
+    # shellcheck disable=SC2086
+    kill -9 $pids 2>/dev/null || true
+    sleep 2
+  }
+
+  stop_pids "services" \
     "$cloudflared_pid" \
     "$public_frontend_pid" \
     "$frontend_pid" \
     "$worker_pid" \
     "$backend_pid"
-  do
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
+  # ffmpeg outlives dead parents and answers to no supervisor — reap any
+  # encode working on our tree, same scope as stop.sh.
+  # shellcheck disable=SC2009
+  for pid in $(pgrep -f "ffmpeg" 2>/dev/null || true); do
+    if [[ "$pid" == "$$" ]]; then
+      continue
     fi
+    cmd=$(ps -o command= -p "$pid" 2>/dev/null || true)
+    case "$cmd" in
+      *"/Downloads/movie/"*) stop_pids "orphaned encode" "$pid" ;;
+    esac
   done
 
   if [[ -n "${monitor_pid:-}" ]] && kill -0 "$monitor_pid" 2>/dev/null; then
@@ -276,6 +301,46 @@ if [[ "$WORKER_ENABLED" -eq 1 ]]; then
   ) >"$LOG_DIR/worker.log" 2>&1 &
 
   worker_pid=$!
+fi
+
+# ---------------------------------------------------------------------------
+# Worker boot gate — a worker that dies instantly (bad import, stale code,
+# missing DB) must fail the boot loudly, not idle dead while jobs queue.
+# ---------------------------------------------------------------------------
+
+if [[ "$WORKER_ENABLED" -eq 1 ]]; then
+  printf 'start.sh: waiting for worker to come online...'
+
+  worker_ready=0
+  # Only lines written by THIS boot count — the log appends across runs.
+  worker_log_mark=$(wc -l <"$LOG_DIR/worker.log" 2>/dev/null || echo 0)
+
+  for _ in {1..30}; do
+    if tail -n +"$((worker_log_mark + 1))" "$LOG_DIR/worker.log" 2>/dev/null | grep -q 'offline worker online'; then
+      worker_ready=1
+      printf ' ready!\n'
+      break
+    fi
+
+    if ! kill -0 "$worker_pid" 2>/dev/null; then
+      printf ' worker died on boot!\n'
+
+      tail -n 30 "$LOG_DIR/worker.log" >&2 || true
+
+      exit 1
+    fi
+
+    printf '.'
+    sleep 0.5
+  done
+
+  if [[ "$worker_ready" -eq 0 ]]; then
+    printf ' worker never came online!\n'
+
+    tail -n 30 "$LOG_DIR/worker.log" >&2 || true
+
+    exit 1
+  fi
 fi
 
 # ---------------------------------------------------------------------------

@@ -3,7 +3,8 @@
 import { Check, Settings2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { MediaFamily } from "@/types/v3";
-import { FAMILY_PREFERENCE } from "@/core/playback/MediaFamilySelector";
+import { FAMILY_PREFERENCE, familyDecodable } from "@/core/playback/MediaFamilySelector";
+import { useCapability } from "@/lib/capability";
 import { familyCodecHdr, formatDataPerHour, formatRenditionLabel } from "@/lib/formatters";
 
 export interface QualityLevel {
@@ -53,6 +54,10 @@ export function QualityMenu({
   const ordered = FAMILY_PREFERENCE.filter(
     (f) => availableFamilies.includes(f) && (familyLevels[f]?.length ?? 0) > 0,
   );
+  // Decoders vary: grey out families this device cannot play (e.g. AV1 on
+  // a pre-AV1 iPhone) so a manual pick can never strand playback. While
+  // the shared probe is still resolving, everything stays selectable.
+  const { capability } = useCapability();
   // Families with no parsed manifest yet still get a section once levels
   // arrive; the current family always renders (its live levels come from
   // the hls-levels event even if the pre-parse failed).
@@ -131,11 +136,13 @@ export function QualityMenu({
               {ordered.map((family) => {
                 const levels = (familyLevels[family] ?? []).slice().sort((a, b) => b.height - a.height);
                 if (levels.length === 0) return null;
+                const playable = !capability || familyDecodable(capability, family);
                 return (
-                  <div key={family} className="pt-2 border-t border-[#333333] first:border-t-0">
+                  <div key={family} className={`pt-2 border-t border-[#333333] first:border-t-0 ${playable ? "" : "opacity-45"}`}>
                     <p className="tnum px-3 pb-1.5 font-sans text-[10px] uppercase font-semibold tracking-wider text-[#8E8E8E]">
                       {familyLabel(family)}
                       {family === currentFamily ? " · Active" : ""}
+                      {!playable ? " · Unsupported" : ""}
                     </p>
                     <div className="space-y-0.5">
                       {levels.map((level) => {
@@ -145,6 +152,7 @@ export function QualityMenu({
                           <button
                             key={`${family}-${level.index}`}
                             type="button"
+                            disabled={!playable}
                             onClick={() => {
                               onSelectLevel(family, level.index);
                               onClose();

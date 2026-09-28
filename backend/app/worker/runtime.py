@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import ProcessingJob
 from app.storage.filesystem import LibraryStorage
-from app.worker.pipeline import OfflinePipeline
+from app.worker.pipeline import OfflinePipeline, StaleCodeRestart, code_fingerprint
 from app.worker.reconciliation import reconcile_publication_intents
 from app.worker.scheduler import ClaimedJob
 
@@ -42,7 +42,7 @@ class WorkerRuntime:
         self.worker_id = worker_id
         self.poll_interval_seconds = poll_interval_seconds
 
-    def run_once(self) -> WorkerRun:
+    def run_once(self, *, code_baseline: float | None = None) -> WorkerRun:
         with self.session_factory() as session:
             pipeline = self.pipeline_factory()
             reconcile_publication_intents(
@@ -59,7 +59,7 @@ class WorkerRuntime:
             job = session.get(ProcessingJob, claimed.job_id)
             if job is None:
                 raise RuntimeError(f"claimed job disappeared: {claimed.job_id}")
-            pipeline.run_job(session, job)
+            pipeline.run_job(session, job, code_baseline=code_baseline)
             return WorkerRun(claimed, job.status == "COMPLETED")
 
     def run_until_idle(self) -> list[WorkerRun]:
@@ -75,28 +75,35 @@ class WorkerRuntime:
         import traceback
 
         event = stop_event or threading.Event()
+        baseline = code_fingerprint()
         print(
             f"Cinema v3 offline worker online (worker_id={self.worker_id}, interval={self.poll_interval_seconds}s)",
             flush=True,
         )
-        code_fingerprint = _code_fingerprint()
+        print(f"Cinema v3 worker code baseline: {_code_rev()} ({baseline:.0f})", flush=True)
         while not event.is_set():
             try:
-                result = self.run_once()
+                # Freshness gate (pre-claim): code edits must never start
+                # work on stale logic. Mid-job edits are caught at stage
+                # boundaries inside run_job; checkpoints stand, the
+                # supervisor respawns fresh, the job resumes.
+                if code_fingerprint() != baseline:
+                    print(
+                        "Cinema v3 worker detected code changes; exiting "
+                        "for supervisor respawn with fresh code.",
+                        flush=True,
+                    )
+                    return
+                result = self.run_once(code_baseline=baseline)
                 if result.claimed is None:
-                    # Self-update guard: code edits while the worker idles
-                    # must never process the next job with stale logic (it
-                    # once re-encoded HDR-flagged H.264 after the planner
-                    # fix landed). Exit; the supervisor respawns fresh code.
-                    # Never checked mid-job — only on idle iterations.
-                    if _code_fingerprint() != code_fingerprint:
-                        print(
-                            "Cinema v3 worker detected code changes; exiting "
-                            "for supervisor respawn with fresh code.",
-                            flush=True,
-                        )
-                        return
                     event.wait(self.poll_interval_seconds)
+            except StaleCodeRestart:
+                print(
+                    "Cinema v3 worker detected code changes mid-job; exiting "
+                    "for supervisor respawn with fresh code.",
+                    flush=True,
+                )
+                return
             except Exception as exc:
                 print(
                     f"Cinema v3 offline worker caught loop exception: {exc}",
@@ -107,19 +114,35 @@ class WorkerRuntime:
                 event.wait(self.poll_interval_seconds)
 
 
-def _code_fingerprint() -> float:
-    """Max mtime of tracked `app/**/*.py` — cheap staleness signal."""
+def _code_rev() -> str:
+    """Short git revision for the boot line — answers 'which code is this
+    worker running' without guessing. Falls back when git is unavailable."""
     import os
+    import subprocess
 
-    root = os.path.join(os.path.dirname(__file__), "..")
-    latest = 0.0
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for name in filenames:
-            if name.endswith(".py"):
-                try:
-                    mtime = os.path.getmtime(os.path.join(dirpath, name))
-                except OSError:
-                    continue
-                if mtime > latest:
-                    latest = mtime
-    return latest
+    repo_root = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    )
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=repo_root,
+        )
+        candidate = out.stdout.strip()
+        if not candidate:
+            return "unversioned"
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=repo_root,
+        )
+        if dirty.stdout.strip():
+            candidate += "+dirty"
+        return candidate
+    except Exception:
+        return "unversioned"

@@ -121,7 +121,7 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
           {isQualitySearch ? (
             <>
               <span className="font-sans tnum text-2xl font-semibold text-status-completed tabular-nums">
-                {metrics?.vmaf != null ? metrics.vmaf.toFixed(1) : "93.0"}
+                {metrics?.vmaf != null ? metrics.vmaf.toFixed(1) : "90.0"}
               </span>
               <span className="font-sans tnum text-xs text-text-tertiary">/ 100 VMAF</span>
             </>
