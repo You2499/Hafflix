@@ -147,6 +147,20 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     setVideoEl(el);
   }, []);
 
+  // Watch page never scrolls: lock the document for the whole playback
+  // session so iPhone/iPad/Android can't rubber-band or scroll behind
+  // inline or fullscreen video. Restored on unmount.
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    const prevOverscroll = document.documentElement.style.overscrollBehavior;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overscrollBehavior = "none";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.documentElement.style.overscrollBehavior = prevOverscroll;
+    };
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     let resumePosition: number | null = null;
@@ -264,7 +278,21 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       }
     };
 
-    const onTimeUpdate = () => persist();
+    const lastAdvanceRef: { current: number } = { current: -1 };
+    const onTimeUpdate = () => {
+      persist();
+      // Ground truth: time advancing means data is flowing — a stuck
+      // 'waiting' (common on iPad native HLS after seeks) must not pin
+      // the buffering pill + OSD forever.
+      try {
+        if (video.currentTime !== lastAdvanceRef.current) {
+          lastAdvanceRef.current = video.currentTime;
+          setIsStalled(false);
+        }
+      } catch {
+        // ignore — progress tracking is best-effort
+      }
+    };
     const onPlay = () => {
       setIsPlaying(true);
       // NOTE: do NOT clear autoplayBlocked here — 'play' fires before any
@@ -279,7 +307,13 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       setAutoplayBlocked(false);
     };
     const onWaiting = () => {
-      // Playing but starved: pin the OSD and re-attempt if we ended paused.
+      // iPad native HLS fires spurious 'waiting' on seeks even with a
+      // healthy buffer — only pin the stall UI when truly starved.
+      try {
+        if (!video.paused && video.readyState >= 3) return;
+      } catch {
+        // fall through — assume genuine stall if state is unreadable
+      }
       setIsStalled(true);
       attemptAutoplay();
     };
@@ -562,6 +596,17 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     const bandwidthTimer = window.setInterval(() => {
       void bandwidthTick();
     }, 5000);
+    // Stall reconciler (iPad fix): 'waiting' can stick on native HLS even
+    // while frames advance. Every 1.5s, if the element is playing with a
+    // healthy buffer, release a stale stall so the pill + pinned OSD clear.
+    const stallTimer = window.setInterval(() => {
+      if (disposed) return;
+      try {
+        if (!video.paused && video.readyState >= 3) setIsStalled(false);
+      } catch {
+        // ignore — next tick re-evaluates
+      }
+    }, 1500);
 
     // Autoplay was requested (?autoplay=1 is set by every Play entry point).
     // The click gesture usually decayed during navigation + manifest fetch,
@@ -726,6 +771,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     return () => {
       disposed = true;
       window.clearInterval(bandwidthTimer);
+      window.clearInterval(stallTimer);
       window.removeEventListener("beforeunload", sendBeaconProgress);
       window.removeEventListener("pagehide", sendBeaconProgress);
       persist(true);

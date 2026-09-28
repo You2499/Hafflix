@@ -13,6 +13,7 @@ import type * as crypto from "../crypto.js";
 import type * as history from "../history.js";
 import type * as http from "../http.js";
 import type * as movies from "../movies.js";
+import type * as spotlight from "../spotlight.js";
 import type * as users from "../users.js";
 import type * as watchlist from "../watchlist.js";
 
@@ -28,6 +29,7 @@ declare const fullApi: ApiFromModules<{
   history: typeof history;
   http: typeof http;
   movies: typeof movies;
+  spotlight: typeof spotlight;
   users: typeof users;
   watchlist: typeof watchlist;
 }>;

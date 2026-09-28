@@ -1,10 +1,24 @@
 "use client";
 
-import React from "react";
+import type { CSSProperties } from "react";
 
-/** Flat static block. No shimmer, no motion — geometry does the talking. */
-export function Skel({ className = "" }: { className?: string }) {
-  return <div aria-hidden="true" className={`rounded-md bg-[#222222] ${className}`} />;
+/**
+ * THE skeleton language — one primitive, one animation, entire app.
+ * Flat tone (per-instance bg from the Hafflix surface scale), soft
+ * 2px edge feather, and a single very faint opacity drift (1 → 0.93 over
+ * 4.5s) so loading reads alive without ever pulsing, shimmering,
+ * rippling or throbbing. Compositor thread only. Static planes
+ * (.sr-skeleton, image tone bases) carry no motion at all.
+ * Reduced-motion collapses to static via the global media rule.
+ */
+export function Skel({
+  className = "",
+  style,
+}: {
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return <div aria-hidden="true" className={`hx-skel ${className}`} style={style} />;
 }
 
 const TABLE_WIDTHS = [52, 34, 44, 28, 61, 25];
@@ -27,7 +41,7 @@ export function SkeletonTable({ rows = 5, label = "Loading" }: SkeletonTableProp
       <div aria-hidden="true">
         <div className="flex h-9 items-center gap-4 border-b border-[#222222] px-4">
           {[30, 18, 24, 16].map((w, i) => (
-            <div key={i} className="h-2.5 rounded bg-[#222222]" style={{ width: `${w}%` }} />
+            <Skel key={i} className="h-2.5 rounded bg-[#222222]" style={{ width: `${w}%` }} />
           ))}
         </div>
         {Array.from({ length: rows }).map((_, r) => (
@@ -36,7 +50,7 @@ export function SkeletonTable({ rows = 5, label = "Loading" }: SkeletonTableProp
             className="flex h-11 items-center gap-4 border-b border-[#1A1A1A] px-4 last:border-0"
           >
             {TABLE_WIDTHS.map((w, c) => (
-              <div
+              <Skel
                 key={c}
                 className="h-2.5 rounded bg-[#222222]"
                 style={{ width: `${w * ((r % 3) + 2) / 4}%`, maxWidth: 220 }}

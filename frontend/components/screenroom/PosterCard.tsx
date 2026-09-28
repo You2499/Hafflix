@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import { Film, Play } from "lucide-react";
 import type { LibraryAsset } from "@/types/v3";
 import { treatmentOverlayStyle } from "@/lib/treatment";
+import { useDecodedImgRef } from "@/lib/img-ready";
+import { SkeletonImage } from "./primitives/SkeletonImage";
 
 interface PosterCardProps {
   asset: LibraryAsset;
@@ -36,10 +37,17 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
   const ready = posterSettled && treatmentSettled;
   const showTreatment = ready && posterLoaded && treatmentLoaded;
 
+  // Cache-hot treatment can decode before onLoad attaches — resolve on mount.
+  const treatmentRef = useDecodedImgRef(
+    () => setTreatmentLoaded(true),
+    () => setTreatmentFailed(true),
+  );
+
   return (
     <article className="group relative w-full select-none">
-      {/* Layer 0: 16px Container Plane with Surface Elevation & Vertical Lift */}
-      <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-[#141414] shadow-md transition-all duration-200 ease-out group-hover:-translate-y-1 group-hover:bg-[#1C1C1C] group-hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/[0.04] transform-gpu [isolation:isolate]">
+      {/* Layer 0: 16px Container Plane with Surface Elevation & Vertical Lift.
+          Transparent until art arrives — no wash, ring carries the shape. */}
+      <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-transparent shadow-md transition-all duration-200 ease-out group-hover:-translate-y-1 group-hover:bg-[#1C1C1C] group-hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/[0.04] transform-gpu [isolation:isolate]">
         {/* Modal open trigger button (full card click surface) */}
         <button
           type="button"
@@ -50,23 +58,18 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
           <span className="sr-only">{asset.title}</span>
         </button>
 
-        {/* Layer 1: Cover Artwork */}
+        {/* Layer 1: Cover Artwork — held until the treatment is also decoded
+            so photo + logo reveal in the same instant (or photo alone when
+            there is no treatment) */}
         {asset.posterUrl ? (
-          <Image
+          <SkeletonImage
             src={asset.posterUrl}
             alt=""
-            fill
             sizes="(max-width: 640px) 70vw, (max-width: 1024px) 35vw, 320px"
-            loading={eager ? "eager" : "lazy"}
-            fetchPriority={eager ? "high" : "auto"}
-            decoding="async"
-            draggable={false}
+            eager={eager}
+            reveal={!hasTreatment || treatmentLoaded || treatmentFailed}
             onLoad={() => setPosterLoaded(true)}
             onError={() => setPosterFailed(true)}
-            className={`object-cover object-center transition-opacity duration-150 ease-out ${
-              ready && posterLoaded ? "opacity-100" : "opacity-0"
-            }`}
-            data-loaded={posterLoaded}
           />
         ) : null}
 
@@ -83,11 +86,13 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
           </div>
         )}
 
-        {/* Layer 2: Scrim restricted strictly to bottom 45% */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[45%] scrim-card-bottom"
-        />
+        {/* Layer 2: Scrim strictly over decoded art — never on empty card */}
+        {posterLoaded && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[45%] scrim-card-bottom"
+          />
+        )}
 
         {/* Layer 3: Title Treatment SVG/PNG (respecting admin positioning) or Title Text Fallback */}
         {asset.titleTreatmentUrl ? (
@@ -98,6 +103,7 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
+              ref={treatmentRef}
               src={asset.titleTreatmentUrl}
               alt=""
               draggable={false}

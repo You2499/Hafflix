@@ -12,6 +12,7 @@ import {
   pickSpotlight,
   sortTitles,
   type GenreRow,
+  type SpotlightContext,
 } from "@/lib/catalog-selectors";
 import type { CatalogSort } from "@/lib/catalog-selectors";
 
@@ -35,6 +36,7 @@ export function useCatalog(
   continueItems: ContinueItem[],
   search: string,
   sort: CatalogSort,
+  spotlightCtx: SpotlightContext = {},
 ): CatalogResult {
   return useMemo(() => {
     const continueIds = new Set(continueItems.map((i) => i.asset_id));
@@ -42,11 +44,11 @@ export function useCatalog(
     return {
       visible: sortTitles(filtered, sort),
       counts: { total: filtered.length },
-      heroPick: pickSpotlight(library, continueIds, search, "all"),
+      heroPick: pickSpotlight(library, continueIds, search, "all", spotlightCtx),
       processingHero: pickProcessingSpotlight(processing, search, "all"),
       active: activeJobs(processing),
       failed: failedJobs(processing),
       genreRows: groupTitlesByGenre(library, sort),
     };
-  }, [library, processing, continueItems, search, sort]);
+  }, [library, processing, continueItems, search, sort, spotlightCtx]);
 }

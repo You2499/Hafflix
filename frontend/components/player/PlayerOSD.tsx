@@ -156,8 +156,14 @@ export function PlayerOSD({
     };
 
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(!!document.fullscreenElement || !!doc.webkitFullscreenElement);
     };
+
+    // iPhone Safari never fires standard fullscreenchange — it uses
+    // separate begin/end events on the video element for native playback.
+    const handleWebkitBegin = () => setIsFullscreen(true);
+    const handleWebkitEnd = () => setIsFullscreen(false);
 
     video.addEventListener("timeupdate", handleTimeUpdate);
     video.addEventListener("progress", syncBuffered);
@@ -166,6 +172,8 @@ export function PlayerOSD({
     video.addEventListener("durationchange", handleDurationChange);
     video.addEventListener("volumechange", handleVolumeChange);
     document.addEventListener("fullscreenchange", handleFullscreenChange);
+    video.addEventListener("webkitbeginfullscreen", handleWebkitBegin);
+    video.addEventListener("webkitendfullscreen", handleWebkitEnd);
 
     handleTimeUpdate();
     handleDurationChange();
@@ -179,6 +187,8 @@ export function PlayerOSD({
       video.removeEventListener("durationchange", handleDurationChange);
       video.removeEventListener("volumechange", handleVolumeChange);
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      video.removeEventListener("webkitbeginfullscreen", handleWebkitBegin);
+      video.removeEventListener("webkitendfullscreen", handleWebkitEnd);
     };
   }, [video]);
 
@@ -251,10 +261,26 @@ export function PlayerOSD({
           break;
         case "f":
           e.preventDefault();
-          if (!document.fullscreenElement) {
-            void video.parentElement?.requestFullscreen().catch(() => undefined);
-          } else {
-            void document.exitFullscreen().catch(() => undefined);
+          {
+            const doc = document as Document & { webkitFullscreenElement?: Element | null };
+            if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
+              try {
+                const orient = screen.orientation as ScreenOrientation & {
+                  lock?: (o: "landscape") => Promise<void>;
+                };
+                void orient.lock?.("landscape").catch(() => undefined);
+              } catch {
+                // ignore — orientation lock is optional
+              }
+              try {
+                const res = video.parentElement?.requestFullscreen() as unknown;
+                if (res instanceof Promise) void (res as Promise<void>).catch(() => undefined);
+              } catch {
+                // ignore — button path has the webkit fallback
+              }
+            } else if (document.fullscreenElement) {
+              void document.exitFullscreen().catch(() => undefined);
+            }
           }
           break;
         case ".":
@@ -276,12 +302,33 @@ export function PlayerOSD({
 
   const toggleFullscreen = () => {
     if (!video) return;
-    if (!document.fullscreenElement) {
+    type WebkitVideo = HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+      webkitExitFullscreen?: () => void;
+    };
+    type WebkitDoc = Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => void;
+    };
+    const doc = document as WebkitDoc;
+    const vid = video as WebkitVideo;
+    const inFullscreen = !!document.fullscreenElement || !!doc.webkitFullscreenElement;
+    if (!inFullscreen) {
+      // Best-effort landscape on phones/tablets (Android Chrome, iPad
+      // Safari) — failure must never block the fullscreen request itself.
+      try {
+        const orient = screen.orientation as ScreenOrientation & {
+          lock?: (o: "landscape") => Promise<void>;
+        };
+        void orient.lock?.("landscape").catch(() => undefined);
+      } catch {
+        // ignore — orientation lock is optional
+      }
       // iPhone Safari has no element fullscreen: fall back to the native
       // video presentation instead of failing silently.
       const fallback = () => {
         try {
-          (video as unknown as { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
+          vid.webkitEnterFullscreen?.();
         } catch {
           // ignore — no fullscreen avenue on this engine
         }
@@ -296,7 +343,27 @@ export function PlayerOSD({
       if (pending) void pending.catch(fallback);
       else fallback();
     } else {
-      void document.exitFullscreen().catch(() => undefined);
+      try {
+        const orient = screen.orientation as ScreenOrientation & { unlock?: () => void };
+        orient.unlock?.();
+      } catch {
+        // ignore — orientation lock is optional
+      }
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      } else {
+        // iPhone native presentation — standard exit is a no-op here.
+        try {
+          (doc.webkitExitFullscreen?.call(document) as unknown) as void;
+        } catch {
+          // ignore
+        }
+        try {
+          vid.webkitExitFullscreen?.();
+        } catch {
+          // ignore
+        }
+      }
     }
   };
 

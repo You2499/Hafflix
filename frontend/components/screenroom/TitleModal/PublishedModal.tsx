@@ -10,6 +10,7 @@ import type { LibraryAsset } from "@/types/v3";
 import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
 import { viewerDuration } from "@/lib/catalog-selectors";
+import { useDecodedImgRef } from "@/lib/img-ready";
 import { hrefForWatch } from "@/lib/watch-handoff";
 import { DialogShell } from "../primitives/DialogShell";
 import { ActionButton } from "../primitives/ActionButton";
@@ -21,6 +22,9 @@ interface PublishedModalProps {
   isOpen: boolean;
   onClose: () => void;
   resumeLabel: string | null;
+  resumeTimeLeft?: string | null;
+  resumeFraction?: number | null;
+  isCompleted?: boolean;
 }
 
 /**
@@ -35,7 +39,7 @@ interface PublishedModalProps {
  * - Self-explanatory sections (no redundant "Synopsis" or "Cast" visual labels; sr-only for WCAG).
  * - Exact structural wireframe skeleton for CLS = 0.
  */
-export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: PublishedModalProps) {
+export function PublishedModal({ asset, isOpen, onClose, resumeLabel, resumeTimeLeft, resumeFraction, isCompleted }: PublishedModalProps) {
   const router = useRouter();
   const viewerId = getViewerId();
 
@@ -46,11 +50,32 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
   const toggleWatchlistMutation = useMutation(api.watchlist.toggle);
 
   const [optimisticSaved, setOptimisticSaved] = useState<boolean | null>(null);
+  const [treatmentLoaded, setTreatmentLoaded] = useState(false);
+  const [treatmentFailed, setTreatmentFailed] = useState(false);
+  const [heroSettled, setHeroSettled] = useState(false);
+  const [forceShow, setForceShow] = useState(false);
   const isSaved = optimisticSaved !== null ? optimisticSaved : (isSavedQuery ?? false);
 
   useEffect(() => {
     setOptimisticSaved(null);
+    setTreatmentLoaded(false);
+    setTreatmentFailed(false);
+    setHeroSettled(false);
+    setForceShow(false);
   }, [asset?.id]);
+
+  // Safety: never hold the dialog past a few seconds even if art stalls.
+  useEffect(() => {
+    if (!asset?.id) return;
+    const timer = window.setTimeout(() => setForceShow(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [asset?.id]);
+
+  // Cache-hot treatment can decode before onLoad attaches — resolve on mount.
+  const treatmentRef = useDecodedImgRef(
+    () => setTreatmentLoaded(true),
+    () => setTreatmentFailed(true),
+  );
 
   const toggleWatchlist = async () => {
     if (!asset?.id) return;
@@ -84,56 +109,10 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
 
   if (!isOpen) return null;
 
-  // Exact Structural Wireframe Skeleton (CLS = 0)
-  if (!asset) {
-    return (
-      <DialogShell open labelledBy="hx-details-title" width="lg" onClose={onClose}>
-        <div
-          className="relative flex max-h-[90vh] flex-col overflow-hidden overflow-y-auto scrollbar-none"
-          aria-busy="true"
-        >
-          <p role="status" className="sr-only">
-            Loading title details
-          </p>
-
-          {/* Hero Art wireframe */}
-          <div className="relative h-[240px] sm:h-[300px] md:h-[360px] w-full shrink-0 overflow-hidden bg-[#121212]">
-            <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-transparent to-transparent" />
-          </div>
-
-          {/* Modal content body skeleton (no dividers, overlaid on hero art) */}
-          <div className="relative z-10 -mt-24 sm:-mt-30 md:-mt-36 px-6 sm:px-8 pb-8 space-y-4 sm:space-y-5" aria-hidden="true">
-            {/* Title treatment and metadata group skeleton */}
-            <div className="space-y-2 sm:space-y-2.5">
-              <div className="h-10 sm:h-12 w-48 rounded bg-[#1C1C1C]" />
-              <div className="flex flex-wrap gap-2">
-                <div className="h-4 w-28 rounded bg-[#1E1E1E]" />
-                <div className="h-6 w-14 rounded-full bg-[#1E1E1E]" />
-                <div className="h-6 w-20 rounded-full bg-[#1E1E1E]" />
-              </div>
-            </div>
-            {/* Action buttons skeleton */}
-            <div className="flex gap-3">
-              <div className="h-11 w-32 rounded-full bg-[#1E1E1E]" />
-              <div className="h-11 w-11 rounded-full bg-[#1E1E1E]" />
-            </div>
-            {/* Compact qualification strip skeleton */}
-            <div className="h-6 w-56 rounded-full bg-[#1C1C1C]" />
-            <div className="space-y-2 max-w-[70ch]">
-              <div className="h-4 w-full rounded bg-[#1E1E1E]" />
-              <div className="h-4 w-[94%] rounded bg-[#1E1E1E]" />
-              <div className="h-4 w-[85%] rounded bg-[#1E1E1E]" />
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="h-24 rounded-[16px] bg-[#181818]" />
-              ))}
-            </div>
-          </div>
-        </div>
-      </DialogShell>
-    );
-  }
+  // No skeleton mock: the dialog mounts only with real data, then the
+  // whole body dissolves in one instant once art settles (or the safety
+  // timer fires). Refresh-with-modal opens complete, never half-built.
+  if (!asset) return null;
 
   const prewarm = () => {
     preloadPlaybackSource(asset.id);
@@ -147,30 +126,47 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
 
   const cast = (asset.cast ?? []).filter((m) => m && m.name).slice(0, 12);
 
+  // All-at-once: the whole body joins hero + treatment in one dissolve.
+  const showAll =
+    forceShow || (heroSettled && (!asset.titleTreatmentUrl || treatmentFailed || treatmentLoaded));
+
   return (
     <DialogShell open={isOpen} labelledBy="hx-details-title" width="lg" onClose={onClose}>
-      <div className="relative flex max-h-[90vh] flex-col overflow-hidden overflow-y-auto scrollbar-none">
-        {/* Layer 2: Hero Header (Artwork only + Close button) */}
+      <div
+        className={`relative flex max-h-[90vh] flex-col overflow-hidden overflow-y-auto scrollbar-none transition-opacity duration-300 ease-out ${
+          showAll ? "opacity-100" : "opacity-0"
+        }`}
+      >
+        {/* Layer 2: Hero Header (skeleton-backed artwork + Close button) */}
         <HeroArt
           src={asset.backdropUrl || asset.posterUrl}
           title={asset.title}
           onClose={onClose}
+          reveal={!asset.titleTreatmentUrl || treatmentFailed || treatmentLoaded}
+          onLoad={() => setHeroSettled(true)}
+          onError={() => setHeroSettled(true)}
         />
 
         {/* Layer 3: Unified Single-Scroll Modal Body (Overlaid on lower hero image) */}
         <div className="relative z-10 -mt-24 sm:-mt-30 md:-mt-36 px-6 sm:px-8 pb-8 space-y-4 sm:space-y-5">
           {/* Title Treatment & Metadata Group — Overlaid on top of Hero Art */}
           <div className="space-y-2.5 sm:space-y-3">
-            {/* Extracted Title Treatment Logo placed gracefully ABOVE metadata (identical to Spotlight) */}
-            {asset.titleTreatmentUrl ? (
+            {/* Extracted Title Treatment Logo — laid out always (no shift),
+                revealed only once hero + logo have both decoded */}
+            {asset.titleTreatmentUrl && !treatmentFailed ? (
               <div className="max-h-[56px] sm:max-h-[72px] md:max-h-[84px] max-w-[280px] sm:max-w-[360px] md:max-w-[420px] flex items-end drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={asset.titleTreatmentUrl}
-                  alt={asset.title}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              ref={treatmentRef}
+              src={asset.titleTreatmentUrl}
+              alt={asset.title}
                   draggable={false}
                   decoding="async"
-                  className="max-h-[56px] sm:max-h-[72px] md:max-h-[84px] w-auto max-w-full object-contain object-left"
+                  onLoad={() => setTreatmentLoaded(true)}
+                  onError={() => setTreatmentFailed(true)}
+                  className={`max-h-[56px] sm:max-h-[72px] md:max-h-[84px] w-auto max-w-full object-contain object-left transition-opacity duration-150 ease-out ${
+                    heroSettled && treatmentLoaded ? "opacity-100" : "opacity-0"
+                  }`}
                 />
                 <h2 id="hx-details-title" className="sr-only">
                   {asset.title}
@@ -216,15 +212,15 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
             <ActionButton
               variant="play"
               size="lg"
-              label={resumeLabel ?? "Play"}
-              ariaLabel={resumeLabel ? `${resumeLabel}, ${asset.title}` : `Play ${asset.title}`}
+              label={isCompleted ? "Watch Again" : (resumeLabel ?? "Play")}
+              ariaLabel={`${isCompleted ? "Watch Again" : (resumeLabel ?? "Play")} ${asset.title}`}
               href={hrefForWatch(asset.id)}
               onPress={() => {
                 prewarm();
                 onClose();
               }}
               autoFocus
-              leadingIcon="play"
+              leadingIcon={isCompleted ? "replay" : "play"}
             />
 
             <button
@@ -241,6 +237,28 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
               {isSaved ? <Check className="h-5 w-5" /> : <Plus className="h-5 w-5" />}
             </button>
           </div>
+
+          {/* Resume progress row: rail-style rule + time left, below the CTA */}
+          {!isCompleted && (resumeFraction != null || resumeTimeLeft != null) && (
+            <div className="flex w-full max-w-[420px] items-center gap-3 pt-1">
+              {resumeFraction != null && (
+                <span
+                  aria-hidden="true"
+                  className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-[#262626]"
+                >
+                  <span
+                    className="block h-full rounded-full bg-[#E60023]"
+                    style={{ width: `${Math.round(resumeFraction * 100)}%` }}
+                  />
+                </span>
+              )}
+              {resumeTimeLeft != null && (
+                <span className="tnum shrink-0 font-sans text-xs font-medium text-[#8E8E8E]">
+                  {resumeTimeLeft}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Client Device & Hardware Qualification Capsule */}
           <DeviceQualificationCard asset={asset} />
@@ -272,7 +290,7 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel }: Publishe
                         alt={member.name}
                         loading="lazy"
                         draggable={false}
-                        className="h-14 w-14 rounded-full object-cover shadow-md mb-2"
+                        className="h-14 w-14 rounded-full bg-[#222222] object-cover shadow-md mb-2"
                       />
                     ) : (
                       <div

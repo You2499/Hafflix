@@ -7,8 +7,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useQuery, useMutation, useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { CustomPasswordInput } from "@/components/primitives/CustomPasswordInput";
-import { ProfileAvatar } from "./ProfileAvatar";
 import { AuthLoadingScreen } from "./AuthLoadingScreen";
+import { ProfileAvatar } from "./ProfileAvatar";
 import { friendlyAuthError } from "./authErrors";
 
 interface ProfileSelectorProps {
@@ -119,23 +119,33 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
       a.username.localeCompare(b.username, undefined, { sensitivity: "base" }),
     );
 
+  // Shell mounts opaque (the veil cuts to an identical canvas invisibly);
+  // inner views carry all entrance motion. Never fade the root — its own
+  // wash going transparent is exactly the black flash.
   return (
     <motion.main
-      initial={{ opacity: 0 }}
+      initial={false}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.25, ease: EASE }}
+      transition={{ duration: 0.2, ease: EASE }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
       style={{
         background: [
-          "radial-gradient(130% 100% at 50% 0%, rgba(230, 0, 35, 0.20) 0%, rgba(230, 0, 35, 0.05) 42%, transparent 66%)",
-          "radial-gradient(120% 90% at 50% 112%, rgba(230, 0, 35, 0.10) 0%, transparent 55%)",
+          "radial-gradient(150% 110% at 50% 0%, rgba(230, 0, 35, 0.32) 0%, rgba(230, 0, 35, 0.10) 45%, transparent 72%)",
           "#0A0A0A",
         ].join(","),
       }}
     >
-      {/* Hafflix lockup — identical bar geometry to the main Masthead (h-16, same gutters, h-6 mark) */}
-      <div className="absolute top-0 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14">
+      {/* Hafflix lockup — identical bar geometry to the main Masthead.
+          Hidden while loading (the centered mark owns that phase). Fades in
+          late so it lands with the composed grid, not ahead of it. */}
+      {users !== undefined && (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.4, ease: EASE, delay: 0.3 }}
+        className="absolute top-2 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14"
+      >
         <Image
           src="/hafflix-logo.png"
           alt="Hafflix"
@@ -144,25 +154,16 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
           priority
           className="h-6 w-auto object-contain"
         />
-      </div>
+      </motion.div>
+      )}
 
       <div className="w-full max-w-5xl px-6 flex flex-col items-center">
-        {/* Loader, grid and password crossfade through one presence boundary,
-            so the loading mark hands off to the staggered grid instead of
-            hard-cutting into it. Grid/password overlap (popLayout); the
-            loader exits first (wait) so its mark never collides. */}
+        {/* Loader hands off to the grid; grid/password overlap. While Convex
+            users resolve, hold the exact instant veil (same pixels as the
+            pre-hydration gate) — never a second, separate loader. */}
         <AnimatePresence mode="wait">
           {users === undefined ? (
-            <motion.div
-              key="auth-loading"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0, transition: { duration: 0.18, ease: EASE } }}
-              transition={{ duration: 0.2, ease: EASE }}
-              className="flex flex-col items-center py-10"
-            >
-              <AuthLoadingScreen bare />
-            </motion.div>
+            <AuthLoadingScreen key="auth-loading" instant />
           ) : (
             <AnimatePresence mode="popLayout" key="views">
               {!selectedUser ? (
@@ -186,7 +187,7 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
                 }
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.3, ease: EASE, delay: gridAnimated.current ? 0.04 : 0.05 }}
-                className="text-2xl sm:text-3xl md:text-4xl font-semibold tracking-tight text-white mb-8 sm:mb-10"
+                className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight text-white mb-6 sm:mb-8"
               >
                 Who&apos;s watching?
               </motion.h1>
@@ -231,13 +232,13 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
                         setPassword("");
                         setError("");
                       }}
-                      className="group flex flex-col items-center gap-3 rounded-2xl px-2.5 py-3 lg:px-4 lg:py-4 transition-colors duration-200 ease-out hover:bg-white/[0.06] outline-none"
+                      className="group flex flex-col items-center gap-2.5 rounded-2xl px-2.5 py-3 lg:px-4 lg:py-4 transition-colors duration-200 ease-out hover:bg-white/[0.06] outline-none"
                     >
                       <ProfileAvatar
                         name={user.username}
                         size="lg"
                       />
-                      <span className="font-sans text-sm md:text-base text-[#808080] group-hover:text-white transition-colors duration-200 capitalize font-normal text-center truncate max-w-[110px] sm:max-w-[130px]">
+                      <span className="font-sans text-sm md:text-base text-[#A3A3A3] group-hover:text-white transition-colors duration-200 capitalize font-medium text-center truncate max-w-[110px] sm:max-w-[130px]">
                         {user.username}
                       </span>
                     </motion.button>

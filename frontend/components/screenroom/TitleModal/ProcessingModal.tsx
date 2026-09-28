@@ -8,6 +8,7 @@ import { etaLabel } from "@/lib/catalog-selectors";
 import { formatDuration } from "@/lib/formatters";
 import { DialogShell } from "../primitives/DialogShell";
 import { ActionButton } from "../primitives/ActionButton";
+import { SkeletonImage } from "../primitives/SkeletonImage";
 
 interface ProcessingModalProps {
   job: ProcessingJobCard | null;
@@ -94,10 +95,15 @@ export function ProcessingModal({
         {/* Header: Poster thumbnail + Title + 40px Close Button */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="relative h-14 sm:h-16 aspect-video shrink-0 overflow-hidden rounded-[10px] bg-[#000000]">
+            <div className="relative h-14 sm:h-16 aspect-video shrink-0 overflow-hidden rounded-[10px] bg-transparent">
               {posterUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={posterUrl} alt="" className="h-full w-full object-cover object-center" />
+                <SkeletonImage
+                  src={posterUrl}
+                  alt=""
+                  sizes="120px"
+                  unoptimized
+                  toneClassName="bg-[#1C1C1C]"
+                />
               ) : (
                 <div className="flex h-full w-full items-center justify-center text-[#888888]">
                   <Film className="h-5 w-5" />

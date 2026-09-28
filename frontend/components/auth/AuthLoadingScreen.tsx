@@ -15,8 +15,12 @@ import { motion, useReducedMotion } from "framer-motion";
  *
  * `bare` renders just the centered mark (transparent, in-flow) for embedding
  * inside an animated parent — same mark, same geometry, no duplication.
+ *
+ * `instant` renders the full veil with a plain img mark (no motion, no
+ * optimizer) for the pre-hydration gate — it paints during SSR HTML parse,
+ * before any JS runs, so slow refreshes show brand instead of black.
  */
-export function AuthLoadingScreen({ bare = false }: { bare?: boolean }) {
+export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: boolean; instant?: boolean }) {
   const reduceMotion = useReducedMotion();
 
   const mark = (
@@ -43,6 +47,33 @@ export function AuthLoadingScreen({ bare = false }: { bare?: boolean }) {
 
   if (bare) return mark;
 
+  if (instant) {
+    const wash = [
+      "radial-gradient(150% 110% at 50% 0%, rgba(230, 0, 35, 0.32) 0%, rgba(230, 0, 35, 0.10) 45%, transparent 72%)",
+      "#0A0A0A",
+    ].join(",");
+    const mark = "h-9 w-auto object-contain px-8 sm:h-11 md:h-12";
+    return (
+      <div
+        role="status"
+        aria-label="Loading Hafflix"
+        className="hx-full-height fixed inset-0 z-50 overflow-hidden select-none"
+      >
+        {/* Brand canvas — profile-selector handoff. Hidden by CSS for
+            returning sessions (see .preveil-* rules). */}
+        <div aria-hidden="true" className="preveil-red absolute inset-0 items-center justify-center" style={{ background: wash }}>
+          <p className="sr-only">Loading Hafflix</p>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/hafflix-logo.png" alt="" width={640} height={181} draggable={false} className={mark} />
+        </div>
+        {/* Flat canvas — returning sessions skip every loader. No logo, no
+            mock, no motion: the page background color, so hydration lands
+            the live skeleton without any flash. */}
+        <div aria-hidden="true" className="preveil-app absolute inset-0 bg-[#0A0A0A]" />
+      </div>
+    );
+  }
+
   return (
     <div
       role="status"
@@ -50,8 +81,7 @@ export function AuthLoadingScreen({ bare = false }: { bare?: boolean }) {
       className="hx-full-height fixed inset-0 z-50 flex items-center justify-center overflow-hidden select-none"
       style={{
         background: [
-          "radial-gradient(130% 100% at 50% 0%, rgba(230, 0, 35, 0.20) 0%, rgba(230, 0, 35, 0.05) 42%, transparent 66%)",
-          "radial-gradient(120% 90% at 50% 112%, rgba(230, 0, 35, 0.10) 0%, transparent 55%)",
+          "radial-gradient(150% 110% at 50% 0%, rgba(230, 0, 35, 0.32) 0%, rgba(230, 0, 35, 0.10) 45%, transparent 72%)",
           "#0A0A0A",
         ].join(","),
       }}

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, Fragment, ReactNode } from "react";
-import { AnimatePresence, MotionConfig } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import { usePathname } from "next/navigation";
 import { ProfileSelector } from "./ProfileSelector";
 import { AuthLoadingScreen } from "./AuthLoadingScreen";
@@ -94,9 +94,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isAdminRoute = pathname?.startsWith("/admin");
 
-  // Don't render anything until hydrated to avoid flash
+  // Pre-hydration: the house loading screen in its instant (SSR-painting)
+  // form — same canvas as the profile selector, so refresh hands off
+  // invisibly on both the main page and the profile screen.
   if (!hydrated) {
-    return <AuthLoadingScreen />;
+    return <AuthLoadingScreen instant />;
   }
 
   // Admin routes can be accessed directly without viewer profile selection
@@ -111,19 +113,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Auth <-> app handoff: overlapped crossfade, not a sequential wait.
   // The auth screen is fixed-position, so the app mounts (and starts
   // fetching) underneath while auth fades out above it — no dead beat,
-  // ~250ms earlier data fetch, zero layout interplay. Motion is scoped to
-  // this auth boundary only — MotionConfig also honors reduced-motion.
+  // ~250ms earlier data fetch, zero layout interplay. Reduced-motion
+  // policy lives in the root MotionProvider.
   return (
     <AuthContext value={{ session, logout, isAdmin }}>
-      <MotionConfig reducedMotion="user">
-        <AnimatePresence>
-          {!session ? (
-            <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
-          ) : (
-            <Fragment key="auth-app">{children}</Fragment>
-          )}
-        </AnimatePresence>
-      </MotionConfig>
+      <AnimatePresence>
+        {!session ? (
+          <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
+        ) : (
+          <Fragment key="auth-app">{children}</Fragment>
+        )}
+      </AnimatePresence>
     </AuthContext>
   );
 }

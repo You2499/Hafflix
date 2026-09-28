@@ -1,12 +1,12 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import Image from "next/image";
 import { Check, Film, History, Play, Trash2, X } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
 import { DialogShell } from "./primitives/DialogShell";
+import { SkeletonImage } from "./primitives/SkeletonImage";
 import type { LibraryAsset } from "@/types/v3";
 
 interface ViewingHistoryModalProps {
@@ -176,7 +176,7 @@ export function ViewingHistoryModal({
       {/* Body Content — single unified surface, flex-1 of the fixed dialog */}
       <div className="scrollbar-none flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-8 bg-[#141414]">
         {historyItems === undefined ? (
-          /* Static structural skeleton — flat blocks, no shimmer, no motion */
+          /* Static planes — images carry no loading animation */
           <div className="space-y-4" aria-hidden="true">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="sr-skeleton h-20 w-full" />
@@ -244,17 +244,16 @@ export function ViewingHistoryModal({
                         }}
                         className="group flex items-center justify-between gap-4 rounded-[16px] border border-white/[0.04] bg-[#1C1C1C] p-3.5 transition-all duration-200 ease-out hover:-translate-y-1 hover:border-white/10 hover:bg-[#222222] hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] transform-gpu cursor-pointer"
                       >
-                        {/* Thumbnail — original treatment-source poster (title baked in) */}
+                        {/* Thumbnail — original treatment-source poster (skeleton-backed) */}
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="relative aspect-video h-14 sm:h-16 shrink-0 overflow-hidden rounded-[8px] bg-[#000000]">
+                          <div className="relative aspect-video h-14 sm:h-16 shrink-0 overflow-hidden rounded-[8px] bg-transparent">
                             {(asset.titleTreatmentSourceUrl ?? asset.posterUrl) ? (
-                              <Image
+                              <SkeletonImage
                                 src={(asset.titleTreatmentSourceUrl ?? asset.posterUrl) as string}
                                 alt={asset.title}
-                                fill
                                 sizes="120px"
-                                className="object-cover"
                                 unoptimized
+                                toneClassName="bg-[#1C1C1C]"
                               />
                             ) : (
                               <div className="flex h-full w-full items-center justify-center text-[#555]">

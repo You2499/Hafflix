@@ -6,6 +6,7 @@ import type { GenreRow } from "@/lib/catalog-selectors";
 import { RailShell } from "./RailShell";
 import { PosterCard } from "./PosterCard";
 import { TileSkeleton } from "./primitives/TileSkeleton";
+import { Skel } from "@/components/primitives/Skeleton";
 
 interface GenreRailsProps {
   rows: GenreRow[];
@@ -60,7 +61,7 @@ export function GenreRails({
         {Array.from({ length: 2 }).map((_, rowIndex) => (
           <div key={rowIndex}>
             <div className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14" aria-hidden="true">
-              <div className="h-6 w-36 rounded-md bg-[#1C1C1C] border border-[#262626]" />
+              <Skel className="h-6 w-36 rounded-md bg-[#1C1C1C] border border-[#262626]" />
             </div>
             <div className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 mt-3.5 sm:mt-4" aria-hidden="true">
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-3.5">

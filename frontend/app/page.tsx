@@ -2,7 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Masthead } from "@/components/screenroom/Masthead";
+import Image from "next/image";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { Masthead, type GuideTab } from "@/components/screenroom/Masthead";
 import { Spotlight } from "@/components/screenroom/Spotlight";
 import { SpotlightSkeleton } from "@/components/screenroom/SpotlightSkeleton";
 import { CatalogGrid } from "@/components/screenroom/CatalogGrid";
@@ -18,6 +21,7 @@ import { WatchlistModal } from "@/components/screenroom/WatchlistModal";
 import { ViewingHistoryModal } from "@/components/screenroom/ViewingHistoryModal";
 import { UserSettingsModal } from "@/components/screenroom/UserSettingsModal";
 import { useLibraryData } from "@/hooks/useLibraryData";
+import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
 import { useContinueWatching, ContinueItem } from "@/hooks/useContinueWatching";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useDialogReturn } from "@/hooks/useDialogReturn";
@@ -40,9 +44,33 @@ function friendlyError(message: string): { title: string; body: string } {  if (
   return { title: "Couldn’t load titles", body: "Check your connection and try again." };
 }
 
+const TAB_PARAM = "tab";
+
+function readTabFromUrl(): GuideTab {
+  if (typeof window === "undefined") return "home";
+  try {
+    const value = new URLSearchParams(window.location.search).get(TAB_PARAM);
+    return value === "shows" || value === "movies" ? value : "home";
+  } catch {
+    return "home";
+  }
+}
+
+function writeTabToUrl(tab: GuideTab) {
+  try {
+    const url = new URL(window.location.href);
+    if (tab === "home") url.searchParams.delete(TAB_PARAM);
+    else url.searchParams.set(TAB_PARAM, tab);
+    window.history.replaceState(null, "", url.toString());
+  } catch {
+    // URL sync is best-effort — tab state itself always applies.
+  }
+}
+
 export default function HafflixPage() {
   const { library, processing, isLoading, error, reload } = useLibraryData();
   const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<GuideTab>(readTabFromUrl);
   const [sort, setSort] = useState<CatalogSort>("recent");
   const { capture: captureReturn } = useDialogReturn();
   const { play, measuringId } = usePlayTitle();
@@ -67,6 +95,25 @@ export default function HafflixPage() {
 
   const { items: continueItems, isLoading: continueLoading, remove: removeContinue, reload: reloadContinue } =
     useContinueWatching(!isLoading);
+  const viewerId = getViewerId();
+  const historyList = useQuery(api.history.list, { userId: viewerId });
+  // Spotlight v2 signals: global rotation history (all viewers, Convex —
+  // never localStorage) + this viewer's watchlist demand.
+  const recentPicks = useQuery(api.spotlight.recentPicks, { limit: 14 });
+  const watchlistRows = useQuery(api.watchlist.list, { userId: viewerId });
+  const recordSpotlightPick = useMutation(api.spotlight.recordPick);
+  const spotlightCtx = useMemo(
+    () => ({
+      watchlistIds: (watchlistRows ?? []).map((w) => w.assetId),
+      recentPicks: (recentPicks ?? []).map((p) => ({ assetId: p.assetId, pickedAt: p.pickedAt })),
+    }),
+    [watchlistRows, recentPicks],
+  );
+  const isCompletedAsset = useCallback(
+    (assetId: string): boolean =>
+      historyList?.some((h) => h.assetId === assetId && h.completed) ?? false,
+    [historyList],
+  );
   const assetsById = useMemo(() => new Map(library.map((a) => [a.id, a])), [library]);
 
   // Rails paint atomically: genre rows hold their skeletons until Convex
@@ -88,7 +135,38 @@ export default function HafflixPage() {
   }, [isLoading, continueLoading]);
   const railsReady = !isLoading && convexSettled;
 
-  const catalog = useCatalog(library, processing, continueItems, search, sort);
+  const catalog = useCatalog(library, processing, continueItems, search, sort, spotlightCtx);
+
+  // The billboard never swaps under a staring viewer: the live Convex pick
+  // is adopted only when there is no current hero (first paint), the frozen
+  // hero vanishes from the library, or an explicit re-pick is requested
+  // (tab navigation). Refresh = fresh mount = latest realtime pick.
+  const [frozenHeroId, setFrozenHeroId] = useState<string | null>(null);
+  const [heroRepick, setHeroRepick] = useState(0);
+  const liveHeroId = catalog.heroPick?.id ?? null;
+  useEffect(() => {
+    if (!liveHeroId) return;
+    if (!frozenHeroId || !assetsById.has(frozenHeroId) || heroRepick > 0) {
+      setFrozenHeroId(liveHeroId);
+      setHeroRepick(0);
+    }
+  }, [liveHeroId, frozenHeroId, heroRepick, assetsById]);
+  const heroAsset = (frozenHeroId ? assetsById.get(frozenHeroId) ?? null : null) ?? catalog.heroPick;
+
+  const handleTabChange = useCallback((next: GuideTab) => {
+    setTab(next);
+    writeTabToUrl(next);
+    // Moving tabs is a navigation moment — re-evaluate the billboard.
+    setHeroRepick((n) => n + 1);
+  }, []);
+
+  // Record the billboard pick globally (deduped per asset per day
+  // server-side). Drives tomorrow's rotation for every viewer.
+  const heroPickId = heroAsset?.id ?? null;
+  useEffect(() => {
+    if (!heroPickId || isLoading) return;
+    recordSpotlightPick({ assetId: heroPickId }).catch(() => undefined);
+  }, [heroPickId, isLoading, recordSpotlightPick]);
 
   const restoreContinue = useCallback((item: ContinueItem) => {
     void fetch(`/api/v3/watch/${encodeURIComponent(item.asset_id)}`, {
@@ -212,8 +290,27 @@ export default function HafflixPage() {
     const remaining = Math.max(0, asset.durationSeconds - item.position_seconds);
     if (item.position_seconds <= 30 || remaining <= 0) return null;
     if (remaining < 60) return "Play";
-    if (remaining < 3600) return `Resume · ${Math.round(remaining / 60)} min left`;
-    return `Resume · ${Math.floor(remaining / 3600)} h ${Math.round((remaining % 3600) / 60)} min left`;
+    return "Resume";
+  }, [continueItems]);
+
+  // Time-left copy for the progress row under the Play button.
+  const resumeTimeLeftFor = useCallback((asset: LibraryAsset): string | null => {
+    const item = continueItems.find((i) => i.asset_id === asset.id);
+    if (!item || !asset.durationSeconds) return null;
+    const remaining = Math.max(0, asset.durationSeconds - item.position_seconds);
+    if (item.position_seconds <= 30 || remaining <= 60) return null;
+    if (remaining < 3600) return `${Math.round(remaining / 60)} min left`;
+    return `${Math.floor(remaining / 3600)} h ${Math.round((remaining % 3600) / 60)} min left`;
+  }, [continueItems]);
+
+  // Watch-progress fraction for the details Play button rule. Shown only
+  // when a resume label exists, so text and rule never disagree.
+  const resumeFractionFor = useCallback((asset: LibraryAsset): number | null => {
+    const item = continueItems.find((i) => i.asset_id === asset.id);
+    if (!item || !item.duration_seconds) return null;
+    const fraction = item.position_seconds / item.duration_seconds;
+    if (!(fraction > 0) || !(fraction < 1)) return null;
+    return Math.min(0.99, Math.max(0.02, fraction));
   }, [continueItems]);
 
   useEffect(() => {
@@ -223,7 +320,6 @@ export default function HafflixPage() {
   }, [toast]);
 
   const isSearching = search.trim().length > 0;
-  const heroAsset = catalog.heroPick;
   const processingHero = !heroAsset ? catalog.processingHero : null;
   const showHero = (heroAsset != null || processingHero != null) && !isSearching;
   const showContinue = continueItems.length > 0 && !isSearching;
@@ -233,34 +329,125 @@ export default function HafflixPage() {
     ? catalog.active.filter((j) => j.id !== processingHero.id)
     : catalog.active;
 
+  // Adaptive page wash: a single tint sampled from the hero art fills the
+  // whole interface and eases to black at the bottom. The absolute layer
+  // stretches with the content, so it adapts to any rail count — cohesion
+  // without a billboard edge to melt.
+  const heroArt = !isSearching
+    ? (heroAsset?.backdropUrl || heroAsset?.posterUrl || processingHero?.posterUrl || null)
+    : null;
+  const heroTint = useAdaptiveTint(heroArt);
+
+  // Billboard cover: the skeleton stays mounted OVER the decoding card and
+  // lifts in the same instant the card reports full reveal — the handoff is
+  // skeleton → complete card with no empty middle state. Resets per hero;
+  // a backstop timer covers stalled art.
+  const heroCoverId = heroAsset?.id ?? processingHero?.id ?? null;
+  const [spotReady, setSpotReady] = useState(false);
+  useEffect(() => {
+    setSpotReady(false);
+  }, [heroCoverId]);
+  useEffect(() => {
+    if (spotReady) return;
+    const timer = window.setTimeout(() => setSpotReady(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [spotReady, heroCoverId]);
+
   return (
-    <div className="min-h-screen bg-[#0A0A0A] font-sans text-white">
+    <div className="relative min-h-screen bg-[#0A0A0A] font-sans text-white">
+      {/* Adaptive page wash: single tint from the hero art, eased to black
+          at the bottom. Always mounted — first resolve fades in and hero
+          swaps tint-shift via pure CSS (opacity + background-color
+          transition, compositor-friendly, no JS animation). Never pops. */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div
+          className="absolute inset-0 transition-[opacity,background-color] duration-700 ease-out"
+          style={{ backgroundColor: heroTint ?? "transparent", opacity: heroTint ? 0.22 : 0 }}
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(to bottom, rgba(10,10,10,0) 0%, rgba(10,10,10,0.55) 45%, #0A0A0A 100%)",
+          }}
+        />
+      </div>
       <Masthead
         searchQuery={search}
-        onSearchChange={setSearch}
+        onSearchChange={(query) => {
+          setSearch(query);
+          // Search lives on Home — typing there returns from a placeholder.
+          if (query.trim() && tab !== "home") handleTabChange("home");
+        }}
         onOpenWatchlist={() => setWatchlistOpen(true)}
         onOpenHistory={() => setHistoryOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        activeTab={tab}
+        onTabChange={handleTabChange}
       />
 
       {/* Content fades in exactly once on mount — never remounts, so data
           arriving later swaps skeleton to content in place with zero
-          opacity restarts. Rails still paint atomically via railsReady
-          below. Overlays (modals, toast) live outside so data refreshes
+          opacity restarts. The billboard is a raised rounded card (no rail
+          overlap); the adaptive tint behind carries the cohesion.
+          Overlays (modals, toast) live outside so data refreshes
           never remount them. */}
       <motion.div
-        initial={{ opacity: 0 }}
+        initial={false}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.3, ease: EASE }}
+        className="relative"
       >
+      {tab !== "home" ? (
+        /* Placeholder sections — centered mark only, nothing else. */
+        <motion.main
+          key={tab}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.25, ease: EASE }}
+          aria-label={tab === "shows" ? "Shows" : "Movies"}
+          className="flex min-h-[calc(100svh-116px)] items-center justify-center px-6 lg:min-h-[calc(100svh-64px)]"
+        >
+          <Image
+            src="/hafflix-logo.png"
+            alt="Hafflix"
+            width={640}
+            height={181}
+            priority
+            className="h-10 w-auto object-contain opacity-90 sm:h-12"
+          />
+        </motion.main>
+      ) : (
+      <>
       {isLoading && !catalog.heroPick && !catalog.processingHero ? (
-        <SpotlightSkeleton />
+        <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
+          <SpotlightSkeleton />
+        </div>
       ) : showHero ? (
-        heroAsset ? (
-          <Spotlight asset={heroAsset} onOpenDetails={openDetails} />
-        ) : processingHero ? (
-          <Spotlight job={processingHero} onOpenJob={openProgress} />
-        ) : null
+        <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
+          {heroAsset ? (
+            <Spotlight
+              key={heroAsset.id}
+              asset={heroAsset}
+              onOpenDetails={openDetails}
+              onReady={() => setSpotReady(true)}
+            />
+          ) : processingHero ? (
+            <Spotlight
+              key={processingHero.id}
+              job={processingHero}
+              onOpenJob={openProgress}
+              onReady={() => setSpotReady(true)}
+            />
+          ) : null}
+          {/* Skeleton cover over the decoding card — same geometry, lifts
+              the instant the card is complete. Never an empty middle state. */}
+          {!spotReady && (
+            <div aria-hidden="true" className="absolute inset-0 px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
+              <SpotlightSkeleton />
+            </div>
+          )}
+        </div>
       ) : null}
 
       {!isSearching && (
@@ -374,6 +561,8 @@ export default function HafflixPage() {
           )}
         </>
       )}
+      </>
+      )}
       </motion.div>
 
       <PublishedModal
@@ -381,6 +570,11 @@ export default function HafflixPage() {
         isOpen={detailsOpen}
         onClose={closeDetails}
         resumeLabel={selectedAsset ? resumeFor(selectedAsset) : null}
+        resumeTimeLeft={selectedAsset ? resumeTimeLeftFor(selectedAsset) : null}
+        resumeFraction={
+          selectedAsset && resumeFor(selectedAsset) ? resumeFractionFor(selectedAsset) : null
+        }
+        isCompleted={selectedAsset ? isCompletedAsset(selectedAsset.id) : false}
       />
 
       <WatchlistModal
@@ -406,7 +600,13 @@ export default function HafflixPage() {
 
       <ProcessingModal
         job={selectedJob}
-        posterUrl={selectedJob ? assetsById.get(selectedJob.assetId)?.posterUrl ?? selectedJob.posterUrl ?? null : null}
+        posterUrl={
+          selectedJob
+            ? (assetsById.get(selectedJob.assetId)?.titleTreatmentSourceUrl ??
+              assetsById.get(selectedJob.assetId)?.posterUrl ??
+              selectedJob.posterUrl ?? null)
+            : null
+        }
         isOpen={progressOpen}
         onClose={closeProgress}
         finishedAsset={justFinished}

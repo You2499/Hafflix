@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import { Film, Play, X } from "lucide-react";
 import type { LibraryAsset } from "@/types/v3";
 import { treatmentOverlayStyle } from "@/lib/treatment";
+import { useDecodedImgRef } from "@/lib/img-ready";
+import { SkeletonImage } from "./primitives/SkeletonImage";
 
 export interface ResumeState {
   asset: LibraryAsset;
@@ -46,10 +47,16 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
   const ready = posterSettled && treatmentSettled;
   const showTreatment = ready && posterLoaded && treatmentLoaded;
 
+  // Cache-hot treatment can decode before onLoad attaches — resolve on mount.
+  const treatmentRef = useDecodedImgRef(
+    () => setTreatmentLoaded(true),
+    () => setTreatmentFailed(true),
+  );
+
   return (
     <article className="group relative w-full select-none">
-      {/* Layer 0: 16px Container Plane with Surface Elevation & Vertical Lift */}
-      <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-[#141414] shadow-md transition-all duration-200 ease-out group-hover:-translate-y-1 group-hover:bg-[#1C1C1C] group-hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/[0.04] transform-gpu [isolation:isolate]">
+      {/* Layer 0: 16px Container Plane — transparent until art arrives. */}
+      <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-transparent shadow-md transition-all duration-200 ease-out group-hover:-translate-y-1 group-hover:bg-[#1C1C1C] group-hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/[0.04] transform-gpu [isolation:isolate]">
         {/* Modal open trigger button */}
         <button
           type="button"
@@ -60,23 +67,18 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
           <span className="sr-only">{asset.title}</span>
         </button>
 
-        {/* Layer 1: Cover Artwork */}
+        {/* Layer 1: Cover Artwork — held until the treatment is also decoded
+            so photo + logo reveal in the same instant (or photo alone when
+            there is no treatment) */}
         {asset.posterUrl ? (
-          <Image
+          <SkeletonImage
             src={asset.posterUrl}
             alt=""
-            fill
             sizes="(max-width: 640px) 70vw, (max-width: 1024px) 35vw, 320px"
-            loading={eager ? "eager" : "lazy"}
-            fetchPriority={eager ? "high" : "auto"}
-            decoding="async"
-            draggable={false}
+            eager={eager}
+            reveal={!hasTreatment || treatmentLoaded || treatmentFailed}
             onLoad={() => setPosterLoaded(true)}
             onError={() => setPosterFailed(true)}
-            className={`object-cover object-center transition-opacity duration-150 ease-out ${
-              ready && posterLoaded ? "opacity-100" : "opacity-0"
-            }`}
-            data-loaded={posterLoaded}
           />
         ) : null}
 
@@ -86,11 +88,13 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
           </div>
         )}
 
-        {/* Layer 2: Bottom Scrim */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] scrim-card-bottom"
-        />
+        {/* Layer 2: Bottom Scrim — strictly over decoded art */}
+        {posterLoaded && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] scrim-card-bottom"
+          />
+        )}
 
         {/* Layer 3: Title Treatment (respecting admin positioning) */}
         {asset.titleTreatmentUrl ? (
@@ -101,6 +105,7 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
+              ref={treatmentRef}
               src={asset.titleTreatmentUrl}
               alt=""
               draggable={false}
@@ -127,18 +132,6 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
           </span>
         </div>
 
-        {/* Layer 5: Flush Bottom Progress Rule */}
-        <div className="absolute inset-x-0 bottom-0 z-20 h-1 bg-[#262626]">
-          <div
-            className="h-full bg-[#E60023] transition-all duration-150 ease-linear"
-            style={{ width: `${percent}%` }}
-            role="progressbar"
-            aria-valuenow={percent}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          />
-        </div>
-
         {/* Layer 6: Quick Play Action on hover */}
         <button
           type="button"
@@ -159,6 +152,23 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
+      </div>
+
+      {/* Detached progress rule: 65% width on a breath of air below the card.
+          Fades out while the card lifts so it never floats disconnected,
+          and returns the moment the lift ends. */}
+      <div
+        className="mx-auto mt-2 h-1 w-[65%] overflow-hidden rounded-full bg-[#262626] transition-opacity duration-150 ease-out group-hover:opacity-0"
+        role="progressbar"
+        aria-valuenow={percent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`${remaining} left`}
+      >
+        <div
+          className="h-full rounded-full bg-[#E60023] transition-all duration-150 ease-linear"
+          style={{ width: `${percent}%` }}
+        />
       </div>
     </article>
   );

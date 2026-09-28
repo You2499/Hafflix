@@ -16,15 +16,20 @@ interface MastheadProps {
   onOpenWatchlist?: () => void;
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
+  activeTab: GuideTab;
+  onTabChange: (tab: GuideTab) => void;
 }
 
+export type GuideTab = "home" | "shows" | "movies";
+
+const TABS: { id: GuideTab; label: string }[] = [
+  { id: "home", label: "Home" },
+  { id: "shows", label: "Shows" },
+  { id: "movies", label: "Movies" },
+];
+
 function formatTenure(createdAt: number): string {
-  const days = Math.max(1, Math.floor((Date.now() - createdAt) / 86400000));
-  if (days < 30) return `Member for ${days} day${days === 1 ? "" : "s"}`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `Member for ${months} month${months === 1 ? "" : "s"}`;
-  const years = Math.floor(months / 12);
-  return `Member for ${years} year${years === 1 ? "" : "s"}`;
+  return `Member since ${new Date(createdAt).getFullYear()}`;
 }
 
 export function Masthead({
@@ -33,6 +38,8 @@ export function Masthead({
   onOpenWatchlist,
   onOpenHistory,
   onOpenSettings,
+  activeTab,
+  onTabChange,
 }: MastheadProps) {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const viewerId = getViewerId();
@@ -102,24 +109,11 @@ export function Masthead({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onOpenWatchlist, onOpenHistory]);
 
-  const [scrolled, setScrolled] = useState(false);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 20);
-    };
-    handleScroll();
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
   return (
     <header
-      className={`sticky top-0 z-40 w-full -mb-16 transition-all duration-300 ${
-        scrolled || mobileSearchOpen
-          ? "bg-[#0A0A0A]/90 shadow-[0_4px_24px_rgba(0,0,0,0.7)] backdrop-blur-md"
-          : "bg-gradient-to-b from-black/85 via-black/35 to-transparent"
-      }`}
+      // Scrolls away with the page (never sticks) on a soft resting
+      // gradient — no solid block, no shadow seam underneath.
+      className="relative top-0 z-40 w-full -mb-16 bg-gradient-to-b from-black/85 via-black/35 to-transparent pt-2"
       style={{ isolation: "isolate" }}
     >
       <div className="flex h-16 w-full items-center justify-between gap-3 px-5 sm:gap-4 sm:px-8 md:px-10 lg:px-12 xl:px-14">
@@ -139,6 +133,28 @@ export function Masthead({
             className="h-6 w-auto"
           />
         </Link>
+
+        {/* Section tabs (desktop: inline next to brand · no icons) */}
+        <nav aria-label="Sections" className="hidden min-w-0 flex-1 items-center gap-1 lg:flex">
+          {TABS.map((tab) => {
+            const active = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onTabChange(tab.id)}
+                aria-current={active ? "page" : undefined}
+                className={`rounded-full px-4 py-1.5 font-sans text-sm transition-colors duration-150 outline-none ${
+                  active
+                    ? "bg-white/10 font-semibold text-white"
+                    : "font-medium text-[#A3A3A3] hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
 
         {/* Action Cluster: Watchlist, Viewing History, Search, Profile */}
         <div className="flex items-center gap-2.5 sm:gap-3.5">
@@ -193,7 +209,7 @@ export function Masthead({
                 }
               }}
               placeholder="Search titles..."
-              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-sm text-white placeholder:text-[#8E8E8E] transition-all duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
+              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-base text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
             />
             {searchQuery ? (
               <button
@@ -310,6 +326,27 @@ export function Masthead({
           </div>
         </div>
       </div>
+      {/* Section tabs — second row below the bar (< lg · centered · no icons) */}
+      <nav aria-label="Sections" className="flex items-center justify-center gap-1 px-5 pb-2.5 sm:px-8 md:px-10 lg:hidden">
+        {TABS.map((tab) => {
+          const active = tab.id === activeTab;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onTabChange(tab.id)}
+              aria-current={active ? "page" : undefined}
+              className={`rounded-full px-4 py-1.5 font-sans text-sm transition-colors duration-150 outline-none ${
+                active
+                  ? "bg-white/10 font-semibold text-white"
+                  : "font-medium text-[#A3A3A3] hover:text-white"
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
       {/* Mobile full-width search row (icon-toggled, autofocused) */}
       {mobileSearchOpen && (
         <div className="px-5 pb-3 sm:hidden">
@@ -332,7 +369,7 @@ export function Masthead({
               }}
               placeholder="Search titles..."
               autoFocus
-              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-sm text-white placeholder:text-[#8E8E8E] transition-all duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
+              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-base text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
             />
             <button
               type="button"

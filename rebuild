@@ -33,7 +33,12 @@ fail() { printf 'rebuild: %s\n' "$*" >&2; exit 1; }
 
 [[ -x "$NEXT_BIN" ]] || fail "frontend dependencies not found. Run: cd frontend && npm install"
 
-port_pids() { lsof -ti:"$PUBLIC_PORT" 2>/dev/null || true; }
+port_pids() {
+  # LISTEN sockets only: a plain `:3001` match also catches cloudflared's
+  # ESTABLISHED origin connections to this port — killing those murdered
+  # the tunnel once. Never again.
+  lsof -ti:"$PUBLIC_PORT" -sTCP:LISTEN 2>/dev/null || true
+}
 
 wait_for_port() { # $1 = want: "free" | "busy", $2 = timeout seconds
   local want="$1" timeout="$2" i=0
@@ -83,6 +88,15 @@ CLOUDFLARED_PID="$(pgrep -f "cloudflared tunnel --no-autoupdate --url http://127
 [[ -n "$CLOUDFLARED_PID" ]] || fail "cloudflared tunnel for :${PUBLIC_PORT} is not running — refusing to strand the public link"
 URL_BEFORE="$(tunnel_url)"
 log "tunnel pid ${CLOUDFLARED_PID} alive, public url ${URL_BEFORE:-unknown}"
+# Belt and braces: refuse if anything on the port isn't our next-server.
+# (macOS reports its comm as "next-server (vX.Y.Z)".)
+for pid in $(port_pids); do
+  comm="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
+  case "$comm" in
+    node*|next-server*) ;;
+    *) fail "unexpected listener on :${PUBLIC_PORT} (pid $pid, comm $comm) — aborting safely" ;;
+  esac
+done
 
 # --- 1. Staging build (live server untouched) --------------------------------
 log "building production bundle into staging dir (live :3001 unaffected)…"

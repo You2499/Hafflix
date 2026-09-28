@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
-import Image from "next/image";
+import React from "react";
 import { Film } from "lucide-react";
+import { SkeletonImage } from "./primitives/SkeletonImage";
 
 export const POSTER_SIZES =
   "(max-width: 640px) 70vw, (max-width: 1024px) 35vw, 320px";
@@ -15,11 +15,18 @@ interface TitleArtworkProps {
   layout: "poster" | "wide" | "hero";
   eager?: boolean;
   dimmed?: boolean;
+  /** Hold the photo back until the caller is ready (treatment sync). */
+  reveal?: boolean;
+  onLoad?: () => void;
+  onError?: () => void;
 }
 
-/** CLS-safe artwork: fixed aspect, opacity fade on load, Film fallback. */
-export function TitleArtwork({ src, title, layout, eager, dimmed }: TitleArtworkProps) {
-  const [loaded, setLoaded] = useState(false);
+/**
+ * CLS-safe artwork: fixed aspect, motion skeleton underneath, photo
+ * crossfades on decode. Treatments layered above gate on these callbacks
+ * so logo and photo always arrive together.
+ */
+export function TitleArtwork({ src, title, layout, eager, dimmed, reveal, onLoad, onError }: TitleArtworkProps) {
   const aspect = layout === "poster" ? "aspect-[2/3]" : layout === "wide" ? "aspect-video" : "absolute inset-0";
   const sizes = layout === "poster" ? POSTER_SIZES : layout === "wide" ? WIDE_SIZES : "100vw";
 
@@ -40,37 +47,36 @@ export function TitleArtwork({ src, title, layout, eager, dimmed }: TitleArtwork
   if (layout === "hero") {
     return (
       <div className="absolute inset-0">
-        <Image
+        <SkeletonImage
           src={src}
           alt=""
-          fill
           sizes={sizes}
-          loading="eager"
+          eager
           fetchPriority="high"
-          decoding="async"
-          onLoad={() => setLoaded(true)}
-          className={`object-cover object-[center_15%] sm:object-center transition-opacity duration-150 ease-out ${
-            loaded ? "opacity-100" : "opacity-0"
-          } ${dimmed ? "brightness-[0.75] saturate-[0.60]" : ""}`}
+          objectPosition="object-[center_15%] sm:object-center"
+          dimmed={dimmed}
+          dimmedClassName="brightness-[0.75] saturate-[0.60]"
+          slowFade
+          reveal={reveal}
+          onLoad={onLoad}
+          onError={onError}
         />
       </div>
     );
   }
 
   return (
-    <div className={`relative ${aspect} w-full overflow-hidden bg-[#141414]`}>
-      <Image
+    <div className={`relative ${aspect} w-full overflow-hidden bg-transparent`}>
+      <SkeletonImage
         src={src}
         alt=""
-        fill
         sizes={sizes}
-        loading={eager ? "eager" : "lazy"}
+        eager={eager}
         fetchPriority={eager ? "high" : "auto"}
-        decoding="async"
-        onLoad={() => setLoaded(true)}
-        className={`object-cover object-center transition-opacity duration-150 ease-out ${
-          loaded ? "opacity-100" : "opacity-0"
-        } ${dimmed ? "brightness-[0.70] saturate-[0.60]" : ""}`}
+        dimmed={dimmed}
+        reveal={reveal}
+        onLoad={onLoad}
+        onError={onError}
       />
     </div>
   );

@@ -2,17 +2,19 @@
 
 import React from "react";
 import Link from "next/link";
-import { Check, Info, Play, Plus } from "lucide-react";
+import { Check, Info, Play, Plus, RotateCcw } from "lucide-react";
 
 type ActionVariant = "play" | "primary" | "secondary" | "ghost" | "chip" | "destructive";
 type ActionSize = "lg" | "md";
-type LeadingIcon = "play" | "info" | "check" | "plus" | "none";
+type LeadingIcon = "play" | "info" | "check" | "plus" | "replay" | "none";
 
 function Icon({ kind, className }: { kind: Exclude<LeadingIcon, "none">; className: string }) {
   const cls = `${className} shrink-0`;
   switch (kind) {
     case "play":
       return <Play className={`${cls} fill-current`} aria-hidden="true" />;
+    case "replay":
+      return <RotateCcw className={cls} aria-hidden="true" />;
     case "info":
       return <Info className={cls} aria-hidden="true" />;
     case "check":

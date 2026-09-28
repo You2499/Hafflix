@@ -130,6 +130,53 @@ html body input[type="search"]::selection {
   scrollbar-width: none;
 }
 
+/* Hafflix skeleton — the single loading language. Flat tone, soft 2px
+   edge feather, one very faint opacity drift (1 → 0.93 over 4.5s) so
+   loading reads alive without pulsing, shimmering or throbbing. Opacity
+   animates on the compositor thread; the blur is static paint. The global
+   prefers-reduced-motion rule below collapses this to static. */
+@keyframes hxSkelFaint {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.93;
+  }
+}
+
+.hx-skel {
+  filter: blur(2px);
+  animation: hxSkelFaint 4.5s ease-in-out infinite;
+  will-change: opacity;
+}
+
+/* Hafflix film grain — dithers scrim gradients so large dark washes never
+   show banding contour lines. Static noise (no animation), whisper-quiet;
+   sits above scrims, below text. */
+.hx-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  opacity: 0.05;
+}
+
+/* Pre-hydration veil canvas: the layout's synchronous session sniff sets
+   html[data-had-session] during HTML parse, before first paint. Returning
+   sessions land directly in static skeleton geometry (no loader of any
+   kind); everyone else gets the brand wash that hands off into the
+   profile selector. */
+.preveil-red {
+  display: flex;
+}
+.preveil-app {
+  display: none;
+}
+html[data-had-session="1"] .preveil-red {
+  display: none;
+}
+html[data-had-session="1"] .preveil-app {
+  display: flex;
+}
+
 /* Hafflix motion: opacity-only dialog enter, no lift/scale */
 @keyframes hxDialogIn {
   from {
@@ -189,38 +236,23 @@ html body input[type="search"]::selection {
   border: 0;
 }
 
-/* Static skeleton — flat block, no shimmer, no gradient, no motion, CLS=0 */
+/* Static skeleton — flat transparent wireframe, no shimmer, no gradient,
+   no motion, CLS=0. Borders carry the geometry; bars carry the life. */
 .sr-skeleton {
-  background-color: #141414;
+  background-color: transparent;
   border: 1px solid #222222;
   border-radius: 16px;
 }
 
-/* Hero exponential compound scrim veils */
-.scrim-hero-bottom {
-  background: linear-gradient(
-    to top,
-    #0a0a0a 0%,
-    rgba(10, 10, 10, 0.95) 25%,
-    rgba(10, 10, 10, 0.7) 50%,
-    rgba(10, 10, 10, 0.25) 75%,
-    transparent 100%
-  );
-}
+/* Hero exponential compound scrim veils live in @layer components below
+   (single definition — a legacy duplicate here used to override them and
+   band harder on flat fills). */
 
-.scrim-hero-left {
-  background: linear-gradient(
-    to right,
-    #0a0a0a 0%,
-    rgba(10, 10, 10, 0.9) 30%,
-    rgba(10, 10, 10, 0.5) 60%,
-    transparent 100%
-  );
-}
-
-/* Dialog backdrops */
+/* Dialog backdrops fade in with the dialog (instant scrims read as flashes) */
 dialog::backdrop {
   background-color: rgba(0, 0, 0, 0.75);
+  animation: hxDialogIn 150ms cubic-bezier(0, 0, 0.2, 1) forwards;
+  will-change: opacity;
 }
 
 /* Closed dialogs must never paint: any author display (e.g. Tailwind
@@ -250,6 +282,25 @@ input[type="search"]:focus,
 input[type="search"]:focus-visible {
   outline: none !important;
   box-shadow: none !important;
+}
+
+/* Search fields must never ring, glow or pop in any state — the custom
+   pill border is the only focus language. Covers blur transitions and
+   kills WebKit's native search decorations (we render our own clear). */
+input[type="search"],
+input[type="search"]:hover,
+input[type="search"]:active {
+  outline: none !important;
+  box-shadow: none !important;
+  -webkit-appearance: none;
+  appearance: none;
+}
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  display: none !important;
+  -webkit-appearance: none;
 }
 
 /* Custom dark scrollbar for inspection consoles and modals */

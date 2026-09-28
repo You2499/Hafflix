@@ -102,4 +102,14 @@ export default defineSchema({
   })
     .index("by_username", ["username"])
     .index("by_role", ["role"]),
+
+  // 6. Spotlight history (global hero rotation — shared by all viewers).
+  // Links change constantly so this lives in Convex, never localStorage.
+  spotlight_picks: defineTable({
+    assetId: v.string(),
+    pickedAt: v.number(),
+    dateKey: v.string(),
+  })
+    .index("by_pickedAt", ["pickedAt"])
+    .index("by_date_asset", ["dateKey", "assetId"]),
 });

@@ -37,7 +37,7 @@ export function AdminTopBar() {
       className="sticky top-0 z-50 w-full bg-[#0F0F0F] border-b border-[#1F1F1F]"
       style={{ backgroundColor: "#0F0F0F", isolation: "isolate" }}
     >
-      <div className="flex h-16 w-full items-center justify-between gap-4 px-6 lg:px-8 xl:px-10">
+      <div className="mt-2 flex h-16 w-full items-center justify-between gap-4 px-6 lg:px-8 xl:px-10">
         <div className="flex min-w-0 items-center gap-6">
           <Link href="/admin?tab=ingest" aria-label="Hafflix admin home" className="flex shrink-0 items-center gap-2.5 rounded-md">
             <Image

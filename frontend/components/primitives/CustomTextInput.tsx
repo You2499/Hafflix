@@ -40,7 +40,7 @@ export const CustomTextInput = forwardRef<HTMLInputElement, CustomTextInputProps
           <input
             ref={ref}
             id={inputId}
-            className={`w-full bg-transparent px-3.5 py-2.5 text-sm text-white placeholder-[#525252] outline-none appearance-none disabled:opacity-50 disabled:cursor-not-allowed ${
+            className={`w-full bg-transparent px-3.5 py-2.5 text-base text-white placeholder-[#525252] outline-none appearance-none disabled:opacity-50 disabled:cursor-not-allowed ${
               leftIcon ? "pl-2" : ""
             } ${rightAction ? "pr-11" : ""} ${className}`}
             {...props}

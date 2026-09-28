@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import { Bookmark, Film, Play, Trash2, X } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
 import { DialogShell } from "./primitives/DialogShell";
 import { EmptyStage } from "./EmptyStage";
+import { SkeletonImage } from "./primitives/SkeletonImage";
 import type { LibraryAsset } from "@/types/v3";
 
 interface WatchlistModalProps {
@@ -91,7 +91,7 @@ export function WatchlistModal({
       {/* Body content — single unified surface, flex-1 of the fixed dialog */}
       <div className="scrollbar-none flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-8 bg-[#141414]">
         {watchlist === undefined ? (
-          /* Static structural skeleton — flat blocks, no shimmer, no motion */
+          /* Static planes — images carry no loading animation */
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-hidden="true">
             {Array.from({ length: 10 }).map((_, i) => (
               <div key={i} className="sr-skeleton aspect-[2/3] w-full" />
@@ -139,18 +139,16 @@ export function WatchlistModal({
                 <div
                   key={item.assetId}
                   onClick={() => handleCardClick(asset)}
-                  className={`group relative aspect-[2/3] w-full cursor-pointer overflow-hidden rounded-[16px] bg-[#141414] ring-1 ring-white/[0.06] transition-all duration-200 hover:-translate-y-1 hover:ring-white/25 hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ${
+                  className={`group relative aspect-[2/3] w-full cursor-pointer overflow-hidden rounded-[16px] bg-transparent ring-1 ring-white/[0.06] transition-all duration-200 hover:-translate-y-1 hover:ring-white/25 hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ${
                     isRemoving ? "opacity-30 pointer-events-none" : ""
                   }`}
                 >
-                  {/* Original vertical treatment-source poster */}
+                  {/* Original vertical treatment-source poster (skeleton-backed) */}
                   {artSrc ? (
-                    <Image
+                    <SkeletonImage
                       src={artSrc}
                       alt={asset.title}
-                      fill
                       sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                      className="object-cover"
                       unoptimized
                     />
                   ) : (

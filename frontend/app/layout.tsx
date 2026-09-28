@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { ConvexClientProvider } from "@/components/providers/ConvexClientProvider";
+import { MotionProvider } from "@/components/providers/MotionProvider";
 import { AuthGate } from "@/components/auth/AuthGate";
 import "./globals.css";
 
@@ -32,9 +33,22 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${inter.variable} bg-[#0A0A0A] text-white`}>
+    <html
+      lang="en"
+      className={`${inter.variable} bg-[#0A0A0A] text-white`}
+      suppressHydrationWarning
+    >
       <body className="min-h-screen bg-[#0A0A0A] font-sans text-white antialiased selection:bg-[#E60023]/30 selection:text-white">
-        <ConvexClientProvider><AuthGate>{children}</AuthGate></ConvexClientProvider>
+        {/* Synchronous session sniff: runs during HTML parse, before first
+            paint, so the pre-hydration veil paints the right canvas —
+            returning sessions go neutral (main refresh never flashes red),
+            everyone else gets the brand wash. No bundle, no hydration. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var s=null;try{s=localStorage.getItem("hafflix:session")}catch(e){}if(s){document.documentElement.setAttribute("data-had-session","1")}}catch(e){}`,
+          }}
+        />
+        <MotionProvider><ConvexClientProvider><AuthGate>{children}</AuthGate></ConvexClientProvider></MotionProvider>
       </body>
     </html>
   );

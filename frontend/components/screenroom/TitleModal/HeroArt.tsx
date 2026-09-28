@@ -1,14 +1,18 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import { Film, X } from "lucide-react";
+import { SkeletonImage } from "../primitives/SkeletonImage";
 
 interface HeroArtProps {
   src: string | null;
   title: string;
   dimmed?: boolean;
   onClose?: () => void;
+  /** Hold the photo back until the caller is ready (treatment sync). */
+  reveal?: boolean;
+  onLoad?: () => void;
+  onError?: () => void;
 }
 
 /**
@@ -22,13 +26,15 @@ export function HeroArt({
   title,
   dimmed,
   onClose,
+  reveal,
+  onLoad,
+  onError,
 }: HeroArtProps) {
-  const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const showArt = !!src && !failed;
 
   return (
-    <div className="relative h-[240px] sm:h-[300px] md:h-[360px] w-full shrink-0 overflow-hidden bg-[#0A0A0A]">
+    <div className="relative h-[240px] sm:h-[300px] md:h-[360px] w-full shrink-0 overflow-hidden bg-transparent">
       {/* 40px Circular Close Button anchored Top-Right */}
       {onClose && (
         <button
@@ -41,27 +47,39 @@ export function HeroArt({
         </button>
       )}
 
-      {/* Backdrop Artwork */}
+      {/* Backdrop Artwork (soft skeleton, slow dissolve on decode) */}
       {showArt ? (
-        <Image
+        <SkeletonImage
           src={src as string}
           alt=""
-          fill
           sizes="(max-width: 640px) 100vw, (max-width: 1024px) 90vw, 900px"
-          loading="eager"
-          decoding="async"
-          draggable={false}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
-          className={`object-cover object-center transition-opacity duration-150 ease-out ${
-            loaded ? "opacity-100" : "opacity-0"
-          } ${dimmed ? "brightness-[0.6] saturate-[0.6]" : ""}`}
+          eager
+          dimmed={dimmed}
+          dimmedClassName="brightness-[0.6] saturate-[0.6]"
+          toneClassName="bg-[#1C1C1C]"
+          slowFade
+          reveal={reveal}
+          onLoad={onLoad}
+          onError={() => {
+            setFailed(true);
+            onError?.();
+          }}
         />
       ) : (
         <div className="flex h-full w-full items-center justify-center bg-[#141414]" aria-hidden="true">
           <Film className="h-14 w-14 text-[#333333]" strokeWidth={1.25} />
         </div>
       )}
+
+      {/* Neutral diffused top light (atmosphere only — veil keeps text contrast) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(110% 70% at 50% 0%, rgba(226, 226, 228, 0.16) 0%, transparent 70%)",
+        }}
+      />
 
       {/* Subtle linear darkening veil toward the bottom */}
       <div

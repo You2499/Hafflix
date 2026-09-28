@@ -96,8 +96,36 @@ describe("catalog-selectors", () => {
     expect(pickProcessingSpotlight(jobs, "", "4k")).toBeNull();
   });
 
-  it("skips genre-less titles for the spotlight", () => {
-    const lib = Array.from({ length: 6 }, (_, i) => asset({ id: `m${i}` }));
+  it("spotlight v2 scores artwork, demand and rotation", () => {
+    const noArt = asset({ id: "n", genres: ["Drama"] });
+    const art = asset({
+      id: "a",
+      genres: ["Drama"],
+      backdropUrl: "/b.jpg",
+      posterUrl: "/p.jpg",
+      titleTreatmentUrl: "/t.png",
+      synopsis: "A long synopsis that sells the billboard well beyond forty characters.",
+    });
+    expect(pickSpotlight([noArt, art], new Set(), "", "all")?.id).toBe("a");
+
+    const w1 = asset({ id: "w1", genres: ["Drama"] });
+    const w2 = asset({ id: "w2", genres: ["Drama"] });
+    expect(pickSpotlight([w1, w2], new Set(), "", "all", { watchlistIds: ["w2"] })?.id).toBe("w2");
+
+    const r1 = asset({ id: "r1", genres: ["Drama"] });
+    const r2 = asset({ id: "r2", genres: ["Drama"] });
+    const yesterday = Date.now() - 2 * 86400000;
+    expect(
+      pickSpotlight([r1, r2], new Set(), "", "all", {
+        recentPicks: [{ assetId: "r1", pickedAt: yesterday }],
+      })?.id,
+    ).toBe("r2");
+
+    const m = asset({ id: "m", genres: ["Drama"], isSpotlight: true });
+    expect(pickSpotlight([art, m], new Set(), "", "all")?.id).toBe("m");
+  });
+
+  it("skips genre-less titles for the spotlight", () => {    const lib = Array.from({ length: 6 }, (_, i) => asset({ id: `m${i}` }));
     expect(pickSpotlight(lib, new Set(), "", "all")).toBeNull();
     const mixed = [...lib.slice(0, 5), asset({ id: "g", genres: ["Comedy"] })];
     expect(pickSpotlight(mixed, new Set(), "", "all")?.id).toBe("g");

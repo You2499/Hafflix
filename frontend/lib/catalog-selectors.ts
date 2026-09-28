@@ -87,12 +87,25 @@ export function groupTitlesByGenre(
     .sort((a, b) => b.assets.length - a.assets.length || a.genre.localeCompare(b.genre));
 }
 
-/** Curated hero: manual admin spotlight takes highest priority, falling back to first unwatched title enriched with TMDB genres. */
+/** Extra signals for the v2 Spotlight scorer. All optional — omitted = v1 behavior. */
+export interface SpotlightContext {
+  /** Current viewer's watchlist asset ids (demand signal). */
+  watchlistIds?: string[];
+  /** Global recent billboard picks from Convex (rotation signal). */
+  recentPicks?: Array<{ assetId: string; pickedAt: number }>;
+}
+
+/** Curated hero v2: manual admin spotlight wins outright; otherwise every
+ * genre-enriched title is scored on artwork readiness, metadata depth,
+ * freshness, quality, demand — minus a recency penalty from the shared
+ * Convex pick history so the billboard rotates instead of camping.
+ * Ties resolve in library order (stable, deterministic). */
 export function pickSpotlight(
   library: LibraryAsset[],
   continueIds: Set<string>,
   query: string,
   filter: CatalogFilter,
+  ctx: SpotlightContext = {},
 ): LibraryAsset | null {
   if (query.trim() || filter !== "all" || library.length === 0) return null;
   const manual = library.find((a) => a.isSpotlight);
@@ -100,7 +113,67 @@ export function pickSpotlight(
 
   const eligible = library.filter((a) => (a.genres ?? []).some((g) => g.trim()));
   if (eligible.length === 0) return null;
-  return eligible.find((a) => !continueIds.has(a.id)) ?? eligible[0] ?? null;
+
+  const watchSet = new Set(ctx.watchlistIds ?? []);
+  const now = Date.now();
+  const lastPickAt = new Map<string, number>();
+  for (const p of ctx.recentPicks ?? []) {
+    const prev = lastPickAt.get(p.assetId);
+    if (prev == null || p.pickedAt > prev) lastPickAt.set(p.assetId, p.pickedAt);
+  }
+  const currentYear = new Date().getFullYear();
+
+  let best: LibraryAsset | null = null;
+  let bestScore = -Infinity;
+  for (const a of eligible) {
+    let s = 0;
+    // Fresh / resumable first: unwatched titles headline.
+    if (!continueIds.has(a.id)) s += 50;
+    // Artwork readiness: a hero without a wide backdrop falls apart.
+    if (a.backdropUrl) s += 30;
+    if (a.titleTreatmentUrl) s += 20;
+    if (a.posterUrl) s += 8;
+    // Metadata depth: full synopsis sells the billboard.
+    const syn = (a.synopsis ?? "").trim();
+    if (syn.length > 40) s += 10;
+    else if (syn.length > 0) s += 4;
+    // Audience proof + freshness.
+    if (typeof a.voteAverage === "number" && Number.isFinite(a.voteAverage)) {
+      s += Math.max(0, Math.min(16, (a.voteAverage - 6) * 4));
+    }
+    if (typeof a.releaseYear === "number" && Number.isFinite(a.releaseYear)) {
+      const age = currentYear - a.releaseYear;
+      if (age <= 0) s += 12;
+      else if (age <= 2) s += 10;
+      else if (age <= 5) s += 6;
+      else if (age <= 10) s += 3;
+    }
+    // Showcase pixels: 4K / HDR / surround earn the big canvas.
+    const res = a.quality?.resolution ?? "";
+    if (res.includes("2160") || res.includes("4K")) s += 8;
+    if (a.quality?.dolbyVision || a.quality?.hdr) s += 6;
+    if ((a.quality?.audioChannels ?? 0) >= 6 || (a.quality?.audioLabel ?? "").includes("5.1")) s += 3;
+    // Demand: the viewer's own watchlist votes for its headliner.
+    if (watchSet.has(a.id)) s += 12;
+    // Rotation: recently headlined titles sit out (shared Convex history).
+    // Same-day picks carry no penalty — the recording write lands while
+    // the hero is on screen, and penalizing it would demote the hero
+    // under itself and cascade through the library on every mount.
+    const last = lastPickAt.get(a.id);
+    if (last != null) {
+      const days = (now - last) / 86400000;
+      if (days < 1) {
+        // Stable today — see comment above.
+      } else if (days < 3) s -= 80;
+      else if (days < 7) s -= 40;
+      else if (days < 14) s -= 15;
+    }
+    if (s > bestScore) {
+      bestScore = s;
+      best = a;
+    }
+  }
+  return best;
 }
 
 /** Featured preparing title when the ready library has nothing to spotlight yet. */
