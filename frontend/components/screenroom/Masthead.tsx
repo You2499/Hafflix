@@ -113,7 +113,7 @@ export function Masthead({
     <header
       // Scrolls away with the page (never sticks) on a soft resting
       // gradient — no solid block, no shadow seam underneath.
-      className="relative top-0 z-40 w-full -mb-16 bg-gradient-to-b from-black/85 via-black/35 to-transparent pt-2"
+      className="relative top-0 z-40 w-full -mb-[72px] bg-gradient-to-b from-black/85 via-black/35 to-transparent pt-4"
       style={{ isolation: "isolate" }}
     >
       <div className="flex h-16 w-full items-center justify-between gap-3 px-5 sm:gap-4 sm:px-8 md:px-10 lg:px-12 xl:px-14">
@@ -147,7 +147,7 @@ export function Masthead({
                 className={`rounded-full px-4 py-1.5 font-sans text-sm transition-colors duration-150 outline-none ${
                   active
                     ? "bg-white/10 font-semibold text-white"
-                    : "font-medium text-[#A3A3A3] hover:text-white"
+                    : "font-medium text-[#A3A3A3] hover:bg-white/[0.06] hover:text-white"
                 }`}
               >
                 {tab.label}
@@ -155,6 +155,8 @@ export function Masthead({
             );
           })}
         </nav>
+
+        {/* Action Cluster: Watchlist, Viewing History, Search, Profile */}
 
         {/* Action Cluster: Watchlist, Viewing History, Search, Profile */}
         <div className="flex items-center gap-2.5 sm:gap-3.5">
@@ -165,7 +167,7 @@ export function Masthead({
             aria-label="Open Watchlist"
             aria-keyshortcuts="w"
             title="Watchlist (W)"
-            className="relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:border-[#444] hover:bg-[#1C1C1C] hover:text-white focus-visible:border-[#444] focus-visible:bg-[#1C1C1C] focus-visible:text-white"
+            className="relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:bg-[#1C1C1C] hover:text-white focus-visible:bg-[#1C1C1C] focus-visible:text-white"
           >
             <Bookmark className="h-4 w-4" />
             {watchlistCount !== undefined && watchlistCount > 0 && (
@@ -183,7 +185,7 @@ export function Masthead({
             aria-label="Open Viewing History"
             aria-keyshortcuts="h"
             title="Viewing History (H)"
-            className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:border-[#444] hover:bg-[#1C1C1C] hover:text-white focus-visible:border-[#444] focus-visible:bg-[#1C1C1C] focus-visible:text-white"
+            className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:bg-[#1C1C1C] hover:text-white focus-visible:bg-[#1C1C1C] focus-visible:text-white"
           >
             <History className="h-4 w-4" />
           </button>
@@ -339,7 +341,7 @@ export function Masthead({
               className={`rounded-full px-4 py-1.5 font-sans text-sm transition-colors duration-150 outline-none ${
                 active
                   ? "bg-white/10 font-semibold text-white"
-                  : "font-medium text-[#A3A3A3] hover:text-white"
+                  : "font-medium text-[#A3A3A3] hover:bg-white/[0.06] hover:text-white"
               }`}
             >
               {tab.label}

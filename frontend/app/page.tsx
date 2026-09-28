@@ -355,20 +355,41 @@ export default function HafflixPage() {
 
   return (
     <div className="relative min-h-screen bg-[#0A0A0A] font-sans text-white">
-      {/* Adaptive page wash: single tint from the hero art, eased to black
-          at the bottom. Always mounted — first resolve fades in and hero
-          swaps tint-shift via pure CSS (opacity + background-color
-          transition, compositor-friendly, no JS animation). Never pops. */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+      {/* Adaptive page wash: hero-sampled hue emitted from the spotlight —
+          primary bloom in the profile-selector diffusion curve, plus a low
+          drift carrying hue down behind the rails, easing to page black
+          deep down. Part of the page (scrolls with content); every stop is
+          px-anchored from the top, so rails landing below never shift it
+          and content always layers above it. Hue glides and opacity fades
+          via pure CSS, so hero swaps never pop. */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 top-0 overflow-hidden">
         <div
-          className="absolute inset-0 transition-[opacity,background-color] duration-700 ease-out"
-          style={{ backgroundColor: heroTint ?? "transparent", opacity: heroTint ? 0.22 : 0 }}
+          className="absolute inset-x-0 top-0 h-[1100px] transition-[opacity,background-color] duration-700 ease-out"
+          style={{
+            backgroundColor: heroTint ?? "transparent",
+            opacity: heroTint ? 0.55 : 0,
+            maskImage:
+              "radial-gradient(150% 100% at 50% 0%, black 0%, rgba(0,0,0,0.35) 45%, transparent 75%)",
+            WebkitMaskImage:
+              "radial-gradient(150% 100% at 50% 0%, black 0%, rgba(0,0,0,0.35) 45%, transparent 75%)",
+          }}
         />
         <div
-          className="absolute inset-0"
+          className="absolute inset-x-0 top-0 h-[2200px] transition-[opacity,background-color] duration-700 ease-out"
+          style={{
+            backgroundColor: heroTint ?? "transparent",
+            opacity: heroTint ? 0.3 : 0,
+            maskImage:
+              "linear-gradient(to bottom, black 0px, transparent 2000px)",
+            WebkitMaskImage:
+              "linear-gradient(to bottom, black 0px, transparent 2000px)",
+          }}
+        />
+        <div
+          className="absolute inset-x-0 top-0 h-[2600px]"
           style={{
             background:
-              "linear-gradient(to bottom, rgba(10,10,10,0) 0%, rgba(10,10,10,0.55) 45%, #0A0A0A 100%)",
+              "linear-gradient(to bottom, rgba(10,10,10,0) 0px, rgba(10,10,10,0.35) 1000px, rgba(10,10,10,0.7) 1800px, #0A0A0A 2400px)",
           }}
         />
       </div>

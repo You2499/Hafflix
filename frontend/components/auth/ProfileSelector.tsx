@@ -153,7 +153,7 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
         initial={usersWarmOnMount.current ? false : { opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.4, ease: EASE, delay: usersWarmOnMount.current ? 0 : 0.3 }}
-        className="absolute top-2 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14"
+        className="absolute top-4 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14"
       >
         <Image
           src="/hafflix-logo.png"

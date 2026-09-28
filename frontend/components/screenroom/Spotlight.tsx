@@ -83,7 +83,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
   return (
     <section
       aria-label={`Featured: ${title}`}
-      className="relative w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] ring-1 ring-white/10 sm:rounded-[24px]"
+      className="relative w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
     >
       {/* Layer 0: Card-bleed backdrop artwork — held until the treatment
           is also decoded so both reveal in the same instant */}
