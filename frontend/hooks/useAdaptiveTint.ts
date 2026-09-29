@@ -135,9 +135,9 @@ export function useAdaptiveTint(src: string | null): string | null {
         ];
         const base: [number, number, number] = vivid
           ? [
-              Math.round(avg[0] * 0.35 + vivid[0] * 0.65),
-              Math.round(avg[1] * 0.35 + vivid[1] * 0.65),
-              Math.round(avg[2] * 0.35 + vivid[2] * 0.65),
+              Math.round(avg[0] * 0.3 + vivid[0] * 0.7),
+              Math.round(avg[1] * 0.3 + vivid[1] * 0.7),
+              Math.round(avg[2] * 0.3 + vivid[2] * 0.7),
             ]
           : avg;
         const [h, s, l] = toHsl(base[0], base[1], base[2]);
@@ -146,7 +146,7 @@ export function useAdaptiveTint(src: string | null): string | null {
         // the wash reads as color, never mud.
         const [fr, fg, fb] = fromHsl(
           h,
-          Math.min(1, s * 1.6),
+          Math.min(1, s * 1.8),
           Math.min(0.62, l * 1.08 + 0.03),
         );
         const color = `rgb(${fr}, ${fg}, ${fb})`;

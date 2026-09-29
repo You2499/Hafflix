@@ -10,7 +10,6 @@ import { CustomPasswordInput } from "@/components/primitives/CustomPasswordInput
 import { AuthLoadingScreen } from "./AuthLoadingScreen";
 import { ProfileAvatar } from "./ProfileAvatar";
 import { friendlyAuthError } from "./authErrors";
-import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
 
 interface ProfileSelectorProps {
   onLogin: (session: { userId: string; username: string; role: string }) => void;
@@ -126,11 +125,10 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
       a.username.localeCompare(b.username, undefined, { sensitivity: "base" }),
     );
 
-  // Brand wash, sampled live from the lockup through the same tint
-  // pipeline as the app — one hue language everywhere. Falls back to the
-  // static brand red while the sample resolves.
-  const brandTint = useAdaptiveTint("/hafflix-logo.png");
-  const washCore = brandTint ?? "rgb(230, 0, 35)";
+  // Brand wash in the logo's own red — measured from hafflix-logo.png
+  // (vivid-pixel average: near-pure red). Sampling crushes it through a
+  // 64px thumbnail crop, so the exact red is baked in instead.
+  const washCore = "rgb(250, 26, 18)";
   // Shell mounts opaque (the veil cuts to an identical canvas invisibly);
   // inner views carry all entrance motion. Never fade the root — its own
   // wash going transparent is exactly the black flash.
@@ -143,7 +141,7 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
       className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
       style={{
         background: [
-          `radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, ${washCore} 32%, transparent) 0%, color-mix(in srgb, ${washCore} 10%, transparent) 45%, transparent 72%)`,
+          `radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, ${washCore} 42%, transparent) 0%, color-mix(in srgb, ${washCore} 15%, transparent) 45%, transparent 72%)`,
           "#0A0A0A",
         ].join(","),
       }}
