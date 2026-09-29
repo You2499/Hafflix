@@ -97,31 +97,54 @@ export const pruneMissing = mutation({
  * any browser storage.
  */
 export const getState = query({
-  args: { userId: v.string() },
+  args: { userId: v.string(), tab: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    return await ctx.db
-      .query("spotlight_state")
-      .withIndex("by_user", (q) => q.eq("userId", args.userId))
-      .first();
+    const tab = args.tab ?? "home";
+    return (
+      (await ctx.db
+        .query("spotlight_state")
+        .withIndex("by_user_tab", (q) =>
+          q.eq("userId", args.userId).eq("tab", tab),
+        )
+        .first()) ??
+      // Pre-tab rows carry no tab field — they belong to Home.
+      (tab === "home"
+        ? await ctx.db
+            .query("spotlight_state")
+            .withIndex("by_user", (q) => q.eq("userId", args.userId))
+            .first()
+        : null)
+    );
   },
 });
 
 export const saveState = mutation({
-  args: { userId: v.string(), assetId: v.string() },
+  args: { userId: v.string(), assetId: v.string(), tab: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const now = Date.now();
-    const existing = await ctx.db
-      .query("spotlight_state")
-      .withIndex("by_user", (q) => q.eq("userId", args.userId))
-      .first();
+    const tab = args.tab ?? "home";
+    const existing =
+      (await ctx.db
+        .query("spotlight_state")
+        .withIndex("by_user_tab", (q) =>
+          q.eq("userId", args.userId).eq("tab", tab),
+        )
+        .first()) ??
+      (tab === "home"
+        ? await ctx.db
+            .query("spotlight_state")
+            .withIndex("by_user", (q) => q.eq("userId", args.userId))
+            .first()
+        : null);
     if (existing) {
-      await ctx.db.patch(existing._id, { assetId: args.assetId, savedAt: now });
+      await ctx.db.patch(existing._id, { assetId: args.assetId, savedAt: now, tab });
       return { id: existing._id, updated: true };
     }
     const id = await ctx.db.insert("spotlight_state", {
       userId: args.userId,
       assetId: args.assetId,
       savedAt: now,
+      tab,
     });
     return { id, updated: false };
   },
@@ -130,11 +153,11 @@ export const saveState = mutation({
 export const clearState = mutation({
   args: { userId: v.string() },
   handler: async (ctx, args) => {
-    const existing = await ctx.db
+    const rows = await ctx.db
       .query("spotlight_state")
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
-      .first();
-    if (existing) await ctx.db.delete(existing._id);
-    return { cleared: !!existing };
+      .collect();
+    await Promise.all(rows.map((row) => ctx.db.delete(row._id)));
+    return { cleared: rows.length };
   },
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import Image from "next/image";
 import { useMutation, useQuery } from "convex/react";
@@ -71,6 +71,20 @@ export default function HafflixPage() {
   const { library, processing, isLoading, error, reload } = useLibraryData();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<GuideTab>(readTabFromUrl);
+  // Tab-switch transition without remounting: layout effect drops to 0
+  // BEFORE the browser paints the new tab, holds briefly so the dip is
+  // perceptible, then glides back up. Opacity only — never moves anything.
+  // Mounts (including refreshes) are skipped via prevTab — a refresh must
+  // paint straight into the settled hero, never dip-bounce first.
+  const [tabFade, setTabFade] = useState(1);
+  const prevTab = useRef(tab);
+  useLayoutEffect(() => {
+    if (prevTab.current === tab) return;
+    prevTab.current = tab;
+    setTabFade(0);
+    const timer = window.setTimeout(() => setTabFade(1), 120);
+    return () => window.clearTimeout(timer);
+  }, [tab]);
   const [sort, setSort] = useState<CatalogSort>("recent");
   const { capture: captureReturn } = useDialogReturn();
   const { play, measuringId } = usePlayTitle();
@@ -179,7 +193,9 @@ export default function HafflixPage() {
   // Adoption waits for every hero input (library + continue + publish
   // timestamps + stored state) so a slow query can never lock a premature
   // pick — this is what also fixes cold starts for brand-new profiles.
-  const heroState = useQuery(api.spotlight.getState, { userId: viewerId });
+  // Per-tab heroes: Home, Shows and Movies freeze independently (same
+  // picker and pool today — per-tab candidate pools plug in here later).
+  const heroState = useQuery(api.spotlight.getState, { userId: viewerId, tab });
   const saveHeroState = useMutation(api.spotlight.saveState);
   const heroSettled =
     railsReady && publishedMovies !== undefined && heroState !== undefined;
@@ -203,10 +219,10 @@ export default function HafflixPage() {
       }
     }
     if (next) {
-      saveHeroState({ userId: viewerId, assetId: next }).catch(() => undefined);
+      saveHeroState({ userId: viewerId, assetId: next, tab }).catch(() => undefined);
     }
     if (heroRepick > 0) setHeroRepick(0);
-  }, [liveHeroId, storedHeroId, heroRepick, assetsById, heroSettled, library, completedSet, publishedAt, heroState, viewerId, saveHeroState]);
+  }, [liveHeroId, storedHeroId, heroRepick, assetsById, heroSettled, library, completedSet, publishedAt, heroState, viewerId, tab, saveHeroState]);
   const frozenHeroId = storedHeroId;
   // No live fallback: painting catalog.heroPick before every hero input
   // settles is what flashed Invite-then-Mayday on every load. Pre-settle
@@ -421,9 +437,15 @@ export default function HafflixPage() {
   // whole interface and eases to black at the bottom. The absolute layer
   // stretches with the content, so it adapts to any rail count — cohesion
   // without a billboard edge to melt.
-  const heroArt = !isSearching
-    ? (heroAsset?.backdropUrl || heroAsset?.posterUrl || processingHero?.posterUrl || null)
-    : null;
+  // Adaptive page wash: Home samples the hero art; Shows/Movies sample
+  // the brand mark through the same pipeline — one source, so both tabs
+  // always resolve the identical tint, distinct from Home.
+  const heroArt =
+    tab !== "home"
+      ? "/hafflix-logo.png"
+      : !isSearching
+        ? (heroAsset?.backdropUrl || heroAsset?.posterUrl || processingHero?.posterUrl || null)
+        : null;
   const heroTint = useAdaptiveTint(heroArt);
 
   // Billboard cover: the skeleton stays mounted OVER the decoding card and
@@ -452,7 +474,7 @@ export default function HafflixPage() {
           via pure CSS, so hero swaps never pop. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 top-0 overflow-hidden">
         <div
-          className="absolute inset-x-0 top-0 h-[1100px] transition-[opacity,background-color] duration-700 ease-out"
+          className="absolute inset-x-0 top-0 h-[1100px] transition-[opacity,background-color] duration-1000 ease-out"
           style={{
             backgroundColor: heroTint ?? "transparent",
             opacity: heroTint ? 0.55 : 0,
@@ -463,7 +485,7 @@ export default function HafflixPage() {
           }}
         />
         <div
-          className="absolute inset-x-0 top-0 h-[2200px] transition-[opacity,background-color] duration-700 ease-out"
+          className="absolute inset-x-0 top-0 h-[2200px] transition-[opacity,background-color] duration-1000 ease-out"
           style={{
             backgroundColor: heroTint ?? "transparent",
             opacity: heroTint ? 0.3 : 0,
@@ -503,29 +525,33 @@ export default function HafflixPage() {
           never remount them. */}
       <motion.div
         initial={false}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.3, ease: EASE }}
+        animate={{ opacity: tabFade }}
+        transition={{ duration: 0.35, ease: EASE }}
         className="relative"
       >
       {tab !== "home" ? (
-        /* Placeholder sections — centered mark only, nothing else. */
-        <motion.main
-          key={tab}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.25, ease: EASE }}
+        /* Brand billboard — the exact spotlight shell/geometry, centered
+           mark instead of title content. */
+        <main
           aria-label={tab === "shows" ? "Shows" : "Movies"}
-          className="flex min-h-[calc(100svh-116px)] items-center justify-center px-6 lg:min-h-[calc(100svh-64px)]"
+          className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12"
         >
-          <Image
-            src="/hafflix-logo.png"
-            alt="Hafflix"
-            width={640}
-            height={181}
-            priority
-            className="h-10 w-auto object-contain opacity-90 sm:h-12"
-          />
-        </motion.main>
+          <section
+            aria-label={tab === "shows" ? "Shows" : "Movies"}
+            className="relative w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
+          >
+            <div className="flex min-h-[440px] w-full items-center justify-center px-6 sm:min-h-[560px] lg:min-h-[75vh]">
+              <Image
+                src="/hafflix-logo.png"
+                alt="Hafflix"
+                width={640}
+                height={181}
+                priority
+                className="h-10 w-auto object-contain opacity-90 sm:h-12"
+              />
+            </div>
+          </section>
+        </main>
       ) : (
       <>
       {/* Billboard slot: hero content, else the skeleton — the section

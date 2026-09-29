@@ -119,10 +119,14 @@ export default defineSchema({
 
   // 7. Spotlight hero state (per-viewer frozen billboard — the realtime
   // source of truth that replaces browser localStorage, so every tab and
-  // device on a profile converges on one hero).
+  // device on a profile converges on one hero). Scoped per tab so Home,
+  // Shows and Movies headline independently (tab omitted = home).
   spotlight_state: defineTable({
     userId: v.string(),
     assetId: v.string(),
     savedAt: v.number(),
-  }).index("by_user", ["userId"]),
+    tab: v.optional(v.string()),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_tab", ["userId", "tab"]),
 });
