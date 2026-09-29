@@ -111,9 +111,9 @@ export function Masthead({
 
   return (
     <header
-      // Scrolls away with the page (never sticks) on a soft resting
-      // gradient — no solid block, no shadow seam underneath.
-      className="relative top-0 z-40 w-full -mb-[72px] bg-gradient-to-b from-black/85 via-black/35 to-transparent pt-4"
+      // Scrolls away with the page (never sticks). No resting gradient —
+      // the ambient wash fills edge to edge, including behind this bar.
+      className="relative top-0 z-40 w-full -mb-[72px] pt-4"
       style={{ isolation: "isolate" }}
     >
       <div className="flex h-16 w-full items-center justify-between gap-3 px-5 sm:gap-4 sm:px-8 md:px-10 lg:px-12 xl:px-14">

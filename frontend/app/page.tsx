@@ -548,9 +548,9 @@ export default function HafflixPage() {
             backgroundColor: heroTint ?? "transparent",
             opacity: heroTint ? 0.55 : 0,
             maskImage:
-              "radial-gradient(150% 100% at 50% 0%, black 0%, rgba(0,0,0,0.35) 45%, transparent 75%)",
+              "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
             WebkitMaskImage:
-              "radial-gradient(150% 100% at 50% 0%, black 0%, rgba(0,0,0,0.35) 45%, transparent 75%)",
+              "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
           }}
         />
         <div
