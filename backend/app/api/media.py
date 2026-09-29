@@ -143,9 +143,11 @@ async def serve_media(
     ext = target.suffix.lower()
     media_type = MIME_TYPES.get(ext, "application/octet-stream")
 
-    # Cache control: Allow short edge caching for playlists, immutable for segments/sprites
+    # Cache control: playlists must NEVER be edge-cached — a stale master
+    # (served up to 60s) points at rotated segments, 404s, and wedges ABR
+    # into retry loops. Segments/sprites stay immutable-year.
     cache_control = (
-        "public, max-age=60, stale-while-revalidate=300"
+        "no-store"
         if ext == ".m3u8"
         else "public, max-age=31536000, immutable"
     )

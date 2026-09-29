@@ -20,11 +20,29 @@ import { fetchWithTimeout } from "../../lib/api-client";
 // tunnel — a slow master delays first frame and burns the autoplay window.
 const MANIFEST_TIMEOUT_MS = 8000;
 
-function matchesFamily(family: MediaFamily | null, codec: string | undefined): boolean {
+function matchesFamily(
+  family: MediaFamily | null,
+  codec: string | undefined,
+  range?: string | null,
+): boolean {
   if (!codec || !family) return true;
   if (family === "h264-sdr") return codec.includes("avc1");
   if (family === "av1-sdr" || family === "av1-hdr10") return codec.includes("av01");
-  return codec.includes("hvc1") || codec.includes("hev1") || codec.includes("dvh1") || codec.includes("dvhe");
+  if (
+    !codec.includes("hvc1") &&
+    !codec.includes("hev1") &&
+    !codec.includes("dvh1") &&
+    !codec.includes("dvhe")
+  ) {
+    return false;
+  }
+  // HEVC families must also match dynamic range: without this an SDR
+  // request keeps PQ variants (Invite mis-steer into HDR) and vice versa.
+  // Unknown range passes through (older/generated manifests).
+  if (family === "hevc-sdr") return range == null || range === "SDR";
+  if (family === "hevc-hdr10") return range == null || range === "PQ";
+  if (family === "hevc-hlg") return range == null || range === "HLG";
+  return true;
 }
 
 function mseSupportsFamily(family: MediaFamily | null, capability: BrowserCapability): boolean {
@@ -164,9 +182,12 @@ export function probeStartIndex(variants: ParsedVariant[], assetId: string | nul
   if (isLocalOrigin()) return variants.length - 1;
   const prior = priorBandwidthBps(assetId);
   if (!prior || prior <= 0) {
-    // Remote connection without prior probe: default to a safe 1080p/720p rung (<= 6.5 Mbps)
-    // rather than -1 which would risk Hls.js picking 4K and stalling the tunnel.
-    const safeMax = 6_500_000;
+    // Remote connection without prior probe: default to a cold low rung
+    // (<= 3 Mbps, typically 720p) rather than -1 which would risk Hls.js
+    // picking 4K and stalling the tunnel for 20-40s on the first 6s
+    // fragment. Buffer-gated upgrades climb from here within seconds on a
+    // healthy link; a slow start beats a frozen start.
+    const safeMax = 3_000_000;
     let safePick = 0;
     variants.forEach((variant, index) => {
       const bw = variant.averageBandwidth ?? variant.bandwidth;
@@ -194,7 +215,6 @@ const UPGRADE_DWELL_MS = 8000;
 const UPGRADE_MIN_BUFFER_S = 8;
 const UPGRADE_HEADROOM = 1.4;
 const DOWNGRADE_BUFFER_S = 6;
-const DOWNGRADE_HEADROOM = 0.8;
 
 function attachHlsJs(
   video: HTMLVideoElement,
@@ -223,9 +243,17 @@ function attachHlsJs(
     startFragPrefetch: false,
     backBufferLength: 20,
     maxBufferLength: 20,
-    maxMaxBufferLength: 40,
-    maxBufferSize: 60 * 1024 * 1024,
+    // Remote tunnels ride out uplink jitter on a deeper ceiling: the extra
+    // headroom lets the forward buffer outlast bufferbloat stalls instead
+    // of starving into retry storms. Localhost keeps the lean values.
+    maxMaxBufferLength: isLocalOrigin() ? 40 : 80,
+    maxBufferSize: (isLocalOrigin() ? 60 : 120) * 1024 * 1024,
     maxBufferHole: 0.5,
+    // Append watchdog: a SourceBuffer stuck `updating` without updateend
+    // parks the stream in PARSING forever (FRAG_BUFFERED never fires and no
+    // further fragments load). Local appends finish in ms; 15s stuck means
+    // wedged — abort and surface an error instead of silent death.
+    appendTimeout: 15000,
   });
 
   (video as unknown as { _hls?: Hls })._hls = hls;
@@ -246,19 +274,20 @@ function attachHlsJs(
     return 0;
   };
 
+  // Buffer-only: thin buffer steps down now, no throughput readings, no
+  // streaks. One step per dwell: firing on every FRAG_BUFFERED while thin
+  // would walk to the bottom in successive fragments and fight the
+  // upgrade-dwell cap logic below.
+  let lastForceDowngradeAt = 0;
   const maybeForceDowngrade = () => {
     if (!hls.autoLevelEnabled) return;
     const levels = hls.levels ?? [];
     if (levels.length < 2) return;
     const current = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
     if (current <= 0) return;
-    const bw = hls.bandwidthEstimate;
-    const currentBw = levels[current]?.bitrate ?? 0;
-    if (forwardBuffer() < DOWNGRADE_BUFFER_S && bw > 0 && currentBw > 0 && bw < currentBw * DOWNGRADE_HEADROOM) {
-      // Urgent: buffer thin AND throughput below current rung — step down now
-      // instead of waiting for a stall. nextAutoLevel forces ONE fragment and
-      // preserves auto mode; a fixed nextLevel would engage manual mode and
-      // pin ABR off forever ("Mode locked").
+    if (Date.now() - lastForceDowngradeAt < UPGRADE_DWELL_MS) return;
+    if (forwardBuffer() < DOWNGRADE_BUFFER_S) {
+      lastForceDowngradeAt = Date.now();
       hls.nextAutoLevel = current - 1;
     }
   };
@@ -277,8 +306,12 @@ function attachHlsJs(
         pendingManualLevel = index;
         const maxLevel = (hls.levels && hls.levels.length > 0) ? hls.levels.length - 1 : index;
         const clamped = Math.max(0, Math.min(index, maxLevel));
+        // Next-fragment switch ONLY. Setting currentLevel as well fires
+        // hls.js immediateLevelSwitch(): abort + flushMainBuffer(0, ∞),
+        // discarding up to 40s/60MB of buffer and refetching over whatever
+        // link is slowest — on a tunnel that stall reads as a frozen tab,
+        // and repeated clicks compound it with engine teardowns.
         hls.nextLevel = clamped;
-        hls.currentLevel = clamped;
       }
     },
     getQualityLevel() {
@@ -378,7 +411,7 @@ function attachHlsJs(
       const remover = (hls as unknown as { removeLevel?: (index: number) => void }).removeLevel;
       if (typeof remover === "function") {
         for (let i = hls.levels.length - 1; i >= 0; i -= 1) {
-          if (!matchesFamily(family, hls.levels[i]?.videoCodec)) {
+          if (!matchesFamily(family, hls.levels[i]?.videoCodec, (hls.levels[i] as unknown as { videoRange?: string })?.videoRange)) {
             try {
               remover.call(hls, i);
             } catch {
@@ -389,13 +422,23 @@ function attachHlsJs(
       }
     }
     emitEngine(video, engineLabel);
+    // Re-clamp the ABR cap: removeLevel() above can leave a pre-filter cap
+    // pointing past levels.length-1, pinning findBestLevel on undefined
+    // rungs until something else rewrites it.
+    try {
+      const cap = hls.autoLevelCapping;
+      if (typeof cap === "number" && Number.isFinite(cap) && hls.levels.length > 0) {
+        hls.autoLevelCapping = Math.max(0, Math.min(cap, hls.levels.length - 1));
+      }
+    } catch {
+      // keep playback over cap hygiene
+    }
     emitLevels(video, handle.getLevels());
     // If a manual quality lock was requested before manifest was parsed, engage it directly.
     if (pendingManualLevel !== null) {
       const clamped = Math.max(0, Math.min(pendingManualLevel, hls.levels.length - 1));
       hls.startLevel = clamped;
       hls.nextLevel = clamped;
-      hls.currentLevel = clamped;
     } else {
       // Stay in Auto: -1 lets the ABR controller pick the start rung from the bandwidth estimate.
       // A probed start rung pins the FIRST fragment only — auto stays on.
@@ -468,19 +511,39 @@ function attachHlsJs(
     errorStreak += 1;
     if (errorStreak > 6) {
       // Bounded: stop hammering a dead stream and surface the failure.
-      hls.destroy();
+      // Route through handle.destroy() so _hls/handle refs don't dangle
+      // at a destroyed engine (use-after-destroy reads drove dead-handle
+      // quality calls after fatals).
+      handle.destroy();
       video.dispatchEvent(new CustomEvent("playback-fatal"));
       return;
     }
     switch (data.type) {
       case Hls.ErrorTypes.NETWORK_ERROR:
-        hls.startLoad();
+        // Respect hls.js backoff: startLoad() unconditionally stomps the
+        // controller's FRAG_LOADING_WAITING_RETRY wait into a retry storm.
+        // Only force-load when the error wasn't auto-resolved.
+        if (!data.details || data.errorAction == null || data.errorAction.resolved !== true) {
+          hls.startLoad();
+        }
         break;
-      case Hls.ErrorTypes.MEDIA_ERROR:
-        hls.recoverMediaError();
+      case Hls.ErrorTypes.MEDIA_ERROR: {
+        // Full detach/attach is for decode failures, not stall loops:
+        // BUFFER_STALLED / SEEK_OVER_HOLE / APPEND_ERROR fatals reset the
+        // whole pipeline (manifest+init+segments over the slow link) and a
+        // persistent stall becomes a reset loop that reads as frozen.
+        const detail = String(data.details ?? "");
+        const isStallLoop =
+          detail.includes("bufferStalledError") ||
+          detail.includes("bufferSeekOverHole") ||
+          detail.includes("bufferAppendError");
+        if (!isStallLoop) {
+          hls.recoverMediaError();
+        }
         break;
+      }
       default:
-        hls.destroy();
+        handle.destroy();
         video.dispatchEvent(new CustomEvent("playback-fatal"));
         break;
     }
@@ -576,7 +639,7 @@ function attachNativeHls(
         }
         variants = parseMasterPlaylist(text, manifestUrl);
         if (family) {
-          const filtered = variants.filter((v) => matchesFamily(family, v.codecs ?? undefined));
+          const filtered = variants.filter((v) => matchesFamily(family, v.codecs ?? undefined, v.videoRange));
           if (filtered.length > 0) variants = filtered;
         }
         emitLevels(video, handle.getLevels());
@@ -676,6 +739,16 @@ function attachNativeHls(
     },
     destroy() {
       destroyed = true;
+      // Release the advisory bitrate cap: the element is reused across
+      // titles, and a stale lock would silently cap the next title.
+      try {
+        const v = video as unknown as { webkitPreferredPeakBitRate?: number };
+        if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
+          v.webkitPreferredPeakBitRate = 0;
+        }
+      } catch {
+        // ignore
+      }
       video.pause();
       video.removeAttribute("src");
       video.load();
@@ -730,7 +803,7 @@ export async function attachHls(
       const text = await response.text();
       seed = parseMasterPlaylist(text, manifestUrl);
       if (family) {
-        const filtered = seed.filter((v) => matchesFamily(family, v.codecs ?? undefined));
+        const filtered = seed.filter((v) => matchesFamily(family, v.codecs ?? undefined, v.videoRange));
         if (filtered.length > 0) seed = filtered;
       }
     }

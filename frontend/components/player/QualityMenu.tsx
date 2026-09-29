@@ -54,8 +54,8 @@ export function QualityMenu({
   const ordered = FAMILY_PREFERENCE.filter(
     (f) => availableFamilies.includes(f) && (familyLevels[f]?.length ?? 0) > 0,
   );
-  // Decoders vary: grey out families this device cannot play (e.g. AV1 on
-  // a pre-AV1 iPhone) so a manual pick can never strand playback. While
+  // Decoders vary: grey out families this device cannot play so a manual
+  // pick can never strand playback. While
   // the shared probe is still resolving, everything stays selectable.
   const { capability } = useCapability();
   // Families with no parsed manifest yet still get a section once levels

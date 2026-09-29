@@ -79,12 +79,11 @@ describe("selectMediaFamily", () => {
     ).toBe("hevc-hdr10");
   });
 
-  it("prefers verified AV1 over HEVC where offered", () => {
+  it("never selects AV1 even where offered and proven (not accommodated)", () => {
     const withAv1: MediaFamily[] = ["h264-sdr", "hevc-sdr", "av1-sdr"];
     expect(
       selectMediaFamily({ ...base, av1: true, av1Verified: true }, withAv1),
-    ).toBe("av1-sdr");
-    // Unverified AV1 strings alone do not win on MSE stacks.
+    ).toBe("hevc-sdr");
     expect(
       selectMediaFamily(
         { ...base, nativeHls: false, av1: true, av1Verified: false },
@@ -93,14 +92,14 @@ describe("selectMediaFamily", () => {
     ).toBe("h264-sdr");
   });
 
-  it("serves AV1-HDR10 on proven PQ decode", () => {
+  it("serves HEVC-HDR10 even when AV1-HDR10 is offered and proven", () => {
     const hdrAv1: MediaFamily[] = ["h264-sdr", "hevc-hdr10", "av1-hdr10"];
     expect(
       selectMediaFamily(
         { ...base, nativeHls: false, av1Verified: true, hevcVerified: true, hevcHdr: true },
         hdrAv1,
       ),
-    ).toBe("av1-hdr10");
+    ).toBe("hevc-hdr10");
   });
 });
 

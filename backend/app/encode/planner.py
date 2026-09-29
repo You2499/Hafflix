@@ -147,8 +147,10 @@ def build_plan(
 ) -> EncodingPlan:
     if not target_codecs:
         raise ValueError("at least one target video codec is required")
-    if any(codec not in {"h264", "hevc", "av1"} for codec in target_codecs):
-        raise ValueError("unsupported target video codec")
+    # AV1 is not planned and will never be accommodated: rejected here so
+    # it can never be scheduled even if a caller requests it.
+    if any(codec not in {"h264", "hevc"} for codec in target_codecs):
+        raise ValueError("unsupported target video codec (av1 is not accommodated)")
 
     ladder = _ladder(source.video.width, source.video.height)
     if not ladder:

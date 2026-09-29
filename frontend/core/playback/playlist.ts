@@ -88,31 +88,46 @@ export function estimateResourceBandwidthBps(): number | null {
   if (typeof performance === "undefined" || typeof performance.getEntriesByType !== "function") {
     return null;
   }
+  // Sweep the timing buffer before it fossilizes: past ~500 entries the
+  // scan costs more and the oldest samples are stale history anyway.
+  // (hls.js uses its own loader stats, never this buffer — safe to clear.)
+  try {
+    const perf = performance as Performance & { clearResourceTimings?: () => void };
+    if (typeof perf.clearResourceTimings === "function") {
+      if (performance.getEntriesByType("resource").length > 500) {
+        perf.clearResourceTimings();
+      }
+    }
+  } catch {
+    // ignore — estimation proceeds on whatever is buffered
+  }
   const entries = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
-  const recent = entries
-    .filter((entry) => {
-      const name = entry.name.toLowerCase();
-      return (
-        name.includes(".m4s") ||
-        name.includes(".ts") ||
-        name.includes(".mp4") ||
-        name.includes(".cmfv")
-      );
-    })
-    .slice(-8);
-  const samples = recent
-    .map((entry) => {
-      const bytes = entry.transferSize || entry.encodedBodySize;
-      // Measure actual payload transfer time when responseStart is available,
-      // excluding tunnel TTFB / handshake latency which skews line-rate estimation.
-      const seconds =
-        entry.responseStart > 0 && entry.responseEnd > entry.responseStart
-          ? (entry.responseEnd - entry.responseStart) / 1000
-          : entry.duration / 1000;
-      if (!bytes || seconds <= 0.02) return 0;
-      return (bytes * 8) / seconds;
-    })
-    .filter((bps) => bps > 0);
+  // Walk newest-first and stop at 8 segment samples: the buffer grows all
+  // session and a full filter+slice on every 5s tick (plus stats polling)
+  // turns into a linear Long Task on long watches.
+  const samples: number[] = [];
+  for (let i = entries.length - 1; i >= 0 && samples.length < 8; i -= 1) {
+    const name = entries[i].name.toLowerCase();
+    if (
+      !name.includes(".m4s") &&
+      !name.includes(".ts") &&
+      !name.includes(".mp4") &&
+      !name.includes(".cmfv")
+    ) {
+      continue;
+    }
+    const entry = entries[i];
+    const bytes = entry.transferSize || entry.encodedBodySize;
+    // Measure actual payload transfer time when responseStart is available,
+    // excluding tunnel TTFB / handshake latency which skews line-rate estimation.
+    const seconds =
+      entry.responseStart > 0 && entry.responseEnd > entry.responseStart
+        ? (entry.responseEnd - entry.responseStart) / 1000
+        : entry.duration / 1000;
+    if (!bytes || seconds <= 0.02) continue;
+    const bps = (bytes * 8) / seconds;
+    if (bps > 0) samples.push(bps);
+  }
   if (!samples.length) return null;
   return samples.reduce((sum, value) => sum + value, 0) / samples.length;
 }
@@ -139,7 +154,12 @@ function startSegmentObserver(): void {
           name.includes(".cmfv");
         if (!isSegment) continue;
         const bytes = resource.transferSize || resource.encodedBodySize;
-        const seconds = resource.duration / 1000;
+        // Same TTFB-excluded semantics as the scan path above — the two
+        // estimators must agree or ABR oscillates between them.
+        const seconds =
+          resource.responseStart > 0 && resource.responseEnd > resource.responseStart
+            ? (resource.responseEnd - resource.responseStart) / 1000
+            : resource.duration / 1000;
         if (bytes && seconds > 0.02) {
           const bps = (bytes * 8) / seconds;
           if (bps > 0 && Number.isFinite(bps)) {

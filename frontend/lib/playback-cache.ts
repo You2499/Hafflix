@@ -2,6 +2,8 @@ import type { PlaybackSource } from "@/types/v3";
 import { DEFAULT_API_TIMEOUT_MS, fetchWithTimeout } from "./api-client";
 
 const playbackCache = new Map<string, Promise<PlaybackSource>>();
+// Bounded LRU: hover-every-title sessions must not pin metadata forever.
+const MAX_CACHED_SOURCES = 12;
 
 /**
  * Speculatively pre-warm playback metadata on hover or touchstart (<50ms click-to-play).
@@ -25,6 +27,11 @@ export function preloadPlaybackSource(assetId: string): Promise<PlaybackSource> 
     });
 
   playbackCache.set(assetId, promise);
+  while (playbackCache.size > MAX_CACHED_SOURCES) {
+    const oldest = playbackCache.keys().next();
+    if (oldest.done) break;
+    playbackCache.delete(oldest.value);
+  }
   return promise;
 }
 

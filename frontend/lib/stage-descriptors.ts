@@ -142,7 +142,7 @@ export const STAGE_METADATA: Record<ProcessingStage, StageInfo> = {
     phase: "Perceptual Optimization",
     phaseIndex: 4,
     descriptor: "Generating an optimized multi-bitrate delivery plan tailored specifically to the film's native resolution, frame rate, and dynamic range.",
-    technicalDetails: "5-rendition ladder synthesis: H.264 High through 1440p, HEVC Main 10 at 1080p + 4K (AV1 available as opt-in).",
+    technicalDetails: "5-rendition ladder synthesis: H.264 High through 1440p, HEVC Main 10 at 1080p + 4K.",
   },
   QUALITY_SEARCH: {
     index: 11,

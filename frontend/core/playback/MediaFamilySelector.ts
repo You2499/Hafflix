@@ -3,12 +3,15 @@ import type { BrowserCapability, MediaFamily } from "@/types/v3";
 export const FAMILY_PREFERENCE: readonly MediaFamily[] = [
   "dolby-vision-p5",
   "dolby-vision-p8",
-  "av1-hdr10",
   "hevc-hdr10",
   "hevc-hlg",
-  "av1-sdr",
   "hevc-sdr",
   "h264-sdr",
+  // AV1 is never planned for new titles, but legacy rows must still play:
+  // kept last so an AV1-only asset resolves instead of "unavailable", and
+  // demotions from AV1 step to a cheaper family instead of the richest.
+  "av1-hdr10",
+  "av1-sdr",
 ];
 
 const PREFERENCE: MediaFamily[] = [...FAMILY_PREFERENCE];

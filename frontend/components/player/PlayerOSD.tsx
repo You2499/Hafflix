@@ -130,6 +130,10 @@ export function PlayerOSD({
   useEffect(() => {
     if (!video) return;
 
+    // Only publish when ranges actually changed: timeupdate fires ~4Hz and
+    // a fresh array identity every tick re-renders the whole OSD subtree
+    // (seeker, both menus) for zero visual difference.
+    const prevRangesRef: { current: { start: number; end: number }[] } = { current: [] };
     const syncBuffered = () => {
       const ranges: { start: number; end: number }[] = [];
       for (let i = 0; i < video.buffered.length; i++) {
@@ -138,11 +142,20 @@ export function PlayerOSD({
           end: video.buffered.end(i),
         });
       }
+      const prev = prevRangesRef.current;
+      const same =
+        prev.length === ranges.length &&
+        prev.every((r, i) => r.start === ranges[i].start && r.end === ranges[i].end);
+      if (same) return;
+      prevRangesRef.current = ranges;
       setBufferedRanges(ranges);
     };
 
     const handleTimeUpdate = () => {
-      setCurrentTime(video.currentTime);
+      // Quarter-second playhead granularity: timeupdate repeats identical
+      // values and each setState re-renders seeker + menus.
+      const quantized = Math.round(video.currentTime * 4) / 4;
+      setCurrentTime((prev) => (prev === quantized ? prev : quantized));
       syncBuffered();
     };
 

@@ -89,11 +89,15 @@ export function SubtitleOverlay({
   const rafRef = useRef<number | null>(null);
   const cuesRef = useRef<SubtitleCue[]>([]);
   const offsetRef = useRef<number>(offsetMs);
+  // Forward-cue cursor shared by the rAF loop and all seek/track listeners
+  // (component level so seeks can reset the exact cell the loop reads).
+  const cueCursorRef = useRef(0);
 
   // Keep refs in sync inside an effect (StrictMode-safe, no render-time writes).
   useEffect(() => {
     offsetRef.current = offsetMs;
     cuesRef.current = cues;
+    cueCursorRef.current = 0;
   }, [offsetMs, cues]);
 
   // Load and parse WebVTT when activeUrl changes
@@ -105,8 +109,12 @@ export function SubtitleOverlay({
     }
 
     let isDisposed = false;
-
-    fetch(activeUrl)
+    // Abortable: rapid Off→En→other switches used to spawn parallel
+    // tunnel fetches where only setState was guarded (last-resolve-wins
+    // on bandwidth already paid for).
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    fetch(activeUrl, { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
@@ -117,6 +125,7 @@ export function SubtitleOverlay({
         setCues(parsed);
       })
       .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         console.warn("[SubtitleOverlay] Failed to load subtitle track:", err);
         if (!isDisposed) {
           setCues([]);
@@ -126,6 +135,8 @@ export function SubtitleOverlay({
 
     return () => {
       isDisposed = true;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
   }, [activeUrl]);
 
@@ -136,6 +147,9 @@ export function SubtitleOverlay({
       return;
     }
 
+    // Forward-moving cursor over the time-ordered cue list: playback
+    // advances monotonically, so the next match is almost always the
+    // cursor or its neighbor — no full scan per animation frame.
     const checkCues = () => {
       const activeCues = cuesRef.current;
       if (activeCues.length === 0) {
@@ -143,11 +157,42 @@ export function SubtitleOverlay({
         return;
       }
       const effectiveTime = video.currentTime + offsetRef.current / 1000.0;
-      // End-exclusive per WebVTT: cue N must vanish the exact frame N+1 starts.
-      const matchingCue = activeCues.find(
-        (c) => effectiveTime >= c.startTime && effectiveTime < c.endTime,
-      );
-      const nextText = matchingCue ? matchingCue.text : null;
+      const count = activeCues.length;
+      let cursor = cueCursorRef.current;
+      if (cursor < 0 || cursor >= count) cursor = 0;
+      const hits = (index: number): boolean =>
+        index >= 0 &&
+        index < count &&
+        effectiveTime >= activeCues[index].startTime &&
+        effectiveTime < activeCues[index].endTime;
+      let found = -1;
+      if (hits(cursor)) found = cursor;
+      else if (hits(cursor + 1)) found = cursor + 1;
+      else {
+        // Binary search on startTime (cues arrive time-ordered), then scan
+        // backwards for the FIRST containing cue so overlapping speakers
+        // match the old linear-scan behavior instead of vanishing.
+        let low = 0;
+        let high = count - 1;
+        let probe = -1;
+        while (low <= high) {
+          const mid = (low + high) >> 1;
+          if (activeCues[mid].startTime <= effectiveTime) {
+            probe = mid;
+            low = mid + 1;
+          } else {
+            high = mid - 1;
+          }
+        }
+        for (let i = probe; i >= 0 && activeCues[i].startTime <= effectiveTime; i -= 1) {
+          if (effectiveTime < activeCues[i].endTime) {
+            found = i;
+            break;
+          }
+        }
+      }
+      cueCursorRef.current = found >= 0 ? found : 0;
+      const nextText = found >= 0 ? activeCues[found].text : null;
       setCurrentText((prev) => (prev !== nextText ? nextText : prev));
     };
 
@@ -172,7 +217,11 @@ export function SubtitleOverlay({
     const onSeeked = () => checkCues();
     // Programmatic currentTime sets while paused don't always fire
     // timeupdate/seeked on every engine — seeking covers scrub-pause.
-    const onSeeking = () => checkCues();
+    // A seek invalidates the forward cursor outright.
+    const onSeeking = () => {
+      cueCursorRef.current = 0;
+      checkCues();
+    };
 
     video.addEventListener("play", onPlay);
     video.addEventListener("pause", onPauseOrEnded);

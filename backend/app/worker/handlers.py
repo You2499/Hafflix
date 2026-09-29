@@ -44,7 +44,14 @@ from app.media.probe import SourceProbe, probe_file
 from app.media.timeline import canonical_timeline
 from app.package.cmaf import CmafAudioInput, CmafVideoInput, build_shaka_command
 from app.package.bandwidth import enforce_strict_ladder, measure_variant_bitrates
-from app.package.hls import HlsAudioGroup, HlsAuthor, HlsVideoVariant, av1_codecs, write_master
+from app.package.hls import (
+    HlsAudioGroup,
+    HlsAuthor,
+    HlsVideoVariant,
+    av1_codecs,
+    measured_codecs,
+    write_master,
+)
 from app.package.trickplay import TRICKPLAY_INTERVAL_SECONDS, build_iframe_playlist_plan
 from app.qc.browser_runner import run_headless_browser_qualification
 from app.qc.manifests import validate_hls_master
@@ -1324,12 +1331,15 @@ class ProductionHandlers:
                 average_bandwidth_bps=row.bitrate_bps,
                 width=row.width,
                 height=row.height,
-                codecs=(
-                    "avc1.640028"
-                    if row.codec == "h264"
-                    else av1_codecs(row.height, False)
-                    if row.codec == "av1"
-                    else "hvc1.1.6.L123.B0"
+                codecs=measured_codecs(
+                    self._version_dir(context) / "package" / row.id / "init.mp4",
+                    (
+                        "avc1.640028"
+                        if row.codec == "h264"
+                        else av1_codecs(row.height, False)
+                        if row.codec == "av1"
+                        else "hvc1.1.6.L123.B0"
+                    ),
                 ),
                 frame_rate=row.fps,
                 # Declared range must match the file's transfer tag or the

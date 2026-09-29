@@ -68,12 +68,9 @@ def test_2160p_source_gets_source_bounded_ladder() -> None:
 
 
 def test_av1_ladder_opt_in() -> None:
-    plan = build_plan(_source(), ("h264", "hevc", "av1"))
-    by_codec: dict[str, list[int]] = {}
-    for item in plan.video_renditions:
-        by_codec.setdefault(item.codec, []).append(item.width)
-    assert sorted(by_codec["av1"]) == [1920, 2560, 3840]
-    assert len(plan.video_renditions) == 6
+    # AV1 is not accommodated: requesting it is rejected, never planned.
+    with pytest.raises(ValueError, match="av1 is not accommodated"):
+        build_plan(_source(), ("h264", "hevc", "av1"))
 
 
 def test_1080p_source_is_never_upscaled() -> None:

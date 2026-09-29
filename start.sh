@@ -499,6 +499,8 @@ if command -v cloudflared >/dev/null 2>&1; then
   printf 'start.sh: starting Cloudflare Tunnel for port %s...\n' "$PUBLIC_FRONTEND_PORT"
   cloudflared tunnel \
     --no-autoupdate \
+    --protocol http2 \
+    --ha-connections 4 \
     --url "http://127.0.0.1:${PUBLIC_FRONTEND_PORT}" \
     >"$LOG_DIR/cloudflare.log" 2>&1 &
   cloudflared_pid=$!

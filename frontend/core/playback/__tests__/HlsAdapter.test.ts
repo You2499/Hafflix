@@ -17,6 +17,7 @@ const { hlsInstance, HlsMock } = vi.hoisted(() => {
     audioTracks: [],
     audioTrack: 0,
     startLevel: -1,
+    nextLevel: -1,
     nextAutoLevel: -1,
     currentLevel: -1,
     loadLevel: -1,
@@ -110,7 +111,10 @@ describe("attachHls", () => {
     const handle = getPlaybackHandle(video);
     expect(handle).toBeTruthy();
     handle?.setQualityLevel(1);
-    expect(hlsInstance.currentLevel).toBe(1);
+    // Next-fragment switch only: locking must NOT touch currentLevel (that
+    // fires immediateLevelSwitch + full-buffer flush and stalls refetch).
+    expect(hlsInstance.nextLevel).toBe(1);
+    expect(hlsInstance.currentLevel).not.toBe(1);
     handle?.setQualityLevel(-1);
     expect(hlsInstance.currentLevel).toBe(-1);
   });

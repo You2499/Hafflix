@@ -9,12 +9,12 @@ import {
 } from "@/core/playback/playbackHandle";
 import {
   decideFamilySwitch,
-  DOWN_BUFFER_REQUIRE_S,
-  UP_MIN_BUFFER_S,
+  DOWN_BUFFER_S,
+  DOWN_EMERGENCY_BUFFER_S,
+  UP_BUFFER_S,
 } from "@/core/playback/familySwitch";
 import {
   parseMasterPlaylist,
-  estimateResourceBandwidthBps,
 } from "@/core/playback/playlist";
 import { useMutation, useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -27,7 +27,6 @@ import {
 } from "@/core/playback/watchState";
 import type { BrowserCapability, MediaFamily, PlaybackSource } from "@/types/v3";
 import { FAMILY_PREFERENCE, familyDecodable } from "@/core/playback/MediaFamilySelector";
-import { familyCodecHdr, formatRenditionLabel } from "@/lib/formatters";
 import { getProbedCapability } from "@/lib/capability";
 import { PlayerOSD } from "./PlayerOSD";
 import type { SubtitleTrackOption } from "./SubtitleMenu";
@@ -42,14 +41,6 @@ const SAVE_INTERVAL_SECONDS = 20;
 // until then — never placeholder bitrates (a previous fallback ladder
 // overstated low rungs 2-3x vs real HEVC manifests).
 
-export type AbrToast = {
-  key: number;
-  height: number;
-  width?: number;
-  bitrate?: number;
-  auto: boolean;
-};
-
 export function PlayerShell({ source }: { source: PlaybackSource }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const convex = useConvex();
@@ -59,11 +50,14 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   // Live element state — children receive a real element, never a stale null.
   // videoRef.current is null during first render, so mirror it into state.
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+  // Pending one-shot metadata listener (switchToFamily / manual attach):
+  // component-level so every path shares one cell; removed on replace +
+  // unmount so stale playhead closures can never fire on later metadata.
+  const pendingReadyRef = useRef<(() => void) | null>(null);
   const [mode, setMode] = useState("Detecting playback capability…");
   const [isPlaying, setIsPlaying] = useState(false);
   const [isOsdVisible, setIsOsdVisible] = useState(true);
   const [showStats, setShowStats] = useState(false);
-  const [abrToast, setAbrToast] = useState<AbrToast | null>(null);
   // Autoplay recovery: the click gesture usually decays during navigation +
   // manifest fetch, so unmuted play() may be policy-blocked. Track it so a
   // blocked start shows an explanation + one-tap recovery instead of a
@@ -102,22 +96,24 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   // effect-local capabilityRef is unreachable from event handlers).
   const capabilityStore = useRef<BrowserCapability | null>(null);
 
-  // Tier names (never raw heights): codec context comes from the attached family.
-  const toastLabel = (height: number, width?: number, fam?: MediaFamily | null): string =>
-    formatRenditionLabel(width ?? null, height, familyCodecHdr(fam ?? family).codec).tierShort;
-
   // Pre-parse every published family manifest once per title so the
   // quality menu can list all rungs (720p lives on H.264 only). Failures
   // leave that family out of the menu; the attached family's live levels
   // still arrive via hls-levels.
   useEffect(() => {
     let cancelled = false;
+    // One controller per family fetch: a hanging tunnel master must die
+    // with the title change, not survive it.
+    const controllers = new Map<string, AbortController>();
     const entries = Object.entries(source.mediaFamilyManifests) as Array<[MediaFamily, string]>;
     void Promise.all(
       entries.map(async ([fam, url]) => {
         if (!url) return;
+        const controller = new AbortController();
+        controllers.set(url, controller);
+        const timeout = window.setTimeout(() => controller.abort(), 8000);
         try {
-          const res = await fetch(url, { cache: "no-store" });
+          const res = await fetch(url, { cache: "no-store", signal: controller.signal });
           if (!res.ok || cancelled) return;
           const variants = parseMasterPlaylist(await res.text(), url);
           if (cancelled || variants.length === 0) return;
@@ -134,11 +130,14 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           }
         } catch {
           // Family simply missing from the menu.
+        } finally {
+          window.clearTimeout(timeout);
         }
       }),
     );
     return () => {
       cancelled = true;
+      for (const controller of controllers.values()) controller.abort();
     };
   }, [source]);
 
@@ -178,12 +177,6 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     const demotedRef: { current: MediaFamily[] } = { current: [] };
     const switchSucceededRef: { current: boolean } = { current: false };
     const lastSwitchAtRef: { current: number } = { current: Date.now() };
-    const bwStreakRef: { current: { low: number; high: number } } = {
-      current: { low: 0, high: 0 },
-    };
-    const ladderCacheRef: {
-      current: Map<MediaFamily, { floor: number; ceiling: number }>;
-    } = { current: new Map() };
     const switchInFlightRef: { current: boolean } = { current: false };
     const autoSwitchCountRef: { current: number } = { current: 0 };
 
@@ -349,15 +342,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     const onHlsLevelSwitched = (e: Event) => {
       const custom = e as CustomEvent<{ height: number; width?: number; bitrate: number; levelIndex: number; auto: boolean }>;
       if (custom.detail) {
-        // Surface quality activity so both auto shifts AND manual locks
-        // are visible — the video definitely changed when this fires.
-        setAbrToast({
-          key: Date.now(),
-          height: custom.detail.height,
-          width: custom.detail.width,
-          bitrate: custom.detail.bitrate,
-          auto: custom.detail.auto,
-        });
+        // No toast: quality changes apply silently. (Removed: every auto
+        // shift re-rendered the shell + armed a 3.2s timer.)
       }
     };
 
@@ -396,12 +382,23 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       ) as MediaFamily[];
       const rankOf = (family: MediaFamily | null): number =>
         family ? FAMILY_PREFERENCE.indexOf(family) : Number.MAX_SAFE_INTEGER;
-      const next = FAMILY_PREFERENCE.filter(
-        (candidate) =>
-          available.includes(candidate) &&
-          !demotedRef.current.includes(candidate) &&
-          rankOf(candidate) > rankOf(current),
-      )[0];
+      // AV1 sits last as legacy-compat (never planned new): a demotion off
+      // AV1 must fall back to universal h264-sdr, not declare fatal — there
+      // is nothing "cheaper" after last place by rank alone.
+      const av1Fallback =
+        (current === "av1-hdr10" || current === "av1-sdr") &&
+        available.includes("h264-sdr") &&
+        !demotedRef.current.includes("h264-sdr")
+          ? ("h264-sdr" as MediaFamily)
+          : null;
+      const next =
+        av1Fallback ??
+        FAMILY_PREFERENCE.filter(
+          (candidate) =>
+            available.includes(candidate) &&
+            !demotedRef.current.includes(candidate) &&
+            rankOf(candidate) > rankOf(current),
+        )[0];
       if (!next) {
         setPlaybackFatal(true);
         setMode("Playback unavailable");
@@ -440,7 +437,16 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           demoted: [...demotedRef.current],
         });
         setMode(`${capability.modeLabel} · ${family}`);
+        // Tracked (not {once:true} fire-and-forget): a stacked onReady from
+        // a prior switch must never fire on the next title's metadata with
+        // a stale playhead closure, and never survive unmount.
+        if (pendingReadyRef.current) {
+          video.removeEventListener("loadedmetadata", pendingReadyRef.current);
+          pendingReadyRef.current = null;
+        }
         const onReady = () => {
+          video.removeEventListener("loadedmetadata", onReady);
+          if (pendingReadyRef.current === onReady) pendingReadyRef.current = null;
           if (playhead > 1) {
             try {
               video.currentTime = playhead;
@@ -455,7 +461,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         if (video.readyState >= 1) {
           onReady();
         } else {
-          video.addEventListener("loadedmetadata", onReady, { once: true });
+          pendingReadyRef.current = onReady;
+          video.addEventListener("loadedmetadata", onReady);
         }
         switchSucceededRef.current = true;
       } catch {
@@ -467,132 +474,147 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     video.addEventListener("hls-level-switched", onHlsLevelSwitched);
     video.addEventListener("playing", onPlaying);
 
-    // Bandwidth-driven cross-family switching (5s tick): hls.js ABR only
-    // adapts WITHIN one codec, so a family whose floor outruns the network
-    // would otherwise stall instead of stepping to a cheaper codec (and a
-    // rich family is never reached upward). Sustained streaks in both
-    // directions; manual locks, pauses, fatal UI, in-flight switches and
-    // the post-switch cooldown all stand the watcher down.
-    const ensureLadder = async (
-      family: MediaFamily,
-      manifestUrl: string,
-    ): Promise<{ floor: number; ceiling: number } | null> => {
-      const cached = ladderCacheRef.current.get(family);
-      if (cached) return cached;
-      try {
-        const res = await fetch(manifestUrl, { cache: "no-store" });
-        if (!res.ok) return null;
-        const variants = parseMasterPlaylist(await res.text(), manifestUrl);
-        const avgs = variants
-          .map((v) => v.averageBandwidth ?? v.bandwidth)
-          .filter((bw) => Number.isFinite(bw) && bw > 0);
-        if (avgs.length === 0) return null;
-        const ladder = { floor: Math.min(...avgs), ceiling: Math.max(...avgs) };
-        ladderCacheRef.current.set(family, ladder);
-        return ladder;
-      } catch {
-        return null;
-      }
-    };
-
-    const bandwidthTick = async (): Promise<void> => {
-      if (disposed || switchInFlightRef.current) return;
-      const current = familyRef.current;
-      if (!current || video.paused) {
-        bwStreakRef.current = { low: 0, high: 0 };
-        return;
-      }
-      const handle = getPlaybackHandle(video);
-      const snap = handle?.getSnapshot() ?? null;
-      // Manual quality lock: the viewer chose; never second-guess.
-      if (snap && !snap.autoEnabled) {
-        bwStreakRef.current = { low: 0, high: 0 };
-        return;
-      }
-      if (Date.now() - lastSwitchAtRef.current < 45_000) return;
-      if (autoSwitchCountRef.current >= 4) return;
-      const throughput =
-        (snap?.measuredBandwidth && snap.measuredBandwidth > 0
-          ? snap.measuredBandwidth
-          : estimateResourceBandwidthBps()) ?? null;
-      // Forward buffer is ground truth: throughput predicts, buffer confirms.
-      // Healthy buffer vetoes a down-switch (avoids tearing down on a brief
-      // dip); thin buffer vetoes an up-switch (avoids stalling right after
-      // an expensive re-attach). Same 12s / 20s numbers as within-family.
-      let forwardBufferS = 0;
+    // Buffer-only cross-family watcher (1s tick): hls.js ABR only adapts
+    // WITHIN one codec, so a family the network can't afford would stall
+    // instead of stepping cheaper (and a rich family is never reached
+    // upward). Rules — <4s: step down NOW (stall protector); 4–10s: step
+    // down only if falling across 3 straight 1s samples with no fragment
+    // appended (segment lumpiness alone must not fake a stall); 10–16s:
+    // dead zone, hold; >16s: step up after 3 confirmations spaced ≥5s apart
+    // and no switch of any kind in the last 45s. Manual locks, pauses,
+    // fatal UI, in-flight switches, the cooldown and the lifetime budget
+    // all stand the watcher down. Trend + confirmation state lives in refs
+    // below; the pure thresholds live in decideFamilySwitch.
+    const trendRef: { current: { at: number; buffer: number; end: number }[] } = { current: [] };
+    const upConfirmRef: { current: { count: number; at: number } } = { current: { count: 0, at: 0 } };
+    const readForwardBuffer = (): { buffer: number; end: number } => {
       try {
         const ct = video.currentTime;
         for (let i = 0; i < video.buffered.length; i += 1) {
           if (video.buffered.start(i) <= ct && video.buffered.end(i) >= ct) {
-            forwardBufferS = video.buffered.end(i) - ct;
-            break;
+            return { buffer: video.buffered.end(i) - ct, end: video.buffered.end(i) };
           }
         }
       } catch {
-        forwardBufferS = 0;
+        // ignore — treated as empty buffer below
       }
+      return { buffer: 0, end: 0 };
+    };
+    const bandwidthTick = async (): Promise<void> => {
+      if (disposed || switchInFlightRef.current) return;
+      const current = familyRef.current;
+      const handle = getPlaybackHandle(video);
+      const snap = handle?.getSnapshot() ?? null;
+      // Manual quality lock: the viewer chose; never second-guess.
+      if (!current || video.paused || (snap && !snap.autoEnabled)) {
+        trendRef.current = [];
+        upConfirmRef.current = { count: 0, at: 0 };
+        return;
+      }
+      // Lifetime budget caps everything (even emergencies — infinite
+      // teardowns are worse than one stall). The 45s cooldown is checked
+      // per path below: gray/up honor it, emergency bypasses it.
+      if (autoSwitchCountRef.current >= 4) return;
+      // NOTE: cooldown/budget checked again at actuation; emergency (<4s)
+      // bypasses the cooldown but never the lifetime budget.
+      const { buffer: forwardBufferS, end: rangeEnd } = readForwardBuffer();
+      const now = Date.now();
       const available = (Object.keys(source.mediaFamilyManifests) as MediaFamily[]);
-      // Never auto-steer into a family this decoder can't handle (e.g. an
-      // AV1 rung on a pre-AV1 iPhone with fat bandwidth). Unproven
-      // capability fails open to today's behavior — the probe resolves
-      // before playback in every normal path.
       const proven = capabilityStore.current;
       const orderedAvailable = FAMILY_PREFERENCE.filter(
         (f) => available.includes(f) && (!proven || familyDecodable(proven, f)),
       );
-      const floors = new Map<MediaFamily, number>();
-      const ceilings = new Map<MediaFamily, number>();
-      await Promise.all(
-        orderedAvailable.map(async (family) => {
-          const url = source.mediaFamilyManifests[family];
-          if (!url) return;
-          const ladder = await ensureLadder(family, url);
-          if (!ladder) return;
-          floors.set(family, ladder.floor);
-          ceilings.set(family, ladder.ceiling);
-        }),
-      );
-      const floor = floors.get(current) ?? null;
-      if (floor != null && floor > 0 && throughput != null && throughput > 0) {
-        // Down streak counts only when BOTH throughput and buffer agree —
-        // otherwise a brief dip with 40s saved would tear down for nothing.
-        if (throughput < floor * 0.9 && forwardBufferS < DOWN_BUFFER_REQUIRE_S) {
-          bwStreakRef.current.low += 1;
-          bwStreakRef.current.high = 0;
-        } else {
-          bwStreakRef.current.low = 0;
-          // High streak counts only with real headroom over a richer ceiling
-          // AND a healthy buffer to land on.
-          const richer = orderedAvailable[orderedAvailable.indexOf(current) - 1];
-          const ceiling = richer != null ? ceilings.get(richer) ?? null : null;
-          if (
-            ceiling != null &&
-            ceiling > 0 &&
-            throughput > ceiling * 1.4 &&
-            forwardBufferS > UP_MIN_BUFFER_S
-          ) {
-            bwStreakRef.current.high += 1;
-          } else {
-            bwStreakRef.current.high = 0;
-          }
-        }
+      const decide = () =>
+        decideFamilySwitch({ current, orderedAvailable, forwardBufferS });
+
+      // Emergency floor: stalling now is worse than any re-attach cost —
+      // but still rate-limited (10s cooldown) and evidence-backed (falling
+      // trend, see below), or startup would burn all 4 lifetime teardowns
+      // in 4 seconds resetting a zero buffer over and over.
+      if (forwardBufferS < DOWN_EMERGENCY_BUFFER_S) {
+        if (autoSwitchCountRef.current >= 4) return;
+        if (Date.now() - lastSwitchAtRef.current < 10_000) return;
+        const target = decide();
+        if (!target || disposed || switchInFlightRef.current) return;
+        trendRef.current = [];
+        upConfirmRef.current = { count: 0, at: 0 };
+        await actuateSwitch(target);
+        return;
       }
-      const target = decideFamilySwitch({
-        current,
-        orderedAvailable,
-        floors,
-        ceilings,
-        throughputBps: throughput,
-        lowStreak: bwStreakRef.current.low,
-        highStreak: bwStreakRef.current.high,
-        forwardBufferS,
-      });
-      if (!target || disposed || switchInFlightRef.current) return;
-      bwStreakRef.current = { low: 0, high: 0 };
-      autoSwitchCountRef.current += 1;
+      // Gray zone: falling across 3 straight 1s samples with no append.
+      if (forwardBufferS < DOWN_BUFFER_S) {
+        upConfirmRef.current = { count: 0, at: 0 };
+        let hist = trendRef.current;
+        const last = hist[hist.length - 1];
+        // Expire stale samples (background-throttled timers arrive minutes
+        // apart — they are not "3 straight seconds"): restart the trend.
+        if (last && now - last.at > 2500) {
+          trendRef.current = [{ at: now, buffer: forwardBufferS, end: rangeEnd }];
+          return;
+        }
+        if (last && rangeEnd > last.end + 0.5) {
+          // A fragment landed — not a stall, restart the trend.
+          trendRef.current = [{ at: now, buffer: forwardBufferS, end: rangeEnd }];
+          return;
+        }
+        hist.push({ at: now, buffer: forwardBufferS, end: rangeEnd });
+        while (hist.length > 3) hist.shift();
+        // Strictly falling with real magnitude (epsilon + minimum total
+        // drop swallows float noise), OR frozen playhead with static buffer
+        // (stall with zero advance is falling by definition).
+        const frozen = (() => {
+          try {
+            return video.paused === false && hist.length === 3 &&
+              Math.abs(hist[2].buffer - hist[0].buffer) < 0.05 &&
+              hist[2].buffer < DOWN_BUFFER_S;
+          } catch {
+            return false;
+          }
+        })();
+        const falling =
+          hist.length === 3 &&
+          (frozen ||
+            (hist[0].buffer > hist[1].buffer &&
+              hist[1].buffer > hist[2].buffer &&
+              hist[0].buffer - hist[2].buffer > 0.3));
+        if (!falling) return;
+        if (Date.now() - lastSwitchAtRef.current < 45_000) return;
+        if (autoSwitchCountRef.current >= 4) return;
+        const target = decide();
+        if (!target || disposed || switchInFlightRef.current) return;
+        trendRef.current = [];
+        await actuateSwitch(target);
+        return;
+      }
+      // Fat buffer: confirm 3 times, ≥5s apart, then climb one rung.
+      trendRef.current = [];
+      if (forwardBufferS > UP_BUFFER_S) {
+        const confirm = upConfirmRef.current;
+        if (now - confirm.at >= 5000) {
+          confirm.count += 1;
+          confirm.at = now;
+        }
+        if (confirm.count < 3) return;
+        if (Date.now() - lastSwitchAtRef.current < 45_000) return;
+        if (autoSwitchCountRef.current >= 4) return;
+        const target = decide();
+        if (!target || disposed || switchInFlightRef.current) return;
+        upConfirmRef.current = { count: 0, at: 0 };
+        await actuateSwitch(target);
+        return;
+      }
+      // Dead zone (10–16s): hold. Reset confirmations so a dip restarts them.
+      upConfirmRef.current = { count: 0, at: 0 };
+    };
+    const actuateSwitch = async (target: MediaFamily): Promise<void> => {
+      // Stamp the cooldown on ATTEMPT (rate-limits retries even when the
+      // attach fails); spend budget only on SUCCESS (failed attempts must
+      // not burn the lifetime allowance).
+      lastSwitchAtRef.current = Date.now();
       switchInFlightRef.current = true;
       try {
         await switchToFamily(target, `bw-switch:${target}`);
+        autoSwitchCountRef.current += 1;
       } catch {
         // Stay on the current family; the next tick re-evaluates unless
         // the auto-switch budget is spent.
@@ -602,7 +624,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     };
     const bandwidthTimer = window.setInterval(() => {
       void bandwidthTick();
-    }, 5000);
+    }, 1000);
     // Stall reconciler (iPad fix): 'waiting' can stick on native HLS even
     // while frames advance. Every 1.5s, if the element is playing with a
     // healthy buffer, release a stale stall so the pill + pinned OSD clear.
@@ -779,6 +801,10 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       disposed = true;
       window.clearInterval(bandwidthTimer);
       window.clearInterval(stallTimer);
+      if (pendingReadyRef.current) {
+        video.removeEventListener("loadedmetadata", pendingReadyRef.current);
+        pendingReadyRef.current = null;
+      }
       window.removeEventListener("beforeunload", sendBeaconProgress);
       window.removeEventListener("pagehide", sendBeaconProgress);
       persist(true);
@@ -802,13 +828,6 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       video.removeEventListener("playback-fatal", onPlaybackFatal);
     };
   }, [source]);
-
-  // Auto-dismiss the ABR toast
-  useEffect(() => {
-    if (!abrToast) return;
-    const timer = window.setTimeout(() => setAbrToast(null), 3200);
-    return () => window.clearTimeout(timer);
-  }, [abrToast]);
 
   const togglePlay = () => {
     const video = videoRef.current;
@@ -906,6 +925,42 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   const handleSelectQualityLevel = (targetFamily: MediaFamily, levelIndex: number) => {
     const video = videoRef.current;
     if (!video) return;
+    // Menu indices come from the pre-parse manifest order, but the engine
+    // strips foreign-codec levels after MANIFEST_PARSED (combined-master
+    // fallback) — so the same number can mean different rungs, or clamp to
+    // a wrong one. Resolve the menu row to the live engine position by
+    // height, then bitrate, always bounds-clamped.
+    const resolveEngineIndex = (
+      handle: { getLevels: () => QualityLevel[] } | null | undefined,
+      family: MediaFamily,
+      menuIndex: number,
+    ): number => {
+      const engineCount = (() => {
+        try {
+          return handle?.getLevels()?.length ?? 0;
+        } catch {
+          return 0;
+        }
+      })();
+      const clampToEngine = (index: number): number =>
+        engineCount > 0 ? Math.max(0, Math.min(index, engineCount - 1)) : Math.max(0, index);
+      try {
+        const menuLevel = (familyLevels[family] ?? []).find((l) => l.index === menuIndex);
+        const engineLevels = handle?.getLevels() ?? [];
+        if (!menuLevel || engineLevels.length === 0) return clampToEngine(menuIndex);
+        const byHeight = engineLevels.filter((l) => l.height === menuLevel.height);
+        const exact =
+          byHeight.find((l) => menuLevel.bitrate != null && l.bitrate === menuLevel.bitrate) ??
+          byHeight[0];
+        if (exact) {
+          const position = engineLevels.indexOf(exact);
+          if (position >= 0) return position;
+        }
+        return clampToEngine(menuIndex);
+      } catch {
+        return clampToEngine(menuIndex);
+      }
+    };
     setLockedQuality({ family: targetFamily, index: levelIndex });
     if (targetFamily === family) {
       // Same attachment: pin the rung through the engine-agnostic handle
@@ -913,7 +968,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       // HLS (Safari).
       const handle = getPlaybackHandle(video);
       if (handle) {
-        handle.setQualityLevel(levelIndex);
+        handle.setQualityLevel(resolveEngineIndex(handle, targetFamily, levelIndex));
         return;
       }
       // Fallback for the brief window before the handle is installed.
@@ -942,9 +997,14 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         if (!attached) return;
         setFamily(attached);
         setMode(`${capability.modeLabel} · ${attached}`);
-        getPlaybackHandle(video)?.setQualityLevel(levelIndex);
+        const freshHandle = getPlaybackHandle(video);
+        freshHandle?.setQualityLevel(
+          resolveEngineIndex(freshHandle, targetFamily, levelIndex),
+        );
 
         const onReady = () => {
+          video.removeEventListener("loadedmetadata", onReady);
+          if (pendingReadyRef.current === onReady) pendingReadyRef.current = null;
           if (playhead > 1) {
             try {
               video.currentTime = playhead;
@@ -960,7 +1020,11 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         if (video.readyState >= 1) {
           onReady();
         } else {
-          video.addEventListener("loadedmetadata", onReady, { once: true });
+          if (pendingReadyRef.current) {
+            video.removeEventListener("loadedmetadata", pendingReadyRef.current);
+          }
+          pendingReadyRef.current = onReady;
+          video.addEventListener("loadedmetadata", onReady);
         }
       })
       .catch(() => undefined);
@@ -1026,28 +1090,6 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
             Tap to unmute
           </button>
         )}
-
-        {/* Quality activity toast: resolution only, no bitrate noise */}
-        {abrToast && (lockedQuality == null || !abrToast.auto) && (
-          <div
-            key={abrToast.key}
-            className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl"
-          >
-            {abrToast.auto ? `Auto · ${toastLabel(abrToast.height, abrToast.width)}` : toastLabel(abrToast.height, abrToast.width)}
-          </div>
-        )}
-
-        {/* Manual quality lock badge */}
-        {lockedQuality != null && (() => {
-          const locked = (familyLevels[lockedQuality.family] ?? []).find(
-            (l) => l.index === lockedQuality.index,
-          );
-          return (
-          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E60023]/40 bg-[#141414] px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl">
-            Locked {locked ? toastLabel(locked.height, locked.width, lockedQuality.family) : ""} · Auto off
-          </div>
-          );
-        })()}
 
         {/* Engine gave up after bounded retries (or the native element
             errored): offer an explicit retry instead of a frozen frame. */}

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +18,59 @@ def av1_codecs(height: int, ten_bit: bool) -> str:
     level = "04" if height <= 720 else "05"
     depth = "10" if ten_bit else "08"
     return f"av01.0.{level}M.{depth}"
+
+
+# ffprobe profile names to hvc1 template heads, verified against actual
+# packaged boxes (Main -> "1.6", Main 10 -> "2.4"). Only the LEVEL travels
+# from measurement; the head is stable per profile.
+_HEVC_TEMPLATE_HEAD = {"Main": "1.6", "Main 10": "2.4"}
+
+
+def measured_codecs(init_path: Path, fallback: str) -> str:
+    """CODECS string measured from a packaged init segment.
+
+    The hardcoded profile/level guesses mismatch real boxes (avc1.640028
+    vs actual 64001F on low rungs; L123 vs actual L120/L150 on HEVC) and
+    strict parsers stall on them. avcC bytes give the exact avc1 string;
+    ffprobe's level corrects the hevc template. Never raises — returns
+    the fallback on any failure.
+    """
+    try:
+        if not init_path.is_file():
+            return fallback
+        data = init_path.read_bytes()
+        marker = data.find(b"avcC")
+        # avcC box: [size:4][type:4][configVer:1][profile:1][constraints:1][level:1]
+        if marker > 0 and marker + 8 <= len(data):
+            profile, constraints, level = data[marker + 5], data[marker + 6], data[marker + 7]
+            return f"avc1.{profile:02X}{constraints:02X}{level:02X}"
+        if b"hvcC" not in data:
+            return fallback
+        ffprobe = shutil.which("ffprobe")
+        if not ffprobe:
+            return fallback
+        out = subprocess.run(
+            [
+                ffprobe, "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=codec_name,profile,level",
+                "-of", "json", str(init_path),
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+        streams = json.loads(out.stdout or "{}").get("streams", [])
+        if out.returncode != 0 or not streams:
+            return fallback
+        stream = streams[0]
+        if (stream.get("codec_name") or "").lower() not in {"hevc", "h265"}:
+            return fallback
+        head = _HEVC_TEMPLATE_HEAD.get(str(stream.get("profile", "")))
+        level = stream.get("level")
+        if head is None or not isinstance(level, int) or level <= 0:
+            return fallback
+        return f"hvc1.{head}.L{level}.B0"
+    except Exception:
+        return fallback
 
 
 @dataclass(frozen=True)
