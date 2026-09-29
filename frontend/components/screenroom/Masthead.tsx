@@ -166,7 +166,6 @@ export function Masthead({
             onClick={onOpenWatchlist}
             aria-label="Open Watchlist"
             aria-keyshortcuts="w"
-            title="Watchlist (W)"
             className="relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:bg-[#1C1C1C] hover:text-white focus-visible:bg-[#1C1C1C] focus-visible:text-white"
           >
             <Bookmark className="h-4 w-4" />
@@ -184,7 +183,6 @@ export function Masthead({
             onClick={onOpenHistory}
             aria-label="Open Viewing History"
             aria-keyshortcuts="h"
-            title="Viewing History (H)"
             className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:bg-[#1C1C1C] hover:text-white focus-visible:bg-[#1C1C1C] focus-visible:text-white"
           >
             <History className="h-4 w-4" />
@@ -241,7 +239,6 @@ export function Masthead({
             onClick={() => setMobileSearchOpen((open) => !open)}
             aria-label="Search titles"
             aria-expanded={mobileSearchOpen}
-            title="Search"
             className="flex h-9 w-9 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:border-[#444] hover:bg-[#1C1C1C] hover:text-white focus-visible:border-[#444] focus-visible:bg-[#1C1C1C] focus-visible:text-white sm:hidden"
           >
             <Search className="h-4 w-4" />

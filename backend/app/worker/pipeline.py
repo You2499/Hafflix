@@ -360,6 +360,22 @@ class OfflinePipeline:
                     session.rollback()
                 except Exception:
                     pass
+                # A user-requested cancel must land as CANCELLED — never as a
+                # terminal FAILED (it once flipped the asset to FAILED and
+                # forced a manual heal). Check both the message contract from
+                # cancellable stages ("... cancelled by user") and the live
+                # flag, since either one proves intent. Checkpoints of
+                # completed stages stand, so resume/retry continues cleanly.
+                cancelled = "cancelled by user" in message.lower() or self._cancel(
+                    session, job
+                )
+                if cancelled:
+                    _stage_logger(f"Stage {stage.value} cancelled by user", "WARNING")
+                    job.status = JobStatus.CANCELLED.value
+                    job.error_message = None
+                    self.scheduler.release_claim(job)
+                    session.commit()
+                    return
                 _stage_logger(f"Stage {stage.value} failed: {message}", "ERROR")
                 decision = classify_failure(
                     message,

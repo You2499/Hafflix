@@ -57,6 +57,25 @@ http.route({
 });
 
 /**
+ * The pipeline sends explicit JSON nulls for unknown fields (including
+ * nested qualityBadges), but v.optional() validators accept only
+ * undefined-or-present — a null backdropUrl 400s the whole sync and the
+ * movie never lands (no publishedAt, no freshness signal). Deep-strip
+ * nulls to undefined before validation.
+ */
+function stripNulls(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripNulls);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== null)
+        .map(([k, v]) => [k, stripNulls(v)]),
+    );
+  }
+  return value;
+}
+
+/**
  * Authenticated webhook endpoint for the Python backend pipeline / Admin metadata push.
  */
 http.route({
@@ -75,7 +94,10 @@ http.route({
 
     try {
       const body = await request.json();
-      const res = await ctx.runMutation(api.movies.upsertMovie, body);
+      const res = await ctx.runMutation(
+        api.movies.upsertMovie,
+        stripNulls(body) as never,
+      );
       return new Response(JSON.stringify({ ok: true, res }), {
         status: 200,
         headers: { ...CORS_HEADERS, "Content-Type": "application/json" },

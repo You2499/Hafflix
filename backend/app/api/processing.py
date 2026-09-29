@@ -340,6 +340,13 @@ def resume_processing_job(
         job.lease_expires_at = None
         job.attempt_count = 0
         job.updated_at = utc_now()
+        # A cancelled/failed job flips its asset to FAILED worth healing:
+        # requeueing means work is live again, so the tile must read
+        # PROCESSING, not a terminal state, until publish says READY.
+        asset = session.get(Asset, job.asset_id)
+        if asset is not None and asset.state == "FAILED":
+            asset.state = "PROCESSING"
+            asset.updated_at = utc_now()
         session.commit()
 
     log_broker.record_and_publish(
@@ -387,6 +394,10 @@ def retry_processing_job(job_id: str) -> dict[str, str]:
         job.lease_expires_at = None
         job.attempt_count = 0
         job.updated_at = utc_now()
+        asset = session.get(Asset, job.asset_id)
+        if asset is not None and asset.state == "FAILED":
+            asset.state = "PROCESSING"
+            asset.updated_at = utc_now()
         session.commit()
 
     log_broker.record_and_publish(job_id, job.current_stage, "INFO", "Job queued for retry from checkpoint")

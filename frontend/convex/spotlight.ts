@@ -2,16 +2,25 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
 /**
- * Global Spotlight history — which titles headlined the billboard and when.
- * Shared by all viewers (links change constantly, so Convex, never
- * localStorage). The v2 picker penalizes recent picks so the hero rotates.
+ * Per-viewer Spotlight history — which titles headlined each profile's
+ * billboard and when. Rotation is personal: one viewer's hero never
+ * affects another's. Rows without a userId predate per-viewer history
+ * and are ignored by scoped queries (rotation restarts cleanly).
  */
 export const recentPicks = query({
   args: {
     limit: v.optional(v.number()),
+    userId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const limit = Math.min(Math.max(args.limit ?? 14, 1), 50);
+    if (args.userId) {
+      return await ctx.db
+        .query("spotlight_picks")
+        .withIndex("by_user_picked", (q) => q.eq("userId", args.userId as string))
+        .order("desc")
+        .take(limit);
+    }
     return await ctx.db
       .query("spotlight_picks")
       .withIndex("by_pickedAt")
@@ -23,21 +32,33 @@ export const recentPicks = query({
 export const recordPick = mutation({
   args: {
     assetId: v.string(),
+    userId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const now = Date.now();
     const dateKey = new Date(now).toISOString().slice(0, 10);
-    const existing = await ctx.db
-      .query("spotlight_picks")
-      .withIndex("by_date_asset", (q) =>
-        q.eq("dateKey", dateKey).eq("assetId", args.assetId),
-      )
-      .first();
+    const existing = args.userId
+      ? await ctx.db
+          .query("spotlight_picks")
+          .withIndex("by_user_date_asset", (q) =>
+            q
+              .eq("userId", args.userId as string)
+              .eq("dateKey", dateKey)
+              .eq("assetId", args.assetId),
+          )
+          .first()
+      : await ctx.db
+          .query("spotlight_picks")
+          .withIndex("by_date_asset", (q) =>
+            q.eq("dateKey", dateKey).eq("assetId", args.assetId),
+          )
+          .first();
     if (existing) return { id: existing._id, deduped: true };
     const id = await ctx.db.insert("spotlight_picks", {
       assetId: args.assetId,
       pickedAt: now,
       dateKey,
+      ...(args.userId ? { userId: args.userId } : {}),
     });
     // Bound the table — rotation only looks back ~14 picks.
     const overflow = await ctx.db
@@ -49,5 +70,23 @@ export const recordPick = mutation({
       await Promise.all(overflow.slice(60).map((row) => ctx.db.delete(row._id)));
     }
     return { id, deduped: false };
+  },
+});
+
+/**
+ * Dead-row hygiene for churn shelves: drop rotation picks whose asset
+ * left the library. Called on settled load with the live asset list —
+ * a vanished title must neither gain nor lose rotation points.
+ */
+export const pruneMissing = mutation({
+  args: {
+    assetIds: v.array(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const alive = new Set(args.assetIds);
+    const rows = await ctx.db.query("spotlight_picks").collect();
+    const dead = rows.filter((row) => !alive.has(row.assetId));
+    await Promise.all(dead.map((row) => ctx.db.delete(row._id)));
+    return { pruned: dead.length };
   },
 });

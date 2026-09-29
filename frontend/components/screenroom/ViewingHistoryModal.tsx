@@ -289,7 +289,6 @@ export function ViewingHistoryModal({
                             type="button"
                             onClick={(e) => handlePlayAgain(e, asset)}
                             className="sr-focusable flex h-8 items-center gap-1.5 rounded-md bg-white px-3 font-sans text-xs font-semibold text-black transition-colors hover:bg-[#E8E8E8]"
-                            title="Rewatch from beginning"
                           >
                             <Play className="h-3 w-3 fill-black" />
                             <span className="hidden sm:inline">Rewatch</span>
@@ -299,7 +298,7 @@ export function ViewingHistoryModal({
                             type="button"
                             onClick={(e) => handleRemoveItem(e, item.assetId)}
                             className="sr-focusable flex h-8 w-8 items-center justify-center rounded-md border border-[#2E2E2E] text-[#737373] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
-                            title="Remove from history"
+                            aria-label="Remove from history"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

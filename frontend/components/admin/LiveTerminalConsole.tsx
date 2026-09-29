@@ -169,7 +169,6 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
             type="button"
             onClick={copyLogs}
             className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#333333] bg-[#000000] px-2.5 font-sans text-xs font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
-            title="Copy"
           >
             {hasCopied ? <Check className="h-3 w-3 text-[#33D17A]" /> : <Copy className="h-3 w-3" />}
             <span>{hasCopied ? "Copied" : "Copy"}</span>
@@ -180,7 +179,6 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
             type="button"
             onClick={downloadLogs}
             className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#333333] bg-[#000000] px-2.5 font-sans text-xs font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
-            title="Export"
           >
             <Download className="h-3 w-3" />
             <span className="hidden sm:inline">Export</span>
@@ -191,7 +189,7 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
             type="button"
             onClick={onClearLogs}
             className="sr-focusable rounded-md border border-[#333333] bg-[#000000] p-2 text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-[#FF5C5C]"
-            title="Clear"
+            aria-label="Clear logs"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>

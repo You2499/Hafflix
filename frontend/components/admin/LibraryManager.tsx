@@ -173,7 +173,6 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         type="button"
                         onClick={() => onSetSpotlight?.(null)}
                         className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-sans text-[11px] font-semibold text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.18)] transition-all duration-150 ease-out hover:bg-amber-500/25"
-                        title="Click to revert to automatic spotlight selection"
                       >
                         <Sparkles className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
                         <span>Spotlight Active</span>
@@ -183,7 +182,6 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         type="button"
                         onClick={() => onSetSpotlight?.(asset.id)}
                         className="inline-flex items-center gap-1.5 rounded-full border border-[#333333] bg-transparent px-2.5 py-1 font-sans text-[11px] font-medium text-[#777777] transition-all duration-150 ease-out hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-amber-300"
-                        title={`Feature "${asset.title}" on billboard spotlight`}
                       >
                         <Sparkles className="h-3 w-3 text-current shrink-0" />
                         <span>Feature</span>

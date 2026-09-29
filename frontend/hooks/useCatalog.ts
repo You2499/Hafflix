@@ -39,7 +39,11 @@ export function useCatalog(
   spotlightCtx: SpotlightContext = {},
 ): CatalogResult {
   return useMemo(() => {
-    const continueIds = new Set(continueItems.map((i) => i.asset_id));
+    const libraryIds = new Set(library.map((a) => a.id));
+    // Dead continue entries (asset left the shelf) score nothing.
+    const continueIds = new Set(
+      continueItems.map((i) => i.asset_id).filter((id) => libraryIds.has(id)),
+    );
     const filtered = filterTitles(library, search, "all", [], continueIds);
     return {
       visible: sortTitles(filtered, sort),

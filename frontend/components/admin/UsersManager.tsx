@@ -273,7 +273,6 @@ export function UsersManager() {
                           setResetSuccess(null);
                         }}
                         className="sr-focusable flex h-7 items-center gap-1 rounded border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs font-medium text-[#CCCCCC] transition-colors hover:border-[#555] hover:bg-[#2A2A2A] hover:text-white"
-                        title="Reset user password"
                       >
                         <KeyRound className="h-3 w-3" />
                         <span>Reset</span>
@@ -288,7 +287,6 @@ export function UsersManager() {
                             ? "border-[#333333] text-[#888888] hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-amber-300"
                             : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
                         }`}
-                        title={u.active ? "Disable account" : "Enable account"}
                       >
                         {u.active ? (
                           <>
@@ -308,7 +306,7 @@ export function UsersManager() {
                         type="button"
                         onClick={() => setUserToDelete({ id: u._id, username: u.username })}
                         className="sr-focusable flex h-7 w-7 items-center justify-center rounded border border-[#333333] text-[#888888] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
-                        title="Delete user"
+                        aria-label={`Delete user ${u.username}`}
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>

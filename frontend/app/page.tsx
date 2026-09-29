@@ -29,7 +29,7 @@ import { useCompletionSwap } from "@/hooks/useCompletionSwap";
 import { getViewerId } from "@/core/playback/watchState";
 import { usePlayTitle } from "@/lib/watch-handoff";
 import { readTitleIdFromUrl, writeTitleIdToUrl } from "@/lib/title-dialog-url";
-import type { CatalogSort } from "@/lib/catalog-selectors";
+import type { CatalogSort, SpotlightContext } from "@/lib/catalog-selectors";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 
 // App easing — matches the auth motion language (opacity-only entrances).
@@ -99,15 +99,46 @@ export default function HafflixPage() {
   const historyList = useQuery(api.history.list, { userId: viewerId });
   // Spotlight v2 signals: global rotation history (all viewers, Convex —
   // never localStorage) + this viewer's watchlist demand.
-  const recentPicks = useQuery(api.spotlight.recentPicks, { limit: 14 });
+  const recentPicks = useQuery(api.spotlight.recentPicks, { limit: 14, userId: viewerId });
   const watchlistRows = useQuery(api.watchlist.list, { userId: viewerId });
+  const publishedMovies = useQuery(api.movies.listPublished);
   const recordSpotlightPick = useMutation(api.spotlight.recordPick);
-  const spotlightCtx = useMemo(
+  const pruneMissingPicks = useMutation(api.spotlight.pruneMissing);
+  const removeWatchlistRow = useMutation(api.watchlist.remove);
+  // Finished titles sit out of the billboard; freshness comes from Convex
+  // publish timestamps (set once on first sync, preserved on edits);
+  // nearly-finished resumes carry urgency ("finish it before it's gone").
+  const completedIds = useMemo(
+    () => (historyList ?? []).filter((h) => h.completed).map((h) => h.assetId),
+    [historyList],
+  );
+  const publishedAt = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const m of publishedMovies ?? []) {
+      if (typeof m.publishedAt === "number") map[m.assetId] = m.publishedAt;
+    }
+    return map;
+  }, [publishedMovies]);
+  const urgentResumeIds = useMemo(
+    () =>
+      (continueItems ?? [])
+        .filter((i) => {
+          if (i.completed) return false;
+          if (i.duration_seconds <= 0) return false;
+          return i.position_seconds / i.duration_seconds >= 0.8;
+        })
+        .map((i) => i.asset_id),
+    [continueItems],
+  );
+  const spotlightCtx: SpotlightContext = useMemo(
     () => ({
       watchlistIds: (watchlistRows ?? []).map((w) => w.assetId),
+      completedIds,
+      publishedAt,
+      urgentResumeIds,
       recentPicks: (recentPicks ?? []).map((p) => ({ assetId: p.assetId, pickedAt: p.pickedAt })),
     }),
-    [watchlistRows, recentPicks],
+    [watchlistRows, completedIds, publishedAt, urgentResumeIds, recentPicks],
   );
   const isCompletedAsset = useCallback(
     (assetId: string): boolean =>
@@ -137,20 +168,44 @@ export default function HafflixPage() {
 
   const catalog = useCatalog(library, processing, continueItems, search, sort, spotlightCtx);
 
-  // The billboard never swaps under a staring viewer: the live Convex pick
-  // is adopted only when there is no current hero (first paint), the frozen
-  // hero vanishes from the library, or an explicit re-pick is requested
-  // (tab navigation). Refresh = fresh mount = latest realtime pick.
-  const [frozenHeroId, setFrozenHeroId] = useState<string | null>(null);
+  // Billboard stability policy (per viewer — every profile gets its own
+  // hero). The frozen hero persists in localStorage and survives plain
+  // refreshes: a refresh NEVER swaps the spotlight. The hero changes only
+  // when (a) the stored hero leaves the library or gets finished, (b) an
+  // admin pins another title, (c) the viewer navigates tabs (explicit
+  // re-evaluation moment), or (d) there is no stored hero yet (first run).
+  // Adoption additionally waits for railsReady so a slow resume rail can
+  // never lock in a premature pick on first load or return from playback.
+  const heroStoreKey = `hafflix:hero:${viewerId}`;
+  const [frozenHeroId, setFrozenHeroId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(heroStoreKey);
+    } catch {
+      return null;
+    }
+  });
   const [heroRepick, setHeroRepick] = useState(0);
   const liveHeroId = catalog.heroPick?.id ?? null;
+  const completedSet = useMemo(() => new Set(completedIds), [completedIds]);
   useEffect(() => {
-    if (!liveHeroId) return;
-    if (!frozenHeroId || !assetsById.has(frozenHeroId) || heroRepick > 0) {
-      setFrozenHeroId(liveHeroId);
-      setHeroRepick(0);
+    if (!liveHeroId || !railsReady) return;
+    const storedMissing = !frozenHeroId || !assetsById.has(frozenHeroId);
+    const storedFinished = !!frozenHeroId && completedSet.has(frozenHeroId);
+    const pinned = library.find((a) => a.isSpotlight)?.id ?? null;
+    let next: string | null = null;
+    if (pinned && pinned !== frozenHeroId) next = pinned;
+    else if (storedMissing || storedFinished) next = liveHeroId;
+    else if (heroRepick > 0 && frozenHeroId !== liveHeroId) next = liveHeroId;
+    if (next) {
+      setFrozenHeroId(next);
+      try {
+        window.localStorage.setItem(heroStoreKey, next);
+      } catch {
+        // Private mode etc. — hero just won't survive refreshes.
+      }
     }
-  }, [liveHeroId, frozenHeroId, heroRepick, assetsById]);
+    if (heroRepick > 0) setHeroRepick(0);
+  }, [liveHeroId, frozenHeroId, heroRepick, assetsById, railsReady, library, completedSet, heroStoreKey]);
   const heroAsset = (frozenHeroId ? assetsById.get(frozenHeroId) ?? null : null) ?? catalog.heroPick;
 
   const handleTabChange = useCallback((next: GuideTab) => {
@@ -160,13 +215,32 @@ export default function HafflixPage() {
     setHeroRepick((n) => n + 1);
   }, []);
 
-  // Record the billboard pick globally (deduped per asset per day
-  // server-side). Drives tomorrow's rotation for every viewer.
-  const heroPickId = heroAsset?.id ?? null;
+  // Record the displayed billboard pick per viewer (deduped per asset
+  // per day server-side). Drives that viewer's own rotation — one
+  // profile's hero never affects another's.
+  const displayedHeroId = frozenHeroId ?? null;
   useEffect(() => {
-    if (!heroPickId || isLoading) return;
-    recordSpotlightPick({ assetId: heroPickId }).catch(() => undefined);
-  }, [heroPickId, isLoading, recordSpotlightPick]);
+    if (!displayedHeroId || isLoading || !railsReady) return;
+    recordSpotlightPick({ assetId: displayedHeroId, userId: viewerId }).catch(() => undefined);
+  }, [displayedHeroId, isLoading, railsReady, recordSpotlightPick, viewerId]);
+  // Churn hygiene, once per library snapshot: drop rotation picks and
+  // watchlist rows whose assets left the shelf, so dead titles can never
+  // score, haunt the rail, or collect demand points.
+  const hygieneRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!railsReady) return;
+    const ids = library.map((a) => a.id);
+    const sig = [...ids].sort().join(",");
+    if (hygieneRef.current === sig) return;
+    hygieneRef.current = sig;
+    const alive = new Set(ids);
+    pruneMissingPicks({ assetIds: ids }).catch(() => undefined);
+    for (const w of watchlistRows ?? []) {
+      if (!alive.has(w.assetId)) {
+        removeWatchlistRow({ userId: viewerId, assetId: w.assetId }).catch(() => undefined);
+      }
+    }
+  }, [railsReady, library, watchlistRows, viewerId, pruneMissingPicks, removeWatchlistRow]);
 
   const restoreContinue = useCallback((item: ContinueItem) => {
     void fetch(`/api/v3/watch/${encodeURIComponent(item.asset_id)}`, {
@@ -322,7 +396,7 @@ export default function HafflixPage() {
   const isSearching = search.trim().length > 0;
   const processingHero = !heroAsset ? catalog.processingHero : null;
   const showHero = (heroAsset != null || processingHero != null) && !isSearching;
-  const showContinue = continueItems.length > 0 && !isSearching;
+  const showContinue = continueItems.some((i) => assetsById.has(i.asset_id)) && !isSearching;
 
   // If a processing job is featured as the Hero billboard, don't duplicate it in the PreparationRail
   const railJobs = processingHero
@@ -484,7 +558,7 @@ export default function HafflixPage() {
 
           {showContinue && (
             <ResumeRail
-              items={continueItems}
+              items={continueItems.filter((i) => assetsById.has(i.asset_id))}
               assetsById={assetsById}
               onOpenDetails={openDetails}
               onPlay={handlePlay}

@@ -552,6 +552,7 @@ class ProductionHandlers:
             heartbeat=safe_heartbeat,
             on_log=lambda msg, lvl="INFO": context.log(msg, lvl),
             on_progress=context.update_progress,
+            ffmpeg_binary=self.services.ffmpeg_binary,
         )
         by_ordinal = {result.ordinal: result for result in results}
         for row in rows:

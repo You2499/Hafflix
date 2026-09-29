@@ -478,7 +478,7 @@ export function PlayerOSD({
               type="button"
               onClick={() => handleSeek(Math.max(0, currentTime - 10))}
               className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
-              title="Back 10 seconds (J or Left Arrow)"
+              aria-label="Back 10 seconds"
             >
               <RotateCcw className="h-4.5 w-4.5" />
             </button>
@@ -486,7 +486,7 @@ export function PlayerOSD({
               type="button"
               onClick={() => handleSeek(Math.min(duration, currentTime + 10))}
               className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
-              title="Forward 10 seconds (L or Right Arrow)"
+              aria-label="Forward 10 seconds"
             >
               <RotateCw className="h-4.5 w-4.5" />
             </button>
@@ -541,7 +541,6 @@ export function PlayerOSD({
               type="button"
               onClick={() => setShowKeyboardHelp(true)}
               className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
-              title="Keyboard shortcuts (?)"
               aria-label="Keyboard shortcuts"
             >
               <HelpCircle className="h-4 w-4" />
@@ -552,7 +551,6 @@ export function PlayerOSD({
               type="button"
               onClick={toggleFullscreen}
               className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
-              title="Fullscreen (F)"
               aria-label="Toggle fullscreen"
             >
               {isFullscreen ? <Minimize className="h-4.5 w-4.5" /> : <Maximize className="h-4.5 w-4.5" />}

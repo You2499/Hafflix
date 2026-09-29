@@ -87,19 +87,36 @@ export function groupTitlesByGenre(
     .sort((a, b) => b.assets.length - a.assets.length || a.genre.localeCompare(b.genre));
 }
 
-/** Extra signals for the v2 Spotlight scorer. All optional — omitted = v1 behavior. */
+/** Extra signals for the v3 Spotlight scorer. All optional — omitted = v1 behavior. */
 export interface SpotlightContext {
   /** Current viewer's watchlist asset ids (demand signal). */
   watchlistIds?: string[];
+  /** Asset ids the viewer has finished (sit-out signal). */
+  completedIds?: string[];
+  /** assetId -> Convex publishedAt ms (first sync, preserved on edits). */
+  publishedAt?: Record<string, number>;
+  /** Nearly-finished resume titles that are still in the library (urgency). */
+  urgentResumeIds?: string[];
+  /** Local hour 0–23 for the time-of-day fit (default: current hour). */
+  nowHour?: number;
   /** Global recent billboard picks from Convex (rotation signal). */
   recentPicks?: Array<{ assetId: string; pickedAt: number }>;
 }
 
-/** Curated hero v2: manual admin spotlight wins outright; otherwise every
- * genre-enriched title is scored on artwork readiness, metadata depth,
- * freshness, quality, demand — minus a recency penalty from the shared
- * Convex pick history so the billboard rotates instead of camping.
- * Ties resolve in library order (stable, deterministic). */
+/**
+ * Freshness decay window: rank-scaled new-arrival bonus fades linearly to
+ * zero this many days after publication. Rank (not the flat window) does
+ * the real work on high-churn shelves where everything is "new".
+ */
+export const SPOTLIGHT_FRESH_DAYS = 30;
+
+/** Curated hero v3: manual admin spotlight wins outright; otherwise every
+ * genre-enriched title is scored on watch state, rank-scaled freshness with
+ * a smooth age decay, urgency, time-of-day fit, artwork, metadata, quality
+ * and demand — minus a short per-viewer rotation penalty so the billboard
+ * turns over without camping. Built for churn: nothing here assumes a
+ * title lives longer than a week. Ties resolve in library order (newest
+ * first — the backend returns created_at desc), stable and deterministic. */
 export function pickSpotlight(
   library: LibraryAsset[],
   continueIds: Set<string>,
@@ -114,7 +131,19 @@ export function pickSpotlight(
   const eligible = library.filter((a) => (a.genres ?? []).some((g) => g.trim()));
   if (eligible.length === 0) return null;
 
-  const watchSet = new Set(ctx.watchlistIds ?? []);
+  const libraryIds = new Set(library.map((a) => a.id));
+  const watchSet = new Set((ctx.watchlistIds ?? []).filter((id) => libraryIds.has(id)));
+  const completedSet = new Set(ctx.completedIds ?? []);
+  const urgentSet = new Set(ctx.urgentResumeIds ?? []);
+  const nowHour = ctx.nowHour ?? new Date().getHours();
+  // Rank-scaled freshness: the shelf is newest-first, so rank 0 is the
+  // freshest arrival. Only titles with a known publish timestamp rank —
+  // unsynced titles score zero here instead of a noisy default.
+  const ranked = eligible
+    .filter((a) => typeof ctx.publishedAt?.[a.id] === "number")
+    .sort((x, y) => (ctx.publishedAt?.[y.id] ?? 0) - (ctx.publishedAt?.[x.id] ?? 0));
+  const rankOf = new Map(ranked.map((a, i) => [a.id, i] as const));
+  const rankDenom = Math.max(1, ranked.length - 1);
   const now = Date.now();
   const lastPickAt = new Map<string, number>();
   for (const p of ctx.recentPicks ?? []) {
@@ -127,10 +156,30 @@ export function pickSpotlight(
   let bestScore = -Infinity;
   for (const a of eligible) {
     let s = 0;
-    // Fresh / resumable first: unwatched titles headline.
-    if (!continueIds.has(a.id)) s += 50;
+    const finished = completedSet.has(a.id);
+    // Finished titles sit out: the billboard is for what's next, never a
+    // re-run of something already watched to the credits.
+    if (finished) s -= 25;
+    // Fresh / resumable first: unwatched titles headline, and unfinished
+    // ones still beat the resume rail.
+    else if (!continueIds.has(a.id)) s += 50;
+    // New arrivals headline: rank-scaled (newest = full bonus) with a
+    // smooth linear decay to zero at SPOTLIGHT_FRESH_DAYS. Rank does the
+    // real work on churn shelves where every title is "new"; decay retires
+    // old titles that somehow linger.
+    if (!finished && typeof ctx.publishedAt?.[a.id] === "number") {
+      const rankFactor = ranked.length > 1 ? 1 - (rankOf.get(a.id) ?? rankDenom) / rankDenom : 1;
+      const ageDays = Math.max(0, (now - ctx.publishedAt[a.id]) / 86400000);
+      const decay = Math.max(0, 1 - ageDays / SPOTLIGHT_FRESH_DAYS);
+      s += Math.round(25 * rankFactor * decay);
+    }
+    // Urgency resume: nearly finished and still in the library outranks
+    // even fresh arrivals — finish it before it's gone.
+    if (!finished && urgentSet.has(a.id)) s += 30;
     // Artwork readiness: a hero without a wide backdrop falls apart.
-    if (a.backdropUrl) s += 30;
+    // Deliberately lighter than newness — a fresh title with a poster
+    // must beat a fully-dressed catalogue title.
+    if (a.backdropUrl) s += 20;
     if (a.titleTreatmentUrl) s += 20;
     if (a.posterUrl) s += 8;
     // Metadata depth: full synopsis sells the billboard.
@@ -153,9 +202,23 @@ export function pickSpotlight(
     if (res.includes("2160") || res.includes("4K")) s += 8;
     if (a.quality?.dolbyVision || a.quality?.hdr) s += 6;
     if ((a.quality?.audioChannels ?? 0) >= 6 || (a.quality?.audioLabel ?? "").includes("5.1")) s += 3;
+    // Time-of-day fit: a 3-hour epic at 1am is a bad pick, a tight
+    // 90-minute title is perfect. Prime-time epics get a small nod.
+    if (typeof a.runtimeMin === "number" && a.runtimeMin > 0) {
+      const late = nowHour >= 22 || nowHour < 5;
+      if (late) {
+        if (a.runtimeMin > 150) s -= 15;
+        else if (a.runtimeMin <= 105) s += 10;
+      } else if (nowHour >= 18 && nowHour < 22 && a.runtimeMin > 150) {
+        s += 5;
+      }
+    }
     // Demand: the viewer's own watchlist votes for its headliner.
     if (watchSet.has(a.id)) s += 12;
-    // Rotation: recently headlined titles sit out (shared Convex history).
+    // Rotation: recently headlined titles sit out (per-viewer Convex
+    // history). Short window on purpose — on churn shelves yesterday's
+    // hero may be gone tomorrow, so the penalty stays small and expires
+    // fast, always capped below the freshness bonus.
     // Same-day picks carry no penalty — the recording write lands while
     // the hero is on screen, and penalizing it would demote the hero
     // under itself and cascade through the library on every mount.
@@ -164,9 +227,8 @@ export function pickSpotlight(
       const days = (now - last) / 86400000;
       if (days < 1) {
         // Stable today — see comment above.
-      } else if (days < 3) s -= 80;
-      else if (days < 7) s -= 40;
-      else if (days < 14) s -= 15;
+      } else if (days < 2) s -= 40;
+      else if (days < 5) s -= 15;
     }
     if (s > bestScore) {
       bestScore = s;

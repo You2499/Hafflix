@@ -103,13 +103,17 @@ export default defineSchema({
     .index("by_username", ["username"])
     .index("by_role", ["role"]),
 
-  // 6. Spotlight history (global hero rotation — shared by all viewers).
-  // Links change constantly so this lives in Convex, never localStorage.
+  // 6. Spotlight history (per-viewer hero rotation — every profile gets
+  // its own billboard; userId optional so pre-existing global rows stay
+  // valid and are simply ignored by per-viewer queries).
   spotlight_picks: defineTable({
     assetId: v.string(),
     pickedAt: v.number(),
     dateKey: v.string(),
+    userId: v.optional(v.string()),
   })
     .index("by_pickedAt", ["pickedAt"])
-    .index("by_date_asset", ["dateKey", "assetId"]),
+    .index("by_date_asset", ["dateKey", "assetId"])
+    .index("by_user_picked", ["userId", "pickedAt"])
+    .index("by_user_date_asset", ["userId", "dateKey", "assetId"]),
 });

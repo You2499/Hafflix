@@ -125,7 +125,94 @@ describe("catalog-selectors", () => {
     expect(pickSpotlight([art, m], new Set(), "", "all")?.id).toBe("m");
   });
 
-  it("skips genre-less titles for the spotlight", () => {    const lib = Array.from({ length: 6 }, (_, i) => asset({ id: `m${i}` }));
+  it("sits finished titles out and headlines fresh arrivals", () => {
+    const hour = 15;
+    const done = asset({ id: "d", genres: ["Drama"] });
+    const next = asset({ id: "n", genres: ["Drama"] });
+    expect(
+      pickSpotlight([done, next], new Set(), "", "all", { completedIds: ["d"], nowHour: hour })?.id,
+    ).toBe("n");
+
+    const now = Date.now();
+    const at = (daysAgo: number) => now - daysAgo * 86400000;
+    const stale = asset({ id: "s", genres: ["Drama"] });
+    const fresh = asset({ id: "f", genres: ["Drama"] });
+    const ctxBothStarted = {
+      publishedAt: { s: at(60), f: at(1) },
+      nowHour: hour,
+    };
+    // Fresh + started still beats a stale resume.
+    expect(
+      pickSpotlight([stale, fresh], new Set(["s", "f"]), "", "all", ctxBothStarted)?.id,
+    ).toBe("f");
+    // Fresh + unwatched beats everything.
+    expect(
+      pickSpotlight([stale, fresh], new Set(["s"]), "", "all", ctxBothStarted)?.id,
+    ).toBe("f");
+    // Rank, not the flat window: two fresh titles, newest wins.
+    const older = asset({ id: "o", genres: ["Drama"] });
+    const newer = asset({ id: "w", genres: ["Drama"] });
+    expect(
+      pickSpotlight([older, newer], new Set(), "", "all", {
+        publishedAt: { o: at(3), w: at(1) },
+        nowHour: hour,
+      })?.id,
+    ).toBe("w");
+    // Decay retires lingerers: 60-day-old "newest" earns nothing.
+    expect(
+      pickSpotlight([older, newer], new Set(), "", "all", {
+        publishedAt: { o: at(90), w: at(60) },
+        nowHour: hour,
+      })?.id,
+    ).toBe("o");
+  });
+
+  it("boosts urgent resumes and fits time of day", () => {
+    const hour = 15;
+    const a = asset({ id: "a", genres: ["Drama"] });
+    const b = asset({ id: "b", genres: ["Drama"] });
+    // Nearly-finished resume outranks an equal rival.
+    expect(
+      pickSpotlight([a, b], new Set(["a", "b"]), "", "all", {
+        urgentResumeIds: ["b"],
+        nowHour: hour,
+      })?.id,
+    ).toBe("b");
+    // Late night: the 3-hour epic loses to the tight title.
+    const epic = asset({ id: "e", genres: ["Drama"], runtimeMin: 200 });
+    const tight = asset({ id: "t", genres: ["Drama"], runtimeMin: 95 });
+    expect(
+      pickSpotlight([epic, tight], new Set(), "", "all", { nowHour: 23 })?.id,
+    ).toBe("t");
+    // Prime time: the epic wins back the nod.
+    expect(
+      pickSpotlight([epic, tight], new Set(), "", "all", { nowHour: 20 })?.id,
+    ).toBe("e");
+  });
+
+  it("rotates recent headliners on a short window", () => {
+    const hour = 15;
+    const r1 = asset({ id: "r1", genres: ["Drama"] });
+    const r2 = asset({ id: "r2", genres: ["Drama"] });
+    const dayAgo = Date.now() - 1.5 * 86400000;
+    expect(
+      pickSpotlight([r1, r2], new Set(), "", "all", {
+        recentPicks: [{ assetId: "r1", pickedAt: dayAgo }],
+        nowHour: hour,
+      })?.id,
+    ).toBe("r2");
+    // Ten days ago: penalty expired, library order wins.
+    const old = Date.now() - 10 * 86400000;
+    expect(
+      pickSpotlight([r1, r2], new Set(), "", "all", {
+        recentPicks: [{ assetId: "r1", pickedAt: old }],
+        nowHour: hour,
+      })?.id,
+    ).toBe("r1");
+  });
+
+  it("skips genre-less titles for the spotlight", () => {
+    const lib = Array.from({ length: 6 }, (_, i) => asset({ id: `m${i}` }));
     expect(pickSpotlight(lib, new Set(), "", "all")).toBeNull();
     const mixed = [...lib.slice(0, 5), asset({ id: "g", genres: ["Comedy"] })];
     expect(pickSpotlight(mixed, new Set(), "", "all")?.id).toBe("g");

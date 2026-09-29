@@ -215,7 +215,6 @@ export const IngestPanel: React.FC<IngestPanelProps> = ({
               type="button"
               onClick={onRefreshLocal}
               className="flex items-center gap-1.5 rounded-md border border-cinema-border bg-cinema-black px-3 py-1.5 text-xs font-medium text-cinema-muted hover:text-white transition-colors duration-150 ease-out"
-              title="Refresh Files in data/input/"
             >
               <FolderSync className="h-3.5 w-3.5" />
               <span>Scan folder</span>

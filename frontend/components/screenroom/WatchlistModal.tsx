@@ -162,7 +162,6 @@ export function WatchlistModal({
                     <button
                       type="button"
                       onClick={(e) => handleRemove(e, item.assetId)}
-                      title="Remove from watchlist"
                       aria-label={`Remove ${asset.title} from watchlist`}
                       className="flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-[#A3A3A3] backdrop-blur-md transition-colors outline-none hover:bg-[#E60023] hover:text-white"
                     >

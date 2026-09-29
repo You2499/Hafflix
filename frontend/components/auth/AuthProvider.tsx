@@ -82,6 +82,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     setSession(newSession);
     localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
+    // A login is a fresh pick: drop the saved billboard so the next
+    // settled load re-evaluates from scratch. Plain refreshes keep it
+    // (nothing here runs on refresh — only on profile selection).
+    try {
+      localStorage.removeItem(`hafflix:hero:${data.userId}`);
+    } catch {
+      // Private mode etc. — worst case the old hero persists once.
+    }
   }, []);
 
   const logout = useCallback(() => {
