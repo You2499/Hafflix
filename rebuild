@@ -84,7 +84,7 @@ rollback() {
 }
 
 # --- 0. Preconditions -------------------------------------------------------
-CLOUDFLARED_PID="$(pgrep -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:${PUBLIC_PORT}" || true)"
+CLOUDFLARED_PID="$(pgrep -f "cloudflared tunnel.*http://127.0.0.1:${PUBLIC_PORT}" || true)"
 [[ -n "$CLOUDFLARED_PID" ]] || fail "cloudflared tunnel for :${PUBLIC_PORT} is not running — refusing to strand the public link"
 URL_BEFORE="$(tunnel_url)"
 log "tunnel pid ${CLOUDFLARED_PID} alive, public url ${URL_BEFORE:-unknown}"
@@ -139,7 +139,7 @@ rm -rf "$PREV_DIR"
 
 # --- 4. Tunnel + neighbor verification --------------------------------------
 sleep 2
-CLOUDFLARED_AFTER="$(pgrep -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:${PUBLIC_PORT}" || true)"
+CLOUDFLARED_AFTER="$(pgrep -f "cloudflared tunnel.*http://127.0.0.1:${PUBLIC_PORT}" || true)"
 [[ -n "$CLOUDFLARED_AFTER" ]] || fail "cloudflared tunnel process vanished during rebuild!"
 URL_AFTER="$(tunnel_url)"
 if [[ -n "$URL_BEFORE" && -n "$URL_AFTER" && "$URL_BEFORE" != "$URL_AFTER" ]]; then
