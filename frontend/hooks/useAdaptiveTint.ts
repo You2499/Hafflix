@@ -135,13 +135,20 @@ export function useAdaptiveTint(src: string | null): string | null {
         ];
         const base: [number, number, number] = vivid
           ? [
-              Math.round(avg[0] * 0.45 + vivid[0] * 0.55),
-              Math.round(avg[1] * 0.45 + vivid[1] * 0.55),
-              Math.round(avg[2] * 0.45 + vivid[2] * 0.55),
+              Math.round(avg[0] * 0.35 + vivid[0] * 0.65),
+              Math.round(avg[1] * 0.35 + vivid[1] * 0.65),
+              Math.round(avg[2] * 0.35 + vivid[2] * 0.65),
             ]
           : avg;
         const [h, s, l] = toHsl(base[0], base[1], base[2]);
-        const [fr, fg, fb] = fromHsl(h, Math.min(1, s * 1.35), l);
+        // Unmuted: steer hard toward the most chromatic pixel and lift
+        // saturation well past neutral, with a gentle lightness floor so
+        // the wash reads as color, never mud.
+        const [fr, fg, fb] = fromHsl(
+          h,
+          Math.min(1, s * 1.6),
+          Math.min(0.62, l * 1.08 + 0.03),
+        );
         const color = `rgb(${fr}, ${fg}, ${fb})`;
         cache.set(src, color);
         if (!cancelled) setTint(color);
