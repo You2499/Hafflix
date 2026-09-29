@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import type { JobStageRecord, LibraryAsset, ProcessingJobCard, TelemetryMetrics } from "@/types/v3";
 import { apiFetch } from "@/lib/api-client";
 
@@ -57,6 +59,9 @@ export function useAdminOperations() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadSpeed, setUploadSpeed] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  // Realtime pin mirror: the homepage subscribes to this row and reacts
+  // instantly instead of waiting on the library poll.
+  const setPinRow = useMutation(api.spotlight.setPin);
 
   const pausedQueueRef = useRef<LogEntry[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -497,6 +502,8 @@ export function useAdminOperations() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ asset_id: assetId }),
         });
+        // Backend first, Convex second — homepage viewers see it realtime.
+        setPinRow({ assetId: assetId ?? undefined }).catch(() => undefined);
         setStatusMessage(
           assetId
             ? "Updated homepage billboard spotlight."
@@ -507,7 +514,7 @@ export function useAdminOperations() {
         setStatusMessage("Failed to update spotlight. Reverted to previous state.");
       }
     },
-    [refreshData]
+    [refreshData, setPinRow]
   );
 
   const activeJob = useMemo(

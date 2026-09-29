@@ -161,3 +161,34 @@ export const clearState = mutation({
     return { cleared: rows.length };
   },
 });
+
+/**
+ * Admin pin channel: the realtime mirror of the backend spotlight.json.
+ * Writers update the backend first, then this row — readers subscribe and
+ * react instantly instead of waiting on the library poll.
+ */
+export const getPin = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("spotlight_pin").first();
+  },
+});
+
+export const setPin = mutation({
+  args: { assetId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db.query("spotlight_pin").first();
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        assetId: args.assetId,
+        updatedAt: Date.now(),
+      });
+      return { id: existing._id, updated: true };
+    }
+    const id = await ctx.db.insert("spotlight_pin", {
+      assetId: args.assetId,
+      updatedAt: Date.now(),
+    });
+    return { id, updated: false };
+  },
+});

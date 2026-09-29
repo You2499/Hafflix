@@ -129,4 +129,12 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_user_tab", ["userId", "tab"]),
+
+  // 8. Admin spotlight pin (global manual override). Mirrors the backend
+  // spotlight.json so the billboard reacts realtime instead of waiting on
+  // the 30s library poll — single row, last write wins.
+  spotlight_pin: defineTable({
+    assetId: v.optional(v.string()),
+    updatedAt: v.number(),
+  }),
 });

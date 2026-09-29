@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import Image from "next/image";
 import { useMutation, useQuery } from "convex/react";
@@ -71,20 +71,6 @@ export default function HafflixPage() {
   const { library, processing, isLoading, error, reload } = useLibraryData();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<GuideTab>(readTabFromUrl);
-  // Tab-switch transition without remounting: layout effect drops to 0
-  // BEFORE the browser paints the new tab, holds briefly so the dip is
-  // perceptible, then glides back up. Opacity only — never moves anything.
-  // Mounts (including refreshes) are skipped via prevTab — a refresh must
-  // paint straight into the settled hero, never dip-bounce first.
-  const [tabFade, setTabFade] = useState(1);
-  const prevTab = useRef(tab);
-  useLayoutEffect(() => {
-    if (prevTab.current === tab) return;
-    prevTab.current = tab;
-    setTabFade(0);
-    const timer = window.setTimeout(() => setTabFade(1), 120);
-    return () => window.clearTimeout(timer);
-  }, [tab]);
   const [sort, setSort] = useState<CatalogSort>("recent");
   const { capture: captureReturn } = useDialogReturn();
   const { play, measuringId } = usePlayTitle();
@@ -203,13 +189,53 @@ export default function HafflixPage() {
   const liveHeroId = catalog.heroPick?.id ?? null;
   const completedSet = useMemo(() => new Set(completedIds), [completedIds]);
   const storedHeroId = heroState?.assetId ?? null;
+  // Switch cover: while a new hero is decided-but-not-yet-displayed (tab
+  // return, pin/unpin, breakthrough), the skeleton stays OVER the old hero
+  // — you never watch Mayday become Tony. decidedRef tracks the verdict,
+  // the cover lifts only when the displayed card matches it. A backstop
+  // lifts a wedged cover (failed save) so it can never stick.
+  const decidedRef = useRef<string | null>(null);
+  const [coverLift, setCoverLift] = useState(false);
+  // Admin pin over Convex realtime (mirror of the backend spotlight.json):
+  // viewers react instantly instead of waiting on the library poll. Seeded
+  // once from the backend value so a fresh table converges instead of
+  // wedging on empty.
+  const pinRow = useQuery(api.spotlight.getPin, {});
+  const setPinRow = useMutation(api.spotlight.setPin);
+  const pinSeeded = useRef(false);
+  const libraryPin = library.find((a) => a.isSpotlight)?.id ?? null;
+  const lastLibraryPin = useRef<string | null | undefined>(undefined);
+  const libraryPinAt = useRef(0);
+  useEffect(() => {
+    if (pinSeeded.current || pinRow !== null || isLoading) return;
+    pinSeeded.current = true;
+    setPinRow({ assetId: libraryPin ?? undefined }).catch(() => undefined);
+  }, [pinRow, isLoading, libraryPin, setPinRow]);
+  const pinned = (() => {
+    // Last-writer-wins between the realtime row and the backend poll: a
+    // seed-once mirror would shadow later backend edits forever (that was
+    // the stuck-Tony bug — direct backend PUTs never reached the UI).
+    // Whichever source changed most recently wins; ties go realtime.
+    const row = pinRow ?? null;
+    const lib = libraryPin;
+    if (!row) return lib;
+    const rowAt = row.updatedAt ?? 0;
+    if (lib !== lastLibraryPin.current) {
+      lastLibraryPin.current = lib;
+      libraryPinAt.current = Date.now();
+    }
+    return rowAt >= libraryPinAt.current ? (row.assetId ?? null) : lib;
+  })();
+  const prevPinned = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (!liveHeroId || !heroSettled) return;
     const storedMissing = !storedHeroId || !assetsById.has(storedHeroId);
     const storedFinished = !!storedHeroId && completedSet.has(storedHeroId);
-    const pinned = library.find((a) => a.isSpotlight)?.id ?? null;
     let next: string | null = null;
     if (pinned && pinned !== storedHeroId) next = pinned;
+    // Unpin event (pin -> nothing): the frozen admin pick is now invalid,
+    // re-pick the live winner immediately — no tab switch required.
+    else if (prevPinned.current && !pinned) next = liveHeroId;
     else if (storedMissing || storedFinished) next = liveHeroId;
     else if (heroRepick > 0 && storedHeroId !== liveHeroId) next = liveHeroId;
     else if (storedHeroId !== liveHeroId) {
@@ -218,16 +244,44 @@ export default function HafflixPage() {
         next = liveHeroId;
       }
     }
+    const hadPin = prevPinned.current;
+    prevPinned.current = pinned;
+    const decided = next ?? storedHeroId;
+    if (decided !== decidedRef.current) {
+      decidedRef.current = decided;
+      setCoverLift(false);
+    }
     if (next) {
+      const reason = pinned && pinned !== storedHeroId ? "pin"
+        : hadPin && !pinned ? "unpin"
+        : storedMissing || storedFinished ? "invalid"
+        : heroRepick > 0 ? "tab-switch"
+        : "breakthrough";
+      if (typeof window !== "undefined") {
+        // eslint-disable-next-line no-console
+        console.info(
+          `[spotlight:${reason}] tab=${tab} stored=${storedHeroId} live=${liveHeroId} pinned=${pinned} -> ${next}`,
+        );
+      }
       saveHeroState({ userId: viewerId, assetId: next, tab }).catch(() => undefined);
     }
     if (heroRepick > 0) setHeroRepick(0);
-  }, [liveHeroId, storedHeroId, heroRepick, assetsById, heroSettled, library, completedSet, publishedAt, heroState, viewerId, tab, saveHeroState]);
+  }, [liveHeroId, storedHeroId, heroRepick, assetsById, heroSettled, library, completedSet, publishedAt, heroState, pinned, viewerId, tab, saveHeroState]);
   const frozenHeroId = storedHeroId;
   // No live fallback: painting catalog.heroPick before every hero input
   // settles is what flashed Invite-then-Mayday on every load. Pre-settle
   // renders the skeleton (below) instead — one correct paint, zero swap.
   const heroAsset = frozenHeroId ? (assetsById.get(frozenHeroId) ?? null) : null;
+  const displayedId = heroAsset?.id ?? null;
+  const switchCover =
+    (heroRepick > 0 ||
+      (!!decidedRef.current && decidedRef.current !== displayedId)) &&
+    !coverLift;
+  useEffect(() => {
+    if (!switchCover) return;
+    const timer = window.setTimeout(() => setCoverLift(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [switchCover]);
   // Legacy browser keys from the pre-Convex freeze (hafflix:hero:*) are
   // unread dead weight — remove once per profile.
   useEffect(() => {
@@ -243,6 +297,14 @@ export default function HafflixPage() {
     writeTabToUrl(next);
     // Moving tabs is a navigation moment — re-evaluate the billboard.
     setHeroRepick((n) => n + 1);
+    // ...and dismiss any open dialog: a Mayday details card staying open
+    // over the Movies tab is exactly the "Mayday bleeding through" ghost.
+    setDetailsOpen(false);
+    setProgressOpen(false);
+    setFailureOpen(false);
+    setWatchlistOpen(false);
+    setHistoryOpen(false);
+    setSettingsOpen(false);
   }, []);
 
   // Record the displayed billboard pick per viewer (deduped per asset
@@ -450,18 +512,25 @@ export default function HafflixPage() {
 
   // Billboard cover: the skeleton stays mounted OVER the decoding card and
   // lifts in the same instant the card reports full reveal — the handoff is
-  // skeleton → complete card with no empty middle state. Resets per hero;
+  // skeleton → complete card with no empty middle state. One-time per hero:
+  // revealedHeroes survives tab-switch remounts, so coming back Home never
+  // replays the cover (replaying it every return was the switch flash);
   // a backstop timer covers stalled art.
   const heroCoverId = heroAsset?.id ?? processingHero?.id ?? null;
+  const revealedHeroes = useRef<Set<string>>(new Set());
   const [spotReady, setSpotReady] = useState(false);
+  const markSpotReady = useCallback(() => {
+    if (heroCoverId) revealedHeroes.current.add(heroCoverId);
+    setSpotReady(true);
+  }, [heroCoverId]);
   useEffect(() => {
-    setSpotReady(false);
+    setSpotReady(heroCoverId ? revealedHeroes.current.has(heroCoverId) : false);
   }, [heroCoverId]);
   useEffect(() => {
     if (spotReady) return;
-    const timer = window.setTimeout(() => setSpotReady(true), 6000);
+    const timer = window.setTimeout(markSpotReady, 6000);
     return () => window.clearTimeout(timer);
-  }, [spotReady, heroCoverId]);
+  }, [spotReady, heroCoverId, markSpotReady]);
 
   return (
     <div className="relative min-h-screen bg-[#0A0A0A] font-sans text-white">
@@ -523,11 +592,7 @@ export default function HafflixPage() {
           overlap); the adaptive tint behind carries the cohesion.
           Overlays (modals, toast) live outside so data refreshes
           never remount them. */}
-      <motion.div
-        initial={false}
-        animate={{ opacity: tabFade }}
-        transition={{ duration: 0.35, ease: EASE }}
-        className="relative"
+      <div className="relative"
       >
       {tab !== "home" ? (
         /* Brand billboard — the exact spotlight shell/geometry, centered
@@ -563,19 +628,28 @@ export default function HafflixPage() {
               key={heroAsset.id}
               asset={heroAsset}
               onOpenDetails={openDetails}
-              onReady={() => setSpotReady(true)}
+              onReady={markSpotReady}
             />
           ) : processingHero ? (
             <Spotlight
               key={processingHero.id}
               job={processingHero}
               onOpenJob={openProgress}
-              onReady={() => setSpotReady(true)}
+              onReady={markSpotReady}
             />
           ) : null}
           {/* Skeleton cover over the decoding card — same geometry, lifts
               the instant the card is complete. Never an empty middle state. */}
           {!spotReady && (
+            <div aria-hidden="true" className="absolute inset-0 px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
+              <SpotlightSkeleton />
+            </div>
+          )}
+          {/* Switch cover: while a newly decided hero isn't on screen yet
+              (tab return, pin/unpin, breakthrough), the shimmer stays over
+              the stale card — the swap happens behind it, never in front
+              of you. Lifts on match, or via backstop. */}
+          {switchCover && (
             <div aria-hidden="true" className="absolute inset-0 px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
               <SpotlightSkeleton />
             </div>
@@ -700,7 +774,7 @@ export default function HafflixPage() {
       )}
       </>
       )}
-      </motion.div>
+      </div>
 
       <PublishedModal
         asset={selectedAsset}
