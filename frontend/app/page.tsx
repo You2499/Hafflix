@@ -169,44 +169,58 @@ export default function HafflixPage() {
   const catalog = useCatalog(library, processing, continueItems, search, sort, spotlightCtx);
 
   // Billboard stability policy (per viewer — every profile gets its own
-  // hero). The frozen hero persists in localStorage and survives plain
-  // refreshes: a refresh NEVER swaps the spotlight. The hero changes only
-  // when (a) the stored hero leaves the library or gets finished, (b) an
-  // admin pins another title, (c) the viewer navigates tabs (explicit
-  // re-evaluation moment), or (d) there is no stored hero yet (first run).
-  // Adoption additionally waits for railsReady so a slow resume rail can
-  // never lock in a premature pick on first load or return from playback.
-  const heroStoreKey = `hafflix:hero:${viewerId}`;
-  const [frozenHeroId, setFrozenHeroId] = useState<string | null>(() => {
-    try {
-      return window.localStorage.getItem(heroStoreKey);
-    } catch {
-      return null;
-    }
-  });
+  // hero, stored in Convex and subscribed realtime so all tabs and devices
+  // converge). The hero changes only when (a) nothing is stored yet (first
+  // run, or right after profile login clears it), (b) the stored hero
+  // leaves the library or gets finished, (c) an admin pins another title,
+  // (d) the viewer navigates tabs (explicit re-evaluation), or (e) a new
+  // arrival published after the hero was saved outranks it — new titles
+  // break through on their own, refreshes with no new arrivals keep it.
+  // Adoption waits for every hero input (library + continue + publish
+  // timestamps + stored state) so a slow query can never lock a premature
+  // pick — this is what also fixes cold starts for brand-new profiles.
+  const heroState = useQuery(api.spotlight.getState, { userId: viewerId });
+  const saveHeroState = useMutation(api.spotlight.saveState);
+  const heroSettled =
+    railsReady && publishedMovies !== undefined && heroState !== undefined;
   const [heroRepick, setHeroRepick] = useState(0);
   const liveHeroId = catalog.heroPick?.id ?? null;
   const completedSet = useMemo(() => new Set(completedIds), [completedIds]);
+  const storedHeroId = heroState?.assetId ?? null;
   useEffect(() => {
-    if (!liveHeroId || !railsReady) return;
-    const storedMissing = !frozenHeroId || !assetsById.has(frozenHeroId);
-    const storedFinished = !!frozenHeroId && completedSet.has(frozenHeroId);
+    if (!liveHeroId || !heroSettled) return;
+    const storedMissing = !storedHeroId || !assetsById.has(storedHeroId);
+    const storedFinished = !!storedHeroId && completedSet.has(storedHeroId);
     const pinned = library.find((a) => a.isSpotlight)?.id ?? null;
     let next: string | null = null;
-    if (pinned && pinned !== frozenHeroId) next = pinned;
+    if (pinned && pinned !== storedHeroId) next = pinned;
     else if (storedMissing || storedFinished) next = liveHeroId;
-    else if (heroRepick > 0 && frozenHeroId !== liveHeroId) next = liveHeroId;
-    if (next) {
-      setFrozenHeroId(next);
-      try {
-        window.localStorage.setItem(heroStoreKey, next);
-      } catch {
-        // Private mode etc. — hero just won't survive refreshes.
+    else if (heroRepick > 0 && storedHeroId !== liveHeroId) next = liveHeroId;
+    else if (storedHeroId !== liveHeroId) {
+      const livePub = publishedAt[liveHeroId];
+      if (typeof livePub === "number" && livePub > (heroState?.savedAt ?? 0)) {
+        next = liveHeroId;
       }
     }
+    if (next) {
+      saveHeroState({ userId: viewerId, assetId: next }).catch(() => undefined);
+    }
     if (heroRepick > 0) setHeroRepick(0);
-  }, [liveHeroId, frozenHeroId, heroRepick, assetsById, railsReady, library, completedSet, heroStoreKey]);
-  const heroAsset = (frozenHeroId ? assetsById.get(frozenHeroId) ?? null : null) ?? catalog.heroPick;
+  }, [liveHeroId, storedHeroId, heroRepick, assetsById, heroSettled, library, completedSet, publishedAt, heroState, viewerId, saveHeroState]);
+  const frozenHeroId = storedHeroId;
+  // No live fallback: painting catalog.heroPick before every hero input
+  // settles is what flashed Invite-then-Mayday on every load. Pre-settle
+  // renders the skeleton (below) instead — one correct paint, zero swap.
+  const heroAsset = frozenHeroId ? (assetsById.get(frozenHeroId) ?? null) : null;
+  // Legacy browser keys from the pre-Convex freeze (hafflix:hero:*) are
+  // unread dead weight — remove once per profile.
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem(`hafflix:hero:${viewerId}`);
+    } catch {
+      // Ignore.
+    }
+  }, [viewerId]);
 
   const handleTabChange = useCallback((next: GuideTab) => {
     setTab(next);
@@ -395,7 +409,7 @@ export default function HafflixPage() {
 
   const isSearching = search.trim().length > 0;
   const processingHero = !heroAsset ? catalog.processingHero : null;
-  const showHero = (heroAsset != null || processingHero != null) && !isSearching;
+  const hasHeroContent = heroAsset != null || processingHero != null;
   const showContinue = continueItems.some((i) => assetsById.has(i.asset_id)) && !isSearching;
 
   // If a processing job is featured as the Hero billboard, don't duplicate it in the PreparationRail
@@ -514,11 +528,9 @@ export default function HafflixPage() {
         </motion.main>
       ) : (
       <>
-      {isLoading && !catalog.heroPick && !catalog.processingHero ? (
-        <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
-          <SpotlightSkeleton />
-        </div>
-      ) : showHero ? (
+      {/* Billboard slot: hero content, else the skeleton — the section
+          never collapses to nothing, so no layout snap at any wait. */}
+      {!isSearching && hasHeroContent ? (
         <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
           {heroAsset ? (
             <Spotlight
@@ -542,6 +554,10 @@ export default function HafflixPage() {
               <SpotlightSkeleton />
             </div>
           )}
+        </div>
+      ) : !isSearching ? (
+        <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
+          <SpotlightSkeleton />
         </div>
       ) : null}
 

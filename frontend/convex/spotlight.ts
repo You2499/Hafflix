@@ -90,3 +90,51 @@ export const pruneMissing = mutation({
     return { pruned: dead.length };
   },
 });
+
+/**
+ * Frozen hero state — one row per viewer, subscribed realtime, so every
+ * tab and device on a profile converges on the same billboard without
+ * any browser storage.
+ */
+export const getState = query({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("spotlight_state")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .first();
+  },
+});
+
+export const saveState = mutation({
+  args: { userId: v.string(), assetId: v.string() },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const existing = await ctx.db
+      .query("spotlight_state")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .first();
+    if (existing) {
+      await ctx.db.patch(existing._id, { assetId: args.assetId, savedAt: now });
+      return { id: existing._id, updated: true };
+    }
+    const id = await ctx.db.insert("spotlight_state", {
+      userId: args.userId,
+      assetId: args.assetId,
+      savedAt: now,
+    });
+    return { id, updated: false };
+  },
+});
+
+export const clearState = mutation({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("spotlight_state")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .first();
+    if (existing) await ctx.db.delete(existing._id);
+    return { cleared: !!existing };
+  },
+});

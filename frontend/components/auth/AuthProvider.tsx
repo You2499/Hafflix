@@ -3,6 +3,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, Fragment, ReactNode } from "react";
 import { AnimatePresence } from "framer-motion";
 import { usePathname } from "next/navigation";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import { ProfileSelector } from "./ProfileSelector";
 import { AuthLoadingScreen } from "./AuthLoadingScreen";
 
@@ -32,6 +34,7 @@ const SESSION_KEY = "hafflix:session";
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const clearHeroState = useMutation(api.spotlight.clearState);
 
   // Hydrate from localStorage on mount
   useEffect(() => {
@@ -73,8 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const handleLogin = useCallback((data: { userId: string; username: string; role: string }) => {
-    const newSession: AuthSession = {
+  const handleLogin = useCallback((data: { userId: string; username: string; role: string }) => {    const newSession: AuthSession = {
       userId: data.userId,
       username: data.username,
       role: data.role as "admin" | "viewer",
@@ -82,15 +84,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     setSession(newSession);
     localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
-    // A login is a fresh pick: drop the saved billboard so the next
-    // settled load re-evaluates from scratch. Plain refreshes keep it
-    // (nothing here runs on refresh — only on profile selection).
-    try {
-      localStorage.removeItem(`hafflix:hero:${data.userId}`);
-    } catch {
-      // Private mode etc. — worst case the old hero persists once.
-    }
-  }, []);
+    // A profile login is a fresh pick: clear the saved billboard so the
+    // next settled load re-evaluates from scratch. Plain refreshes never
+    // run this — only profile selection. Fire-and-forget: the page
+    // converges via its realtime subscription even if this lands late.
+    clearHeroState({ userId: data.userId }).catch(() => undefined);
+    // Fresh sessions start pinned at top: the auth overlay unmounts while
+    // rails + hero are still settling underneath, and the browser would
+    // otherwise hold whatever scroll offset it had and visibly snap once
+    // layout lands. Instant (never smooth — no animation to watch).
+    requestAnimationFrame(() => {
+      try {
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+    });
+  }, [clearHeroState]);
 
   const logout = useCallback(() => {
     setSession(null);

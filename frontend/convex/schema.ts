@@ -116,4 +116,13 @@ export default defineSchema({
     .index("by_date_asset", ["dateKey", "assetId"])
     .index("by_user_picked", ["userId", "pickedAt"])
     .index("by_user_date_asset", ["userId", "dateKey", "assetId"]),
+
+  // 7. Spotlight hero state (per-viewer frozen billboard — the realtime
+  // source of truth that replaces browser localStorage, so every tab and
+  // device on a profile converges on one hero).
+  spotlight_state: defineTable({
+    userId: v.string(),
+    assetId: v.string(),
+    savedAt: v.number(),
+  }).index("by_user", ["userId"]),
 });
