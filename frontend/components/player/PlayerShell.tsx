@@ -69,12 +69,26 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   const [playbackFatal, setPlaybackFatal] = useState(false);
   const [isStalled, setIsStalled] = useState(false);
 
-  // Subtitle state: default to Track 0 (English) when subtitles are present
+  // Subtitle state: prefer a full English track over bare index 0 — index
+  // 0 is frequently a sparse forced-only track (Mayday: silent 24 min),
+  // with full English buried rows deep. Never a forced/SDH/CC row.
   const hasSubtitles =
     (source.subtitles && source.subtitles.length > 0) ||
     source.subtitleUrls.length > 0;
+  const preferredSubtitleIndex = (() => {
+    const list = source.subtitles ?? [];
+    if (list.length === 0) return hasSubtitles ? 0 : -1;
+    const full = list.findIndex(
+      (t) =>
+        /^(en|eng|english)$/i.test((t.language || "").trim()) &&
+        !/forced|sdh|cc|commentary/i.test(t.label || ""),
+    );
+    if (full >= 0) return full;
+    const flagged = list.findIndex((t) => t.default);
+    return flagged >= 0 ? flagged : 0;
+  })();
   const [activeSubtitleIndex, setActiveSubtitleIndex] = useState(
-    hasSubtitles ? 0 : -1,
+    preferredSubtitleIndex,
   );
   const [subtitleOffsetMs, setSubtitleOffsetMs] = useState(0);
 
@@ -87,6 +101,31 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     family: MediaFamily;
     index: number;
   } | null>(null);
+  // Pending manual pick: spinner in the menu until a LEVEL_SWITCHED lands
+  // or 10s pass (deep buffer can legitimately delay the commit). Without
+  // this, slow-but-working switches read as dead clicks.
+  const [pendingLevel, setPendingLevel] = useState<{
+    family: MediaFamily;
+    index: number;
+  } | null>(null);
+  const pendingTimerRef = useRef<number | null>(null);
+  // Manual intent that arrived with no engine attached yet (attach window):
+  // flushed once hls-levels arrives instead of dropped silently.
+  const pendingIntentRef = useRef<{ family: MediaFamily; index: number } | null>(null);
+  useEffect(() => {
+    if (!pendingLevel) return;
+    if (pendingTimerRef.current) window.clearTimeout(pendingTimerRef.current);
+    pendingTimerRef.current = window.setTimeout(() => {
+      setPendingLevel(null);
+      pendingTimerRef.current = null;
+    }, 10_000);
+    return () => {
+      if (pendingTimerRef.current) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+    };
+  }, [pendingLevel]);
   const [family, setFamily] = useState<MediaFamily | null>(null);
   // Every published rung per family, parsed from each master playlist once
   // per title. Powers the grouped quality menu; live levels for the
@@ -338,12 +377,28 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           prev[fam]?.length ? prev : { ...prev, [fam]: custom.detail.levels },
         );
       }
+      // Flush a manual intent queued while the handle was missing
+      // (attach window): the engine exists now, so apply it once.
+      const queued = pendingIntentRef.current;
+      if (queued) {
+        pendingIntentRef.current = null;
+        const handle = getPlaybackHandle(video);
+        if (handle) {
+          handle.setQualityLevel(resolveEngineIndex(handle, queued.family, queued.index));
+        }
+      }
     };
     const onHlsLevelSwitched = (e: Event) => {
       const custom = e as CustomEvent<{ height: number; width?: number; bitrate: number; levelIndex: number; auto: boolean }>;
       if (custom.detail) {
         // No toast: quality changes apply silently. (Removed: every auto
         // shift re-rendered the shell + armed a 3.2s timer.)
+        // A landed switch clears any pending manual spinner. An auto:true
+        // landing while a lock is displayed means the engine is not
+        // holding the lock (native advisory release) — drop the checkmark
+        // honestly instead of showing a fake lock.
+        setPendingLevel(null);
+        if (custom.detail.auto) setLockedQuality(null);
       }
     };
 
@@ -417,9 +472,16 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     // bandwidth switching. Sets switchSucceededRef for the caller's flow.
     const switchToFamily = async (next: MediaFamily, reason: string): Promise<void> => {
       const capability = capabilityRef.current;
-      if (!capability) return;
+      // Throw (not silent return): actuateSwitch spends budget only on
+      // success, and a capability-less no-op must not count as a switch.
+      if (!capability) throw new Error("switch without capability snapshot");
       switchSucceededRef.current = false;
-      demotedRef.current = [...demotedRef.current, next];
+      // Fatal-demotion budget tracks genuine decode failures only —
+      // routine bandwidth switches must never consume it (two routine
+      // switches used to exhaust fatal recovery for the whole mount).
+      if (reason.startsWith("demote:")) {
+        demotedRef.current = [...demotedRef.current, next];
+      }
       const playhead = Number.isFinite(video.currentTime) ? video.currentTime : 0;
       const wasPlaying = !video.paused;
       setMode(`Trying ${next}…`);
@@ -898,6 +960,14 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     setActiveSubtitleIndex(index);
   };
 
+  // C-key cycle: Off -> preferred full English -> Off. Never lands on the
+  // sparse forced track the old Off<->0 toggle was stuck on.
+  const handleCycleSubtitles = () => {
+    setActiveSubtitleIndex((prev) =>
+      prev === preferredSubtitleIndex ? -1 : preferredSubtitleIndex,
+    );
+  };
+
   const handleSubtitleOffsetChange = (newOffsetMs: number) => {
     setSubtitleOffsetMs(newOffsetMs);
   };
@@ -906,6 +976,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     // Auto = ABR within the current attachment. The bandwidth watcher
     // resumes cross-family decisions on its own once the lock releases.
     setLockedQuality(null);
+    setPendingLevel(null);
+    pendingIntentRef.current = null;
     const video = videoRef.current;
     if (!video) return;
     const handle = getPlaybackHandle(video);
@@ -922,46 +994,49 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     hls.nextAutoLevel = -1;
   };
 
+  // Menu indices come from the pre-parse manifest order, but the engine
+  // strips foreign-codec levels after MANIFEST_PARSED (combined-master
+  // fallback) — so the same number can mean different rungs, or clamp to
+  // a wrong one. Resolve the menu row to the live engine position by
+  // height, then bitrate, always bounds-clamped. Component-level so both
+  // the click handler and the attach-window flush share it.
+  const resolveEngineIndex = (
+    handle: { getLevels: () => QualityLevel[] } | null | undefined,
+    family: MediaFamily,
+    menuIndex: number,
+  ): number => {
+    const engineCount = (() => {
+      try {
+        return handle?.getLevels()?.length ?? 0;
+      } catch {
+        return 0;
+      }
+    })();
+    const clampToEngine = (index: number): number =>
+      engineCount > 0 ? Math.max(0, Math.min(index, engineCount - 1)) : Math.max(0, index);
+    try {
+      const menuLevel = (familyLevels[family] ?? []).find((l) => l.index === menuIndex);
+      const engineLevels = handle?.getLevels() ?? [];
+      if (!menuLevel || engineLevels.length === 0) return clampToEngine(menuIndex);
+      const byHeight = engineLevels.filter((l) => l.height === menuLevel.height);
+      const exact =
+        byHeight.find((l) => menuLevel.bitrate != null && l.bitrate === menuLevel.bitrate) ??
+        byHeight[0];
+      if (exact) {
+        const position = engineLevels.indexOf(exact);
+        if (position >= 0) return position;
+      }
+      return clampToEngine(menuIndex);
+    } catch {
+      return clampToEngine(menuIndex);
+    }
+  };
+
   const handleSelectQualityLevel = (targetFamily: MediaFamily, levelIndex: number) => {
     const video = videoRef.current;
     if (!video) return;
-    // Menu indices come from the pre-parse manifest order, but the engine
-    // strips foreign-codec levels after MANIFEST_PARSED (combined-master
-    // fallback) — so the same number can mean different rungs, or clamp to
-    // a wrong one. Resolve the menu row to the live engine position by
-    // height, then bitrate, always bounds-clamped.
-    const resolveEngineIndex = (
-      handle: { getLevels: () => QualityLevel[] } | null | undefined,
-      family: MediaFamily,
-      menuIndex: number,
-    ): number => {
-      const engineCount = (() => {
-        try {
-          return handle?.getLevels()?.length ?? 0;
-        } catch {
-          return 0;
-        }
-      })();
-      const clampToEngine = (index: number): number =>
-        engineCount > 0 ? Math.max(0, Math.min(index, engineCount - 1)) : Math.max(0, index);
-      try {
-        const menuLevel = (familyLevels[family] ?? []).find((l) => l.index === menuIndex);
-        const engineLevels = handle?.getLevels() ?? [];
-        if (!menuLevel || engineLevels.length === 0) return clampToEngine(menuIndex);
-        const byHeight = engineLevels.filter((l) => l.height === menuLevel.height);
-        const exact =
-          byHeight.find((l) => menuLevel.bitrate != null && l.bitrate === menuLevel.bitrate) ??
-          byHeight[0];
-        if (exact) {
-          const position = engineLevels.indexOf(exact);
-          if (position >= 0) return position;
-        }
-        return clampToEngine(menuIndex);
-      } catch {
-        return clampToEngine(menuIndex);
-      }
-    };
     setLockedQuality({ family: targetFamily, index: levelIndex });
+    setPendingLevel({ family: targetFamily, index: levelIndex });
     if (targetFamily === family) {
       // Same attachment: pin the rung through the engine-agnostic handle
       // so manual locks work on BOTH hls.js (Chrome/Firefox) and native
@@ -971,6 +1046,9 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         handle.setQualityLevel(resolveEngineIndex(handle, targetFamily, levelIndex));
         return;
       }
+      // No engine yet (attach window): queue the intent for the hls-levels
+      // arrival instead of dropping it silently.
+      pendingIntentRef.current = { family: targetFamily, index: levelIndex };
       // Fallback for the brief window before the handle is installed.
       const hls = (video as unknown as { _hls?: {
         currentLevel: number;
@@ -1113,9 +1191,11 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           thumbnailVttUrl={source.thumbnailVttUrl}
           subtitleTracks={subtitleTracks}
           onSelectSubtitleTrack={handleSelectSubtitleTrack}
+          onCycleSubtitles={handleCycleSubtitles}
           subtitleOffsetMs={subtitleOffsetMs}
           onSubtitleOffsetChange={handleSubtitleOffsetChange}
           lockedQuality={lockedQuality}
+          pendingQuality={pendingLevel}
           familyLevels={familyLevels}
           availableFamilies={
             Object.keys(source.mediaFamilyManifests) as MediaFamily[]

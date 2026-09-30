@@ -155,9 +155,10 @@ describe("ABR upgrade guard", () => {
       expect(hlsInstance.autoLevelEnabled).toBe(true);
 
       // The cap releases unconditionally after the dwell, even though the
-      // old code skipped the release once manual mode was engaged.
+      // old code skipped the release once manual mode was engaged. -1 is
+      // hls.js's uncapped sentinel (Infinity does not fully restore it).
       await vi.advanceTimersByTimeAsync(9000);
-      expect(hlsInstance.autoLevelCapping).toBe(Number.POSITIVE_INFINITY);
+      expect(hlsInstance.autoLevelCapping).toBe(-1);
       expect(hlsInstance.autoLevelEnabled).toBe(true);
     } finally {
       vi.useRealTimers();

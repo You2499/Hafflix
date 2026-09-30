@@ -27,6 +27,8 @@ interface QualityMenuProps {
   familyLevels: Record<string, QualityLevel[]>;
   availableFamilies: MediaFamily[];
   locked: LockedQuality | null;
+  /** Manual pick awaiting engine commit (deep buffer can legitimately delay it). */
+  pending?: LockedQuality | null;
   onSelectAuto: () => void;
   onSelectLevel: (family: MediaFamily, index: number) => void;
   open: boolean;
@@ -45,6 +47,7 @@ export function QualityMenu({
   familyLevels,
   availableFamilies,
   locked,
+  pending,
   onSelectAuto,
   onSelectLevel,
   open,
@@ -54,10 +57,17 @@ export function QualityMenu({
   const ordered = FAMILY_PREFERENCE.filter(
     (f) => availableFamilies.includes(f) && (familyLevels[f]?.length ?? 0) > 0,
   );
-  // Decoders vary: grey out families this device cannot play so a manual
-  // pick can never strand playback. While
-  // the shared probe is still resolving, everything stays selectable.
+  // Decoders vary: hide families this device cannot play (except the
+  // current one, so you can always see where you are) so a manual pick
+  // can never strand playback. While the shared probe is still resolving,
+  // everything stays selectable.
   const { capability } = useCapability();
+  const visibleOrdered = ordered.filter(
+    (f) =>
+      f === currentFamily ||
+      !capability ||
+      familyDecodable(capability, f),
+  );
   // Families with no parsed manifest yet still get a section once levels
   // arrive; the current family always renders (its live levels come from
   // the hls-levels event even if the pre-parse failed).
@@ -133,26 +143,25 @@ export function QualityMenu({
                 {!locked && <Check className="h-3.5 w-3.5" />}
               </button>
 
-              {ordered.map((family) => {
+              {visibleOrdered.map((family) => {
                 const levels = (familyLevels[family] ?? []).slice().sort((a, b) => b.height - a.height);
                 if (levels.length === 0) return null;
-                const playable = !capability || familyDecodable(capability, family);
                 return (
-                  <div key={family} className={`pt-2 border-t border-[#333333] first:border-t-0 ${playable ? "" : "opacity-45"}`}>
+                  <div key={family} className="pt-2 border-t border-[#333333] first:border-t-0">
                     <p className="tnum px-3 pb-1.5 font-sans text-[10px] uppercase font-semibold tracking-wider text-[#8E8E8E]">
                       {familyLabel(family)}
                       {family === currentFamily ? " · Active" : ""}
-                      {!playable ? " · Unsupported" : ""}
                     </p>
                     <div className="space-y-0.5">
                       {levels.map((level) => {
                         const selected =
                           locked?.family === family && locked?.index === level.index;
+                        const isPending =
+                          pending?.family === family && pending?.index === level.index;
                         return (
                           <button
                             key={`${family}-${level.index}`}
                             type="button"
-                            disabled={!playable}
                             onClick={() => {
                               onSelectLevel(family, level.index);
                               onClose();
@@ -163,7 +172,11 @@ export function QualityMenu({
                               <span>{labelFor(family, level)}</span>
                               <span className={`tnum font-sans text-[10px] ${selected ? "text-black/60" : "text-[#8E8E8E]"}`}>{costFor(level)}</span>
                             </span>
-                            {selected && <Check className="h-3.5 w-3.5" />}
+                            {isPending && !selected ? (
+                              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current opacity-60" aria-label="Switching" />
+                            ) : (
+                              selected && <Check className="h-3.5 w-3.5" />
+                            )}
                           </button>
                         );
                       })}

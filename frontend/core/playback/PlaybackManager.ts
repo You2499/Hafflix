@@ -45,7 +45,27 @@ export class PlaybackManager {
 
     this.attachedVideo = video;
     this.cleanup = cleanup;
+    // Native preload is capped to a shortlist (default + English/SDH +
+    // fill): 44 <track src> preloads on a many-language title with zero
+    // native rendering (all disabled below) is pure tunnel cost.
+    const subs = source.subtitles ?? [];
+    const isFullEnglish = (label: string, language: string): boolean =>
+      /^(en|eng|english)$/i.test((language || "").trim()) &&
+      !/forced|sdh|cc|commentary/i.test(label || "");
+    const shortlist = [
+      ...subs.filter((t) => t.default),
+      ...subs.filter((t) => !t.default && isFullEnglish(t.label, t.language)),
+      ...subs.filter(
+        (t) => !t.default && !isFullEnglish(t.label, t.language),
+      ),
+    ].slice(0, 6);
+    const preloadUrls = new Set(
+      subs.length > 0
+        ? shortlist.map((t) => t.url)
+        : source.subtitleUrls.slice(0, 6),
+    );
     for (const subtitleUrl of source.subtitleUrls) {
+      if (!preloadUrls.has(subtitleUrl)) continue;
       const track = document.createElement("track");
       track.kind = "subtitles";
       track.src = subtitleUrl;

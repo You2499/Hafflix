@@ -173,7 +173,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
         />
         <Row k="Data rate" v={activeIdx >= 0 ? rungCost(levels[activeIdx]) : "—"} />
         {nextIdx >= 0 && levels[nextIdx] ? (
-          <Row k="Next" v={`${rungLabel(levels[nextIdx])} · ${bps(levels[nextIdx]?.bitrate ?? null)}`} />
+          <Row k="Next" v={`${rungLabel(levels[nextIdx])} · ${bps(levels[nextIdx]?.bitrate ?? null)}${nextIdx === activeIdx && snap?.autoEnabled ? " (held)" : ""}`} />
         ) : null}
       </Section>
 

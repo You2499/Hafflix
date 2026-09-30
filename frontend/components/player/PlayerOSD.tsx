@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   HelpCircle,
@@ -27,9 +27,11 @@ interface PlayerOSDProps {
   thumbnailVttUrl?: string | null;
   subtitleTracks: SubtitleTrackOption[];
   onSelectSubtitleTrack: (index: number) => void;
+  onCycleSubtitles: () => void;
   subtitleOffsetMs: number;
   onSubtitleOffsetChange: (offsetMs: number) => void;
   lockedQuality: LockedQuality | null;
+  pendingQuality: LockedQuality | null;
   familyLevels: Record<string, QualityLevel[]>;
   availableFamilies: MediaFamily[];
   onSelectAuto: () => void;
@@ -64,9 +66,11 @@ export function PlayerOSD({
   thumbnailVttUrl,
   subtitleTracks,
   onSelectSubtitleTrack,
+  onCycleSubtitles,
   subtitleOffsetMs,
   onSubtitleOffsetChange,
   lockedQuality,
+  pendingQuality,
   familyLevels,
   availableFamilies,
   onSelectAuto,
@@ -92,26 +96,34 @@ export function PlayerOSD({
   }, [isVisible, onVisibilityChange]);
 
   const lastPointerMoveRef = useRef<number>(0);
-  const resetHideTimer = () => {
-    const now = Date.now();
-    if (now - lastPointerMoveRef.current < 100) return;
-    lastPointerMoveRef.current = now;
+  // Pointer path stays throttled (100ms gate): mousemove storms must not
+  // churn timers. Programmatic path (keyboard, seeks, menu close,
+  // stall recovery) is unthrottled — it must always re-arm, never be
+  // swallowed by a recent pointer stamp.
+  const armHideTimer = useCallback(() => {
     setIsVisible(true);
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = null;
     // Never auto-hide over a stall or while any popover menu (quality, subtitles) is open.
     if (isPlaying && !isStalled && !openMenu) {
       hideTimerRef.current = window.setTimeout(() => {
+        hideTimerRef.current = null;
         setIsVisible(false);
       }, 2800);
     }
+  }, [isPlaying, isStalled, openMenu]);
+  const resetHideTimer = () => {
+    const now = Date.now();
+    if (now - lastPointerMoveRef.current < 100) return;
+    lastPointerMoveRef.current = now;
+    armHideTimer();
   };
 
   // Arm the auto-hide timer on mount / when playback starts so the OSD is
   // never pinned on screen, and always release it on unmount or when menus open.
   useEffect(() => {
     if (isPlaying && !isStalled && !openMenu) {
-      resetHideTimer();
+      armHideTimer();
     } else {
       setIsVisible(true);
       if (hideTimerRef.current) {
@@ -125,7 +137,7 @@ export function PlayerOSD({
         hideTimerRef.current = null;
       }
     };
-  }, [isPlaying, isStalled, openMenu]);
+  }, [isPlaying, isStalled, openMenu, armHideTimer]);
 
   useEffect(() => {
     if (!video) return;
@@ -220,6 +232,7 @@ export function PlayerOSD({
       if (e.key === "Escape") {
         if (openMenu) {
           setOpenMenu(null);
+          armHideTimer();
           return;
         }
         if (showKeyboardHelp) {
@@ -234,46 +247,52 @@ export function PlayerOSD({
         setShowKeyboardHelp((prev) => !prev);
         return;
       }
-      resetHideTimer();
-
+      // Visibility re-arms AFTER the action below (never before): the
+      // pre-toggle guard values are stale by definition, and the 100ms
+      // pointer gate would swallow the post-toggle re-arm and pin the OSD.
       switch (e.key.toLowerCase()) {
         case " ":
         case "k":
           e.preventDefault();
           onTogglePlay();
+          armHideTimer();
           break;
         case "j":
         case "arrowleft":
           e.preventDefault();
           video.currentTime = Math.max(0, video.currentTime - 10);
+          armHideTimer();
           break;
         case "l":
         case "arrowright":
           e.preventDefault();
           video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10);
+          armHideTimer();
           break;
         case "arrowup":
           e.preventDefault();
           video.volume = Math.min(1, video.volume + 0.1);
           video.muted = false;
+          armHideTimer();
           break;
         case "arrowdown":
           e.preventDefault();
           video.volume = Math.max(0, video.volume - 0.1);
+          armHideTimer();
           break;
         case "m":
           e.preventDefault();
           video.muted = !video.muted;
+          armHideTimer();
           break;
         case "c":
           e.preventDefault();
-          if (subtitleTracks.length > 0) {
-            const isSubOn = subtitleTracks.some((t) => t.active && t.index !== -1);
-            onSelectSubtitleTrack(isSubOn ? -1 : 0);
-          }
+          onCycleSubtitles();
+          armHideTimer();
           break;
         case "f":
           e.preventDefault();
+          armHideTimer();
           {
             const doc = document as Document & { webkitFullscreenElement?: Element | null };
             if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
@@ -305,12 +324,12 @@ export function PlayerOSD({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [video, onTogglePlay, onToggleStats, showKeyboardHelp, subtitleTracks, onSelectSubtitleTrack]);
+  }, [video, onTogglePlay, onToggleStats, showKeyboardHelp, subtitleTracks, onSelectSubtitleTrack, armHideTimer]);
 
   const handleSeek = (timeSeconds: number) => {
     if (!video) return;
     video.currentTime = timeSeconds;
-    resetHideTimer();
+    armHideTimer();
   };
 
   const toggleFullscreen = () => {
@@ -541,6 +560,7 @@ export function PlayerOSD({
               familyLevels={familyLevels}
               availableFamilies={availableFamilies}
               locked={lockedQuality}
+              pending={pendingQuality}
               onSelectAuto={onSelectAuto}
               onSelectLevel={onSelectQualityLevel}
               open={openMenu === "quality"}

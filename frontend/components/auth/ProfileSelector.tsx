@@ -131,21 +131,32 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
   const washCore = "rgb(250, 26, 18)";
   // Shell mounts opaque (the veil cuts to an identical canvas invisibly);
   // inner views carry all entrance motion. Never fade the root — its own
-  // wash going transparent is exactly the black flash.
+  // wash going transparent is exactly the black flash. The wash itself is
+  // a separate layer that fades in on the header logo's exact timing
+  // (0.3s delay, 0.4s ease cold; instant warm) with the ladder following —
+  // tint, mark and grid arrive as one choreographed entrance, including
+  // on refresh/first load.
+  const washEntrance = usersWarmOnMount.current
+    ? { initial: false as const }
+    : { initial: { opacity: 0 } as const };
   return (
     <motion.main
       initial={false}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: EASE }}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
-      style={{
-        background: [
-          `radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, ${washCore} 42%, transparent) 0%, color-mix(in srgb, ${washCore} 15%, transparent) 45%, transparent 72%)`,
-          "#0A0A0A",
-        ].join(","),
-      }}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#0A0A0A] text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
     >
+      <motion.div
+        aria-hidden="true"
+        {...washEntrance}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.4, ease: EASE, delay: usersWarmOnMount.current ? 0 : 0.3 }}
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: `radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, ${washCore} 42%, transparent) 0%, color-mix(in srgb, ${washCore} 15%, transparent) 45%, transparent 72%)`,
+        }}
+      />
       {/* Hafflix lockup — identical bar geometry to the main Masthead.
           Hidden while loading (the centered mark owns that phase). The intro
           plays only off the back of the loading phase (initial load /

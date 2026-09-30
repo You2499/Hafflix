@@ -49,7 +49,7 @@ export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: bo
 
   if (instant) {
     const wash = [
-      "radial-gradient(150% 110% at 50% 0%, rgba(230, 0, 35, 0.32) 0%, rgba(230, 0, 35, 0.10) 45%, transparent 72%)",
+      "radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, rgb(250, 26, 18) 42%, transparent) 0%, color-mix(in srgb, rgb(250, 26, 18) 15%, transparent) 45%, transparent 72%)",
       "#0A0A0A",
     ].join(",");
     const mark = "h-9 w-auto object-contain px-8 sm:h-11 md:h-12";
@@ -81,7 +81,7 @@ export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: bo
       className="hx-full-height fixed inset-0 z-50 flex items-center justify-center overflow-hidden select-none"
       style={{
         background: [
-          "radial-gradient(150% 110% at 50% 0%, rgba(230, 0, 35, 0.32) 0%, rgba(230, 0, 35, 0.10) 45%, transparent 72%)",
+          "radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, rgb(250, 26, 18) 42%, transparent) 0%, color-mix(in srgb, rgb(250, 26, 18) 15%, transparent) 45%, transparent 72%)",
           "#0A0A0A",
         ].join(","),
       }}

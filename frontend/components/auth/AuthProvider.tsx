@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, Fragment, ReactNode } from "react";
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { usePathname } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -105,6 +105,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     setSession(null);
     localStorage.removeItem(SESSION_KEY);
+    // Clean slate: strip tab/dialog params so the next login lands on
+    // Home, never a deep-linked tab or title from the last session.
+    try {
+      const url = new URL(window.location.href);
+      url.search = "";
+      window.history.replaceState(null, "", url.toString());
+    } catch {
+      // Non-browser or odd URL — next login reads defaults anyway.
+    }
   }, []);
 
   const isAdmin = session?.role === "admin";
@@ -139,7 +148,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         {!session ? (
           <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
         ) : (
-          <Fragment key="auth-app">{children}</Fragment>
+          // Same fade language as tab switches: the app eases in over the
+          // departing auth screen instead of cutting.
+          <motion.div
+            key="auth-app"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.25, ease: [0, 0, 0.2, 1] }}
+          >
+            {children}
+          </motion.div>
         )}
       </AnimatePresence>
     </AuthContext>

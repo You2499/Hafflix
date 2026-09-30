@@ -15,6 +15,7 @@ import {
 } from "./playlist";
 import { getProbedBandwidth } from "../../lib/network-probe";
 import { fetchWithTimeout } from "../../lib/api-client";
+import { UP_BUFFER_S } from "./familySwitch";
 
 // Manifest probe budget: attach must never hang forever behind a stalled
 // tunnel — a slow master delays first frame and burns the autoplay window.
@@ -177,8 +178,7 @@ function assetIdFromManifest(manifestUrl: string): string | null {
   return match ? match[1] : null;
 }
 
-export function probeStartIndex(variants: ParsedVariant[], assetId: string | null = null): number {
-  if (variants.length === 0) return -1;
+export function probeStartIndex(variants: ParsedVariant[], assetId: string | null = null): number {  if (variants.length === 0) return -1;
   if (isLocalOrigin()) return variants.length - 1;
   const prior = priorBandwidthBps(assetId);
   if (!prior || prior <= 0) {
@@ -298,8 +298,10 @@ function attachHlsJs(
     setQualityLevel(index: number) {
       if (index < 0) {
         // Back to Auto: release any caps and let the controller decide.
+        // -1 is hls.js's uncapped sentinel (Infinity does NOT fully
+        // restore maxAutoLevel).
         pendingManualLevel = null;
-        hls.autoLevelCapping = Number.POSITIVE_INFINITY;
+        hls.autoLevelCapping = -1;
         hls.nextLevel = -1;
         hls.currentLevel = -1;
       } else {
@@ -424,10 +426,12 @@ function attachHlsJs(
     emitEngine(video, engineLabel);
     // Re-clamp the ABR cap: removeLevel() above can leave a pre-filter cap
     // pointing past levels.length-1, pinning findBestLevel on undefined
-    // rungs until something else rewrites it.
+    // rungs until something else rewrites it. Crucially, -1 means UNCAPPED
+    // in hls.js — clamping it to 0 would pin every attach to rung 0 with
+    // no self-release path, so only finite non-negative caps are touched.
     try {
       const cap = hls.autoLevelCapping;
-      if (typeof cap === "number" && Number.isFinite(cap) && hls.levels.length > 0) {
+      if (typeof cap === "number" && Number.isFinite(cap) && cap >= 0 && hls.levels.length > 0) {
         hls.autoLevelCapping = Math.max(0, Math.min(cap, hls.levels.length - 1));
       }
     } catch {
@@ -466,9 +470,14 @@ function attachHlsJs(
         // Not patient enough — hold the current rung via the cap ONLY.
         // Never assign a fixed nextLevel/currentLevel here: in hls.js that
         // engages manual mode and permanently disables ABR.
+        // Deliberately NOT stamping lastSwitchAt here: blocked attempts must
+        // not extend their own dwell, or repeated attempts would hold the
+        // upgrade off forever.
         hls.autoLevelCapping = lastLevel;
         later(() => {
-          hls.autoLevelCapping = Number.POSITIVE_INFINITY;
+          // Release with -1 (hls.js's uncapped sentinel). Infinity is NOT
+          // equivalent here — only -1 restores maxAutoLevel fully.
+          hls.autoLevelCapping = -1;
         }, Math.max(2000, UPGRADE_DWELL_MS - sinceSwitch));
         return;
       }
@@ -492,12 +501,28 @@ function attachHlsJs(
     }
   });
 
+  // FPS-drop caps are sticky for the session and invisible to the buffer
+  // watcher: note them, then auto-clear on sustained healthy buffer (the
+  // drop was tunnel jank, not decode weakness).
+  let fpsDropNoted = false;
+  hls.on(Hls.Events.FPS_DROP, () => {
+    fpsDropNoted = true;
+  });
+
   hls.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
     fragmentsBufferedCount += 1;
     const duration = data.frag?.duration;
     const total = data.stats?.total;
     if (duration && duration > 0 && total && total > 0) {
       fragmentBitrate = (total * 8) / duration;
+    }
+    if (fpsDropNoted && forwardBuffer() > UP_BUFFER_S) {
+      fpsDropNoted = false;
+      try {
+        hls.autoLevelCapping = -1;
+      } catch {
+        // keep playback over cap hygiene
+      }
     }
     maybeForceDowngrade();
   });
@@ -565,6 +590,13 @@ function attachNativeHls(
 ): () => void {
   let variants: ParsedVariant[] = seedVariants;
   let selectedIndex = -1;
+  // Consecutive advisory-lock misses on native: Safari ignored the ceiling
+  // twice running, so release honestly instead of displaying a fake lock.
+  let nativeMismatchCount = 0;
+  // True while the cold-start advisory cap (probeStartIndex pick) is the
+  // active ceiling; cleared on healthy buffer (syncFromElement) or the
+  // moment the user locks manually (setQualityLevel owns the cap after).
+  let startupCapActive = false;
   let destroyed = false;
   let lastEmittedHeight = 0;
   const engineLabel = family
@@ -603,10 +635,58 @@ function attachNativeHls(
 
   const syncFromElement = () => {
     if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
+    // Revisit the cold-start advisory cap on healthy buffer: the safe
+    // ≤3 Mbps start pick would otherwise ceiling Safari for the session.
+    // Manual locks re-apply their own cap via setQualityLevel, so only the
+    // startup cap is ever auto-cleared here.
+    if (startupCapActive) {
+      try {
+        const ct = video.currentTime;
+        let fwd = 0;
+        for (let i = 0; i < video.buffered.length; i += 1) {
+          if (video.buffered.start(i) <= ct && video.buffered.end(i) >= ct) {
+            fwd = video.buffered.end(i) - ct;
+            break;
+          }
+        }
+        if (fwd > UP_BUFFER_S) {
+          const v = video as unknown as { webkitPreferredPeakBitRate?: number };
+          if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
+            v.webkitPreferredPeakBitRate = 0;
+          }
+          startupCapActive = false;
+        }
+      } catch {
+        // keep the cap on read failure
+      }
+    }
     if (video.videoHeight === lastEmittedHeight && selectedIndex === -1) return;
     const matched = matchVariant(variants, video.videoWidth, video.videoHeight);
     if (!matched) return;
     lastEmittedHeight = video.videoHeight;
+    // Verify the advisory lock against reality: if Safari settled on a
+    // different raster twice in a row, release to Auto honestly instead of
+    // displaying a lock that isn't holding.
+    if (selectedIndex >= 0 && variants[selectedIndex]) {
+      const requested = variants[selectedIndex];
+      if (requested.height !== matched.height) {
+        nativeMismatchCount += 1;
+        if (nativeMismatchCount >= 2) {
+          nativeMismatchCount = 0;
+          selectedIndex = -1;
+          try {
+            const v = video as unknown as { webkitPreferredPeakBitRate?: number };
+            if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
+              v.webkitPreferredPeakBitRate = 0;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        nativeMismatchCount = 0;
+      }
+    }
     const index = variants.indexOf(matched);
     emitLevelSwitched(video, {
       height: matched.height ?? video.videoHeight,
@@ -663,6 +743,9 @@ function attachNativeHls(
     setQualityLevel(index: number) {
       selectedIndex = index;
       lastEmittedHeight = 0;
+      // Manual choice owns the ceiling from here: the startup cap is
+      // superseded (never auto-cleared over an explicit lock).
+      startupCapActive = false;
       // On Safari/Native HLS: Never set video.src to a video-only variant playlist,
       // as that strips demuxed audio completely! Instead, constrain AVPlayer's
       // native ABR engine using webkitPreferredPeakBitRate.
@@ -770,6 +853,7 @@ function attachNativeHls(
       const bw = variants[startIndex].averageBandwidth ?? variants[startIndex].bandwidth;
       if (bw) {
         v.webkitPreferredPeakBitRate = bw * 1.15;
+        startupCapActive = true;
       }
     }
   }
@@ -784,8 +868,82 @@ function attachNativeHls(
   };
 }
 
-export async function attachHls(
-  video: HTMLVideoElement,
+// Pre-play range probe: fetch the first ~2MB of the lowest family rung's
+// first segment and convert TTFB-excluded goodput to a start rung using
+// the same 1.4x comparator as probeStartIndex. Returns -1 when inconclusive
+// (short read, no Range support, abort) so callers fall back unchanged.
+const PROBE_RANGE_BYTES = 2 * 1024 * 1024;
+const PROBE_MIN_BYTES = 256 * 1024;
+const PROBE_BUDGET_MS = 1200;
+
+async function probeFamilyStartIndex(
+  seed: ParsedVariant[],
+  manifestUrl: string,
+  signal: AbortSignal,
+): Promise<number> {
+  if (seed.length === 0) return -1;
+  // Seed variants arrive bandwidth-ascending: index 0 is the cheapest rung.
+  const lowest = seed[0];
+  try {
+    const playlistUrl = new URL(lowest.uri, manifestUrl).toString();
+    const playlistRes = await fetch(playlistUrl, { cache: "no-store", signal });
+    if (!playlistRes.ok) return -1;
+    const playlistText = await playlistRes.text();
+    const segLine = playlistText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0 && !line.startsWith("#"));
+    if (!segLine) return -1;
+    const segUrl = new URL(segLine, playlistUrl).toString();
+    const segRes = await fetch(segUrl, {
+      cache: "no-store",
+      headers: { Range: `bytes=0-${PROBE_RANGE_BYTES - 1}` },
+      signal,
+    });
+    if (!segRes.ok && segRes.status !== 206) return -1;
+    const reader = segRes.body?.getReader();
+    if (!reader) return -1;
+    let firstByteAt = 0;
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      const now = performance.now();
+      if (value && value.length > 0) {
+        if (!firstByteAt) firstByteAt = now;
+        received += value.length;
+      }
+      if (done) break;
+      if (received >= PROBE_RANGE_BYTES) {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        break;
+      }
+    }
+    if (received < PROBE_MIN_BYTES || !firstByteAt) return -1;
+    const seconds = (performance.now() - firstByteAt) / 1000;
+    if (!(seconds > 0)) return -1;
+    const goodput = (received * 8) / seconds;
+    let pick = 0;
+    seed.forEach((variant, index) => {
+      const bw = variant.averageBandwidth ?? variant.bandwidth;
+      if (bw > 0 && goodput > bw * UPGRADE_HEADROOM) pick = index;
+    });
+    // Hard ceiling against single-sample spikes on bursty links.
+    let ceiling = 0;
+    seed.forEach((variant, index) => {
+      const bw = variant.averageBandwidth ?? variant.bandwidth;
+      if (bw > 0 && goodput / 1.2 >= bw) ceiling = Math.max(ceiling, index);
+    });
+    return Math.min(pick, ceiling);
+  } catch {
+    return -1;
+  }
+}
+
+export async function attachHls(  video: HTMLVideoElement,
   manifestUrl: string,
   capability: BrowserCapability,
   family: MediaFamily | null = null,
@@ -811,17 +969,40 @@ export async function attachHls(
     seed = [];
   }
   const startIndex = probeStartIndex(seed, assetIdFromManifest(manifestUrl));
+  // Promote-only pre-play probe: Range-fetch the first ~2MB of the lowest
+  // rung's first segment and convert to a start rung. Races a 1200ms
+  // budget (slow links fall back to safeMax with bounded added delay),
+  // never demotes below safeMax, hard-ceiled against single-sample spikes.
+  // Probe failure (timeout, short read, no Range support) is identical to
+  // "no probe" — zero behavior change.
+  let effectiveStart = startIndex;
+  {
+    const controller = new AbortController();
+    try {
+      const probed = await Promise.race([
+        probeFamilyStartIndex(seed, manifestUrl, controller.signal),
+        new Promise<number>((resolve) =>
+          window.setTimeout(() => resolve(-1), PROBE_BUDGET_MS),
+        ),
+      ]);
+      if (probed > effectiveStart) effectiveStart = probed;
+    } catch {
+      // fall back to the safe pick
+    } finally {
+      controller.abort();
+    }
+  }
   try {
     const { setStartIndex } = await import("./playbackHandle");
-    setStartIndex(video, startIndex);
+    setStartIndex(video, effectiveStart);
   } catch {
     // reporting only — attach must not fail on it
   }
   if (shouldUseHlsJs(capability, family)) {
-    return attachHlsJs(video, manifestUrl, family, startIndex);
+    return attachHlsJs(video, manifestUrl, family, effectiveStart);
   }
   if (capability.nativeHls) {
-    return attachNativeHls(video, manifestUrl, family, seed, startIndex);
+    return attachNativeHls(video, manifestUrl, family, seed, effectiveStart);
   }
   throw new Error("This browser cannot play the verified HLS media family");
 }
