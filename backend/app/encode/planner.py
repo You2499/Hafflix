@@ -44,6 +44,8 @@ class VideoRenditionSpec:
     # genuine tone-mapped SDR, never relabeled PQ.
     tonemap_sdr: bool = False
     source_transfer: str | None = None
+    min_bitrate_bps: int = 500_000
+    is_10bit: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,11 @@ def _complexity_factor(mean: float | None) -> float:
     return 0.75 + bounded * 0.60
 
 
+def _min_bitrate() -> int:
+    """Baseline lower search bound for VMAF bisection (500 kbps)."""
+    return 500_000
+
+
 def _max_bitrate(
     width: int,
     height: int,
@@ -120,14 +127,12 @@ def _max_bitrate(
     fps: float | None = None,
     complexity_mean: float | None = None,
 ) -> int:
-    # AV1 runs ~30% under HEVC at matched quality; the search converges
-    # below the cap anyway, this just sizes the guardrail honestly.
     codec_multiplier = 1.0 if codec == "h264" else (0.58 if codec == "av1" else 0.82)
     pixels = width * height
     ceiling = (
         pixels * 6.5 * codec_multiplier * _fps_factor(fps) * _complexity_factor(complexity_mean)
     )
-    return int(max(350_000, min(16_000_000, ceiling)))
+    return int(max(500_000, ceiling))
 
 
 def mean_complexity(complexities: list[float] | tuple[float, ...] | None) -> float | None:
@@ -223,9 +228,14 @@ def build_plan(
                     width=width,
                     height=height,
                     codec=codec,
-                    quality_target=94.0,
+                    quality_target=92.0,
+                    min_bitrate_bps=_min_bitrate(),
                     max_bitrate_bps=_max_bitrate(
-                        width, height, codec, source.video.fps, complexity_mean
+                        width,
+                        height,
+                        codec,
+                        source.video.fps,
+                        complexity_mean,
                     ),
                     color_primaries=primaries,
                     transfer=transfer,
@@ -235,6 +245,7 @@ def build_plan(
                     dolby_vision_compatibility_id=dv_compatibility,
                     tonemap_sdr=tonemap,
                     source_transfer=source.video.transfer if tonemap else None,
+                    is_10bit=source.video.is_10bit if codec == "hevc" else False,
                 )
             )
 

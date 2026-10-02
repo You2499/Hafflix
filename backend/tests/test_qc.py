@@ -22,9 +22,12 @@ def test_timestamp_qc_rejects_duration_and_negative_drift() -> None:
 
 
 def test_timestamp_qc_accepts_policy_boundary() -> None:
-    result = validate_timestamps(100.0, 100.25, 0.10)
+    # Zero tolerance: one-frame epsilon 0.05s. 0.10 no longer passes.
+    result = validate_timestamps(100.0, 100.05, 0.05)
     assert result.passed is True
     assert result.failures == ()
+    assert validate_timestamps(100.0, 100.10, 0.0).passed is False
+    assert validate_timestamps(100.0, 100.0, 0.10).passed is False
 
 
 def test_audio_qc_rejects_track_mismatch_and_parameter_loss() -> None:

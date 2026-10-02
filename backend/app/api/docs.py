@@ -268,10 +268,9 @@ DOCS_HTML = f"""<!DOCTYPE html>
       display: none !important;
     }}
 
-    /* Hide Ask AI button in sidebar */
-    aside.t-doc__sidebar > div:first-child button:last-of-type,
-    button:has-text("Ask AI"),
-    [aria-label*="AI"],
+    /* Hide Ask AI button in sidebar & AI Agent container */
+    .agent-scalar-container,
+    [class*="agent-scalar"],
     .ask-ai {{
       display: none !important;
     }}
@@ -279,8 +278,6 @@ DOCS_HTML = f"""<!DOCTYPE html>
     /* Hide Generate MCP cards & buttons */
     .scalar-mcp-layer,
     [class*="mcp-layer"],
-    [class*="mcp"],
-    [class*="Mcp"],
     [data-testid*="mcp"] {{
       display: none !important;
     }}
@@ -319,7 +316,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
     <script
       id="api-reference"
       data-url="/openapi.json"
-      data-configuration='{{"theme":"none","darkMode":true,"showSidebar":true,"hideDownloadButton":true,"hideTestRequestButton":false,"hideClientButton":true,"searchHotKey":"k","metaData":{{"title":"Hafflix API"}}}}'
+      data-configuration='{{"theme":"none","darkMode":true,"showSidebar":true,"hideDownloadButton":true,"hideTestRequestButton":false,"hideClientButton":true,"searchHotKey":"k","agent":{{"disabled":true}},"metaData":{{"title":"Hafflix API"}}}}'
       src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
   </div>
 
@@ -327,25 +324,27 @@ DOCS_HTML = f"""<!DOCTYPE html>
   <script>
     (function() {{
       const purge = () => {{
-        // Remove MCP cards & layers
-        document.querySelectorAll(".scalar-mcp-layer, [class*='mcp-layer'], .darklight-reference, .api-reference-toolbar, .references-developer-tools").forEach(el => el.remove());
-        
-        // Remove Ask AI button & MCP buttons by text
-        document.querySelectorAll("button, div, a").forEach(el => {{
+        // Remove Ask AI button in sidebar specifically
+        document.querySelectorAll("aside button").forEach(el => {{
           const txt = (el.textContent || "").trim().toLowerCase();
-          if (txt === "ask ai" || txt.includes("generate mcp") || txt.includes("powered by scalar")) {{
+          if (txt.includes("ask ai") || txt.includes("ai agent")) {{
             el.remove();
           }}
         }});
 
-        // Remove Client Libraries card
-        document.querySelectorAll(".scalar-reference-intro-clients, .client-libraries-heading, [class*='scalar-reference-intro-clients']").forEach(el => {{
-          const col = el.closest(".section-column") || el.closest(".introduction-card") || el;
-          col.remove();
+        // Remove MCP cards & layers
+        document.querySelectorAll(".scalar-mcp-layer, [class*='mcp-layer'], .darklight-reference, .api-reference-toolbar, .references-developer-tools, .agent-scalar-container").forEach(el => el.remove());
+
+        // Remove Client Libraries intro card safely
+        document.querySelectorAll(".scalar-reference-intro-clients, .client-libraries-heading").forEach(el => {{
+          const col = el.closest(".section-column") || el.closest(".introduction-card");
+          if (col && col !== document.body && !col.contains(document.querySelector(".references-rendered"))) {{
+            col.remove();
+          }}
         }});
 
-        // Remove OpenAPI 3.1.0 text & badge
-        document.querySelectorAll(".badge, span, div").forEach(el => {{
+        // Remove OpenAPI 3.1.0 text & badge safely
+        document.querySelectorAll(".badge, span").forEach(el => {{
           if ((el.textContent || "").trim() === "OpenAPI 3.1.0") {{
             el.remove();
           }}
@@ -353,7 +352,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
 
         // Purge any scalar.com footer links
         document.querySelectorAll("a[href*='scalar.com']").forEach(a => {{
-          const parent = a.closest(".darklight-reference") || a.parentElement;
+          const parent = a.closest(".darklight-reference");
           if (parent) parent.remove();
           else a.remove();
         }});

@@ -175,6 +175,28 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
         {nextIdx >= 0 && levels[nextIdx] ? (
           <Row k="Next" v={`${rungLabel(levels[nextIdx])} · ${bps(levels[nextIdx]?.bitrate ?? null)}${nextIdx === activeIdx && snap?.autoEnabled ? " (held)" : ""}`} />
         ) : null}
+        {/* ABR truth: EWMA estimate ABR uses vs panel goodput, cap state, frag age */}
+        {snap?.bandwidthEstimate != null ? (
+          <Row k="ABR est" v={bps(snap.bandwidthEstimate)} />
+        ) : null}
+        {snap?.autoLevelCapping != null && snap.autoLevelCapping >= 0 ? (
+          <Row k="Cap" v={`${snap.autoLevelCapping + 1} of ${levels.length}`} warn />
+        ) : null}
+        {snap?.maxAutoLevel != null && levels.length > 0 ? (
+          <Row k="MaxAuto" v={`${snap.maxAutoLevel + 1} of ${levels.length}`} />
+        ) : null}
+        {snap?.lastFragAgeMs != null ? (
+          <Row k="Frag age" v={`${(snap.lastFragAgeMs / 1000).toFixed(0)}s`} warn={snap.lastFragAgeMs > 30000} />
+        ) : null}
+        {/* FPS cap: only warn when actually capping below top. A stale
+            drop-note with MaxAuto at top + 0 dropped frames is history,
+            not a current cap — showing it always just cries wolf. */}
+        {snap?.fpsDropNoted &&
+        snap?.maxAutoLevel != null &&
+        levels.length > 0 &&
+        snap.maxAutoLevel < levels.length - 1 ? (
+          <Row k="FPS cap" v="held (drop noted)" warn />
+        ) : null}
       </Section>
 
       <Section t="Buffer">

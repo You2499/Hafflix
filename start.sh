@@ -659,10 +659,9 @@ if [[ "$dashboard_enabled" -eq 1 ]]; then
       --log-dir "$LOG_DIR"
   ) || dashboard_status=$?
 
-  kill "$monitor_pid" 2>/dev/null || true
-  wait "$monitor_pid" 2>/dev/null || true
-
   if [[ "$dashboard_status" -eq 42 ]]; then
+    kill "$monitor_pid" 2>/dev/null || true
+    wait "$monitor_pid" 2>/dev/null || true
     # Shutdown confirmed inside the dashboard: fall through to the EXIT
     # trap, which stops every service and prints the stopped screen.
     exit 42
@@ -670,13 +669,15 @@ if [[ "$dashboard_enabled" -eq 1 ]]; then
 
   if [[ "$dashboard_status" -eq 0 ]]; then
     trap - EXIT INT TERM
-    printf '\nDashboard detached. Stack still running:\n'
+    printf '\nDashboard detached. Stack and supervisor still running:\n'
     printf '  Reattach:        ./dashboard.sh\n'
     printf '  Stop everything: ./stop.sh\n'
     printf '  Admin:           http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
     exit 0
   fi
 
+  kill "$monitor_pid" 2>/dev/null || true
+  wait "$monitor_pid" 2>/dev/null || true
   exit "$dashboard_status"
 fi
 

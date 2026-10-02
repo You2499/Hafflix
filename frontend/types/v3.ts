@@ -82,6 +82,7 @@ export type ProcessingJobCard = {
   createdAt?: string | null;
   playable: boolean;
   posterUrl?: string | null;
+  backdropUrl?: string | null;
   titleTreatmentUrl?: string | null;
   titleTreatmentDisplay?: TitleTreatmentDisplay | null;
   metrics?: TelemetryMetrics;

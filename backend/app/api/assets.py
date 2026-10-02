@@ -16,10 +16,12 @@ from app.db import (
     Asset,
     AssetVersion,
     AudioRendition,
+    CastMember,
     IFrameSet,
     JobLog,
     JobStage,
     PlaybackQualification,
+    PlaybackTelemetry,
     ProcessingJob,
     QCReport,
     Scene,
@@ -29,6 +31,7 @@ from app.db import (
     ThumbnailEntry,
     ThumbnailSet,
     VideoRendition,
+    WatchProgress,
     utc_now,
 )
 from app.domain.models import AssetMetadataUpdate
@@ -122,6 +125,10 @@ def delete_asset(asset_id: str) -> dict[str, str]:
             session.execute(delete(QCReport).where(QCReport.asset_version_id.in_(version_ids)))
             session.execute(delete(PlaybackQualification).where(PlaybackQualification.asset_version_id.in_(version_ids)))
             session.execute(delete(AssetVersion).where(AssetVersion.id.in_(version_ids)))
+
+        session.execute(delete(CastMember).where(CastMember.asset_id == asset_id))
+        session.execute(delete(WatchProgress).where(WatchProgress.asset_id == asset_id))
+        session.execute(delete(PlaybackTelemetry).where(PlaybackTelemetry.asset_id == asset_id))
 
         # Delete parent asset
         session.delete(asset)

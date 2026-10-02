@@ -60,6 +60,7 @@ class Encoder:
         on_line: Callable[[str], None] | None = None,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
         fps: float | None = None,
+        is_vfr: bool = False,
     ) -> EncodedRendition:
         use_videotoolbox = self._resolve_use_videotoolbox(spec, use_videotoolbox)
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -71,6 +72,7 @@ class Encoder:
             spec,
             use_videotoolbox=use_videotoolbox,
             fps=fps,
+            is_vfr=is_vfr,
         )
         command[0] = self.ffmpeg_binary
         self._run(command, partial, cancel, heartbeat=heartbeat, on_line=on_line, on_progress=on_progress)
@@ -96,6 +98,7 @@ class Encoder:
         on_line: Callable[[str], None] | None = None,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
         fps: float | None = None,
+        is_vfr: bool = False,
     ) -> EncodedRendition:
         use_videotoolbox = self._resolve_use_videotoolbox(spec, use_videotoolbox)
         if not allocations:
@@ -109,6 +112,7 @@ class Encoder:
                 on_line=on_line,
                 on_progress=on_progress,
                 fps=fps,
+                is_vfr=is_vfr,
             )
 
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -129,7 +133,22 @@ class Encoder:
         # RPU handling is fragile) and single-chunk inputs keep the
         # single-pass path below.
         chunks = self._chunk_allocations(allocations)
-        if spec.dolby_vision_profile is None and len(chunks) > 1:
+        chunks = self._cap_chunks(chunks)
+        # Adaptive gate: calm titles (<150 scenes, <=8 chunks, <20min) take
+        # the single-pass path (forced cuts + capped VBR keep ~95% of the
+        # shaping at 4 spawns instead of hundreds). Chunking only pays on
+        # Hardware encoder (VideoToolbox) performs best on a single continuous pass
+        # with native VBR rate control and scene-aligned keyframes (no chunking overhead).
+        if (
+            not use_videotoolbox
+            and spec.dolby_vision_profile is None
+            and len(chunks) > 1
+            and not (
+                len(allocations) < 150
+                or len(chunks) <= 8
+                or sum(max(0.0, a.end_seconds - a.start_seconds) for a in allocations) < 1200.0
+            )
+        ):
             return self._encode_segmented(
                 source,
                 spec,
@@ -143,6 +162,7 @@ class Encoder:
                 on_line=on_line,
                 on_progress=on_progress,
                 fps=fps,
+                is_vfr=is_vfr,
             )
 
         command = build_video_command(
@@ -152,6 +172,7 @@ class Encoder:
             use_videotoolbox=use_videotoolbox,
             forced_key_frames=forced_cuts,
             fps=fps,
+            is_vfr=is_vfr,
         )
         command[0] = self.ffmpeg_binary
         try:
@@ -177,8 +198,12 @@ class Encoder:
 
     # Minimum chunk length: bounds ffmpeg spawn/source-reopen overhead
     # (every segment re-opens the source) while keeping budgets
-    # scene-shaped. Trailing remainders under 6s merge backwards.
-    _MIN_CHUNK_SECONDS = 12.0
+    # scene-shaped. 12s floors created 240-chunk features (960 spawns for
+    # 4 rungs); 60s keeps overhead bounded. Trailing remainders under 30s
+    # merge backwards. Hard cap 80 chunks regardless (merge smallest
+    # neighbours past the cap).
+    _MIN_CHUNK_SECONDS = 60.0
+    _MAX_CHUNKS = 80
 
     @staticmethod
     def _chunk_allocations(
@@ -211,20 +236,45 @@ class Encoder:
             consumed += dur
             remaining = total - consumed
             if acc_dur >= Encoder._MIN_CHUNK_SECONDS and (
-                remaining <= 0.0 or remaining >= 6.0
+                remaining <= 0.0 or remaining >= 30.0
             ):
                 chunks.append((start, acc_dur, _rate(acc_bits, acc_dur)))
                 start = alloc.end_seconds
                 acc_dur = 0.0
                 acc_bits = 0.0
         if acc_dur > 0:
-            if chunks and acc_dur < 6.0:
+            if chunks and acc_dur < 30.0:
                 prev_start, prev_dur, prev_rate = chunks.pop()
                 merged_dur = prev_dur + acc_dur
                 merged_bits = prev_rate * prev_dur + acc_bits
                 chunks.append((prev_start, merged_dur, _rate(merged_bits, merged_dur)))
             else:
                 chunks.append((start, acc_dur, _rate(acc_bits, acc_dur)))
+        return chunks
+
+    @staticmethod
+    def _cap_chunks(
+        chunks: list[tuple[float, float, int]],
+    ) -> list[tuple[float, float, int]]:
+        """Merge smallest-neighbour pairs past _MAX_CHUNKS (duration-weighted)."""
+        chunks = list(chunks)
+        while len(chunks) > Encoder._MAX_CHUNKS:
+            sizes = [c[1] for c in chunks]
+            i = sizes.index(min(sizes))
+            # Merge the smallest chunk into its smaller neighbour.
+            if i == 0:
+                j = 0
+            elif i == len(chunks) - 1:
+                j = len(chunks) - 2
+            elif chunks[i - 1][1] <= chunks[i + 1][1]:
+                j = i - 1
+            else:
+                j = i
+            a_start, a_dur, a_rate = chunks[j]
+            _b_start, b_dur, b_rate = chunks[j + 1]
+            m_dur = a_dur + b_dur
+            m_rate = max(100_000, round((a_rate * a_dur + b_rate * b_dur) / m_dur / 1000.0) * 1000) if m_dur > 0 else a_rate
+            chunks[j : j + 2] = [(a_start, m_dur, m_rate)]
         return chunks
 
     @staticmethod
@@ -277,6 +327,7 @@ class Encoder:
         on_line: Callable[[str], None] | None = None,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
         fps: float | None = None,
+        is_vfr: bool = False,
     ) -> EncodedRendition:
         # One ffmpeg per chunk (identical codec/color/GOP params, only the
         # ceiling differs) + stream-copy concat. Every chunk starts with an
@@ -292,23 +343,22 @@ class Encoder:
             frame_dur = 1.0 / float(fps)
             total_span = sum(dur for _, dur, _ in chunks)
             quantized: list[tuple[float, float, int]] = []
-            acc = 0.0
-            for index, (start, duration, rate) in enumerate(chunks):
+            acc = chunks[0][0]
+            for index, (_, duration, rate) in enumerate(chunks):
                 if index < len(chunks) - 1:
                     q_dur = max(frame_dur, round(duration / frame_dur) * frame_dur)
-                    quantized.append((start, q_dur, rate))
+                    quantized.append((acc, q_dur, rate))
                     acc += q_dur
                 else:
-                    remainder = total_span - acc
+                    remainder = total_span - (acc - chunks[0][0])
                     if remainder < frame_dur and quantized:
                         prev_start, prev_dur, prev_rate = quantized.pop()
-                        acc -= prev_dur
                         merged_dur = prev_dur + remainder
                         merged_bits = prev_rate * prev_dur + rate * remainder
                         merged_rate = max(100_000, round(merged_bits / merged_dur / 1000.0) * 1000) if merged_dur > 0 else rate
                         quantized.append((prev_start, merged_dur, merged_rate))
                     else:
-                        quantized.append((start, max(frame_dur, remainder), rate))
+                        quantized.append((acc, max(frame_dur, remainder), rate))
             chunks = quantized
         seg_dir = output_dir / f".segments-{spec.codec}-{spec.width}x{spec.height}"
         shutil.rmtree(seg_dir, ignore_errors=True)
@@ -328,6 +378,9 @@ class Encoder:
                     start,
                     duration,
                     use_videotoolbox=use_videotoolbox,
+                    fps=fps,
+                    is_vfr=is_vfr,
+                    segment_index=index,
                 )
                 command[0] = self.ffmpeg_binary
                 self._run(
@@ -376,6 +429,7 @@ class Encoder:
         spec: VideoRenditionSpec,
         output_path: Path,
         duration_seconds: float,
+        start_seconds: float = 0.0,
         use_videotoolbox: bool = False,
         cancel: Callable[[], bool] | None = None,
         heartbeat: Callable[[], None] | None = None,
@@ -391,19 +445,14 @@ class Encoder:
             partial,
             spec,
             use_videotoolbox=use_videotoolbox,
-            # VMAF search samples run fast — but the preset must be valid
-            # for the codec: x264/x265 take names ("veryfast"), SVT-AV1
-            # takes numbers only (a name is a hard ffmpeg error, which
-            # failed every AV1 search outright). Preset 10 samples ~2x
-            # faster than the production 8 while staying close enough for
-            # search-curve purposes; finals still encode at default
-            # medium, which meets or exceeds sampled quality at the
-            # converged bitrate. VideoToolbox ignores preset entirely.
             preset=None
             if use_videotoolbox
             else ("10" if spec.codec == "av1" else "veryfast"),
         )
         command[0] = self.ffmpeg_binary
+        if start_seconds > 0:
+            input_index = command.index("-i")
+            command[input_index:input_index] = ["-ss", f"{start_seconds:.3f}"]
         output_index = command.index(str(partial))
         command[output_index:output_index] = ["-t", f"{duration_seconds:.3f}"]
         try:

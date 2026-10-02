@@ -765,6 +765,20 @@ class HafflixTop(App):
         m_line2 = Text()
         m_line2.append("ELAPSED ", style="#777777")
         m_line2.append(f"{ops.format_job_elapsed(job):<16}", style="white")
+        # A/V sync health for this job's asset (cached 60s in data layer).
+        try:
+            library_root = self.db_path.parent / "library"
+            sync = ops.fetch_sync_health(library_root, job.get("asset_id"))
+        except Exception:
+            sync = None
+        if sync is not None:
+            spread = float(sync.get("spread_seconds") or 0.0)
+            tracks = sync.get("tracks") or []
+            color = "#33D17A" if sync.get("passed") else "#FF5C5C"
+            m_line2.append(
+                f"SYNC ±{spread:.2f}s·{len(tracks)}trk",
+                style=color,
+            )
         if metrics.get("frame"):
             m_line2.append(f"FRAME #{metrics['frame']:,}", style="#888888")
         if isinstance(metrics.get("cleanup_mb"), (int, float)):

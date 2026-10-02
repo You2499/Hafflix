@@ -27,6 +27,15 @@ export type PlaybackSnapshot = {
   variantUri: string | null;
   droppedFrames: number | null;
   decodedFrames: number | null;
+  // ABR truth (hls.js only; null on native). Surfaced in Stats for Nerds
+  // so panel Throughput (TTFB-excluded goodput) is never confused with
+  // the EWMA estimate ABR actually uses.
+  bandwidthEstimate: number | null;
+  ttfbEstimate: number | null;
+  autoLevelCapping: number | null;
+  maxAutoLevel: number | null;
+  lastFragAgeMs: number | null;
+  fpsDropNoted: boolean | null;
 };
 
 export type PlaybackHandle = {

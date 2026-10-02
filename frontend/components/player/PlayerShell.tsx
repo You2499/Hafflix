@@ -102,7 +102,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     index: number;
   } | null>(null);
   // Pending manual pick: spinner in the menu until a LEVEL_SWITCHED lands
-  // or 10s pass (deep buffer can legitimately delay the commit). Without
+  // or 30s pass (native advisory + deep buffer can legitimately delay the
+  // commit; hls.js manual path now jumps immediately with a spin). Without
   // this, slow-but-working switches read as dead clicks.
   const [pendingLevel, setPendingLevel] = useState<{
     family: MediaFamily;
@@ -118,7 +119,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     pendingTimerRef.current = window.setTimeout(() => {
       setPendingLevel(null);
       pendingTimerRef.current = null;
-    }, 10_000);
+    }, 30_000);
     return () => {
       if (pendingTimerRef.current) {
         window.clearTimeout(pendingTimerRef.current);
@@ -341,8 +342,15 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     const onWaiting = () => {
       // iPad native HLS fires spurious 'waiting' on seeks even with a
       // healthy buffer — only pin the stall UI when truly starved.
+      // Never fight an active seek: play() during a seek-stall diverges
+      // audio/video priming (seek race). Stall UI still shows; autoplay
+      // retry waits for seeked/canplay.
       try {
         if (!video.paused && video.readyState >= 3) return;
+        if (video.seeking) {
+          setIsStalled(true);
+          return;
+        }
       } catch {
         // fall through — assume genuine stall if state is unreadable
       }
@@ -354,8 +362,20 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       persist(true);
       telemetry("pause");
     };
-    const onSeeking = () => telemetry("seeking");
-    const onSeeked = () => persist(true);
+    // Seek grace for the bandwidth watcher: post-seek video.buffered is
+    // 2+ ranges (pre-seek tail + post-seek head) and single-range readers
+    // report 0 until the new head attaches. Without a grace window the
+    // watcher fires an emergency family teardown mid-seek — the worst
+    // moment. Tracked here so bandwidthTick can stand down.
+    const lastSeekAtRef: { current: number } = { current: 0 };
+    const onSeekingGrace = () => {
+      lastSeekAtRef.current = Date.now();
+      telemetry("seeking");
+    };
+    const onSeekedGrace = () => {
+      lastSeekAtRef.current = Date.now();
+      persist(true);
+    };
     const onEnded = () => {
       setIsPlaying(false);
       persist(true);
@@ -406,8 +426,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("play", onPlay);
     video.addEventListener("pause", onPause);
-    video.addEventListener("seeking", onSeeking);
-    video.addEventListener("seeked", onSeeked);
+    video.addEventListener("seeking", onSeekingGrace);
+    video.addEventListener("seeked", onSeekedGrace);
     video.addEventListener("ended", onEnded);
     video.addEventListener("volumechange", onVolumeChange);
     const onPlaybackFatal = () => {
@@ -569,6 +589,24 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       const snap = handle?.getSnapshot() ?? null;
       // Manual quality lock: the viewer chose; never second-guess.
       if (!current || video.paused || (snap && !snap.autoEnabled)) {
+        trendRef.current = [];
+        upConfirmRef.current = { count: 0, at: 0 };
+        return;
+      }
+      // Seek grace: post-seek buffered is multi-range and single-range
+      // readers report 0 until the new head attaches. Never tear down
+      // the engine in the 3s after any seeking/seeked event, and never
+      // while the element reports seeking (native seek stalls report
+      // waiting with healthy buffer — autoplay below also stands down).
+      try {
+        if (video.seeking) {
+          trendRef.current = [];
+          return;
+        }
+      } catch {
+        // ignore — fall through to time-based grace
+      }
+      if (Date.now() - lastSeekAtRef.current < 3000) {
         trendRef.current = [];
         upConfirmRef.current = { count: 0, at: 0 };
         return;
@@ -879,8 +917,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("stalled", onWaiting);
       video.removeEventListener("pause", onPause);
-      video.removeEventListener("seeking", onSeeking);
-      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("seeking", onSeekingGrace);
+      video.removeEventListener("seeked", onSeekedGrace);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("volumechange", onVolumeChange);
       video.removeEventListener("canplay", onMediaReady);
@@ -998,6 +1036,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   // strips foreign-codec levels after MANIFEST_PARSED (combined-master
   // fallback) — so the same number can mean different rungs, or clamp to
   // a wrong one. Resolve the menu row to the live engine position by
+  // width first (widths are exact: 1280/1920/3840; non-16:9 heights like
+  // 692/800/956/1040 drift between ladder and element readings), then
   // height, then bitrate, always bounds-clamped. Component-level so both
   // the click handler and the attach-window flush share it.
   const resolveEngineIndex = (
@@ -1018,10 +1058,18 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       const menuLevel = (familyLevels[family] ?? []).find((l) => l.index === menuIndex);
       const engineLevels = handle?.getLevels() ?? [];
       if (!menuLevel || engineLevels.length === 0) return clampToEngine(menuIndex);
-      const byHeight = engineLevels.filter((l) => l.height === menuLevel.height);
+      // Width-anchored first: menu widths are ladder-exact, heights vary
+      // with crop (692 vs 720-class, 1040 vs 1080-class).
+      let candidates = engineLevels;
+      if (menuLevel.width != null) {
+        const byWidth = engineLevels.filter((l) => l.width === menuLevel.width);
+        if (byWidth.length > 0) candidates = byWidth;
+      }
+      const byHeight = candidates.filter((l) => l.height === menuLevel.height);
+      if (byHeight.length > 0) candidates = byHeight;
       const exact =
-        byHeight.find((l) => menuLevel.bitrate != null && l.bitrate === menuLevel.bitrate) ??
-        byHeight[0];
+        candidates.find((l) => menuLevel.bitrate != null && l.bitrate === menuLevel.bitrate) ??
+        candidates[0];
       if (exact) {
         const position = engineLevels.indexOf(exact);
         if (position >= 0) return position;
@@ -1035,12 +1083,39 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   const handleSelectQualityLevel = (targetFamily: MediaFamily, levelIndex: number) => {
     const video = videoRef.current;
     if (!video) return;
+    // Same-rung no-op: setting nextLevel to the active rung fires no
+    // LEVEL_SWITCHED, so UI would spin-till-timeout for zero change.
+    // Detect via live handle and clear pending fast instead.
+    try {
+      if (targetFamily === family) {
+        const live = getPlaybackHandle(video);
+        const engIdx = live ? resolveEngineIndex(live, targetFamily, levelIndex) : levelIndex;
+        const cur = live?.getQualityLevel?.() ?? -2;
+        const snap = live?.getSnapshot?.() ?? null;
+        const active = snap ? (snap.currentLevel >= 0 ? snap.currentLevel : snap.loadLevel) : cur;
+        if (live && snap && !snap.autoEnabled && active === engIdx) {
+          setLockedQuality({ family: targetFamily, index: levelIndex });
+          setPendingLevel(null);
+          return;
+        }
+        if (live && snap?.autoEnabled && active === engIdx) {
+          // Already on this rung in Auto — pin it as a lock so checkmark
+          // shows honestly, engine commits instantly (no-op in adapter).
+          setLockedQuality({ family: targetFamily, index: levelIndex });
+          setPendingLevel({ family: targetFamily, index: levelIndex });
+          live.setQualityLevel(engIdx);
+          return;
+        }
+      }
+    } catch {
+      // fall through to normal path
+    }
     setLockedQuality({ family: targetFamily, index: levelIndex });
     setPendingLevel({ family: targetFamily, index: levelIndex });
     if (targetFamily === family) {
       // Same attachment: pin the rung through the engine-agnostic handle
       // so manual locks work on BOTH hls.js (Chrome/Firefox) and native
-      // HLS (Safari).
+      // HLS (Safari). Adapter jumps immediately (currentLevel) with spin.
       const handle = getPlaybackHandle(video);
       if (handle) {
         handle.setQualityLevel(resolveEngineIndex(handle, targetFamily, levelIndex));
@@ -1049,16 +1124,30 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       // No engine yet (attach window): queue the intent for the hls-levels
       // arrival instead of dropping it silently.
       pendingIntentRef.current = { family: targetFamily, index: levelIndex };
-      // Fallback for the brief window before the handle is installed.
+      // Fallback for the brief window before the handle is installed:
+      // resolve against raw _hls levels length when available, and arm
+      // both next + current for an instant jump (not queued next-only).
       const hls = (video as unknown as { _hls?: {
         currentLevel: number;
         nextLevel: number;
         loadLevel: number;
         nextAutoLevel: number;
         autoLevelEnabled: boolean;
+        levels?: Array<unknown>;
       } })._hls;
       if (!hls) return;
-      hls.nextLevel = levelIndex;
+      const count = Array.isArray(hls.levels) ? hls.levels.length : 0;
+      const clamped = count > 0 ? Math.max(0, Math.min(levelIndex, count - 1)) : Math.max(0, levelIndex);
+      try {
+        hls.nextLevel = clamped;
+      } catch {
+        // ignore
+      }
+      try {
+        hls.currentLevel = clamped;
+      } catch {
+        // ignore — nextLevel above still queues the switch
+      }
       return;
     }
     // Cross-family rung (e.g. 720p, which only exists on H.264): re-attach

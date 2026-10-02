@@ -6,8 +6,15 @@ import { Check, Copy, Film, Info, Play, Sparkles, Trash2, X } from "lucide-react
 import { QualityBadges } from "../library/QualityBadges";
 import type { LibraryAsset } from "@/types/v3";
 import { formatDuration } from "@/lib/formatters";
+import { apiFetch } from "@/lib/api-client";
 import { ConfirmationModal } from "./ConfirmationModal";
 import { SkeletonTable } from "@/components/primitives/Skeleton";
+
+interface SyncHealth {
+  tracks: Array<{ rendition_id: string; kind: string; duration_seconds: number }>;
+  spread_seconds: number;
+  passed: boolean;
+}
 
 interface LibraryManagerProps {
   library: LibraryAsset[];
@@ -27,6 +34,27 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [linkReachable, setLinkReachable] = useState<Record<string, boolean>>({});
+  // A/V sync health per title (sample-exact spread across packaged tracks).
+  // Fetched once per library change — never polled — with the backend's
+  // mtime-keyed cache making repeat visits cheap.
+  const [syncHealth, setSyncHealth] = useState<Record<string, SyncHealth> | null>(null);
+  useEffect(() => {
+    if (library.length === 0) {
+      setSyncHealth(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<Record<string, SyncHealth>>("/api/v3/library/sync-health", {}, 1, 200)
+      .then((data) => {
+        if (!cancelled) setSyncHealth(data);
+      })
+      .catch(() => {
+        if (!cancelled) setSyncHealth({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [library]);
 
   const copyText = (url: string) => {
     navigator.clipboard.writeText(url).then(() => {
@@ -136,6 +164,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 <th className="px-4 font-medium">Title</th>
                 <th className="px-4 font-medium">Duration</th>
                 <th className="px-4 font-medium">Quality</th>
+                <th className="px-4 font-medium">A/V Sync</th>
                 <th className="px-4 font-medium">Spotlight</th>
                 <th className="px-4 text-right font-medium">Actions</th>
               </tr>
@@ -166,6 +195,34 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                   </td>
                   <td className="px-4">
                     <QualityBadges quality={asset.quality} />
+                  </td>
+                  <td className="px-4">
+                    {(() => {
+                      const health = syncHealth?.[asset.id];
+                      if (!health || health.tracks.length < 2) {
+                        return (
+                          <span className="font-sans text-xs text-[#555555]">
+                            {syncHealth === null ? "…" : "n/a"}
+                          </span>
+                        );
+                      }
+                      const ok = health.passed;
+                      // Zero tolerance: passed means spread <= 0.05s (one frame).
+                      // No amber middle band — anything above fails loudly and
+                      // blocks publish; the pipeline auto-heals or raises.
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-sans text-[11px] font-semibold ${
+                            ok
+                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                              : "border-red-500/40 bg-red-500/10 text-red-300"
+                          }`}
+                        >
+                          <span>{`±${health.spread_seconds.toFixed(2)}s`}</span>
+                          <span className="font-normal opacity-70">{`${health.tracks.length} trk`}</span>
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-4">
                     {asset.isSpotlight ? (

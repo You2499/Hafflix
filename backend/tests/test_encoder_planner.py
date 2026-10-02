@@ -187,12 +187,23 @@ def test_video_command_derives_gop_from_source_fps() -> None:
     film = build_video_command(Path("in.mov"), Path("out.mp4"), spec, fps=23.976)
     legacy = build_video_command(Path("in.mov"), Path("out.mp4"), spec)
 
+    # 2s GOP density + forced 6s wall-clock keys: 30fps -> 60/30, 23.976 -> 48/24.
     assert modern[modern.index("-g") + 1] == "60"
     assert modern[modern.index("-keyint_min") + 1] == "30"
     assert film[film.index("-g") + 1] == "48"
     assert film[film.index("-keyint_min") + 1] == "24"
     assert legacy[legacy.index("-g") + 1] == "48"
     assert legacy[legacy.index("-keyint_min") + 1] == "24"
+    # CFR + timestamp normalization rides every encode; 6s keys on grid.
+    assert "-fps_mode" in film and "cfr" in film
+    assert "-fps_mode" in film
+    assert "-start_at_zero" in film
+    assert "-force_key_frames" in film and "gte(t,n_forced*6)" in " ".join(film)
+    # CFR bypass: fps filter only normalizes VFR/unknown rates (VT-safe).
+    # CFR film sources ride -fps_mode + timebase pin without the filter.
+    assert "fps=" not in " ".join(film)
+    vfr_film = build_video_command(Path("in.mov"), Path("out.mp4"), spec, fps=23.976, is_vfr=True)
+    assert "fps=" in " ".join(vfr_film)
 
 
 def test_bitrate_ceiling_scales_with_fps_and_complexity() -> None:
@@ -219,3 +230,19 @@ def test_bitrate_ceiling_scales_with_fps_and_complexity() -> None:
 
     assert _max_bitrate(854, 480, "h264", 120.0, 1.0) <= 16_000_000
     assert _max_bitrate(854, 480, "h264", 24.0, 0.0) >= 350_000
+
+
+def test_segment_command_places_duration_before_output_and_drops_probe_tax() -> None:
+    # Regression: a stale output_index once planted -t AFTER the output
+    # path (ffmpeg ignores it) so every chunk encoded the whole movie.
+    from app.encode.ffmpeg import build_video_segment_command
+    plan = build_plan(_source(), ("h264",))
+    spec = plan.video_renditions[-1]
+    cmd = build_video_segment_command(Path("in.mov"), Path("out.mp4"), spec, 12.0, 26.0, fps=23.976)
+    assert "-probesize" not in cmd and "-analyzeduration" not in cmd
+    ti = cmd.index("-t")
+    oi = cmd.index(str(Path("out.mp4")))
+    assert 0 < ti < oi, f"-t must precede output: {cmd}"
+    assert cmd[ti + 1].startswith("26.")
+    ssi = cmd.index("-ss")
+    assert ssi < cmd.index("-i"), "chunk seek must be input seeking (fast)"

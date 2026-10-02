@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -88,21 +90,27 @@ class WorkerRuntime:
                 # boundaries inside run_job; checkpoints stand, the
                 # supervisor respawns fresh, the job resumes.
                 if code_fingerprint() != baseline:
+                    if event.is_set():
+                        return
                     print(
-                        "Cinema v3 worker detected code changes; exiting "
-                        "for supervisor respawn with fresh code.",
+                        "Cinema v3 worker detected code changes; respawning "
+                        "process with fresh code...",
                         flush=True,
                     )
+                    _respawn_self()
                     return
                 result = self.run_once(code_baseline=baseline)
                 if result.claimed is None:
                     event.wait(self.poll_interval_seconds)
             except StaleCodeRestart:
+                if event.is_set():
+                    return
                 print(
-                    "Cinema v3 worker detected code changes mid-job; exiting "
-                    "for supervisor respawn with fresh code.",
+                    "Cinema v3 worker detected code changes mid-job; respawning "
+                    "process with fresh code...",
                     flush=True,
                 )
+                _respawn_self()
                 return
             except Exception as exc:
                 print(
@@ -112,6 +120,23 @@ class WorkerRuntime:
                 )
                 traceback.print_exc(file=sys.stderr)
                 event.wait(self.poll_interval_seconds)
+
+
+def _respawn_self() -> None:
+    backend_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    args = [sys.executable, "-m", "app.worker.cli"]
+    for arg in sys.argv[1:]:
+        if not arg.endswith("cli.py"):
+            args.append(arg)
+    env = dict(os.environ)
+    pp = env.get("PYTHONPATH", "")
+    if backend_root not in pp.split(os.pathsep):
+        env["PYTHONPATH"] = f"{backend_root}:{pp}" if pp else backend_root
+    try:
+        os.execve(sys.executable, args, env)
+    except Exception as exc:
+        print(f"Cinema v3 worker failed to re-exec: {exc}, exiting", flush=True)
+        sys.exit(0)
 
 
 def _code_rev() -> str:

@@ -38,7 +38,7 @@ def _ffmpeg_detect_scenes(
     """Fast hardware-accelerated scene cut detection using FFmpeg with live progress streaming."""
     scene_threshold = max(0.15, min(0.60, threshold / 100.0))
 
-    # Try hardware-accelerated pass first, fall back to software decode if needed
+    # Hardware decode first, fallback to software decode if needed
     for hwaccel_flag in (["-hwaccel", "videotoolbox"], []):
         cmd = [
             ffmpeg_binary,
@@ -72,6 +72,12 @@ def _ffmpeg_detect_scenes(
         pts_pattern = re.compile(r"pts_time:([\d\.]+)")
         prog_pattern = re.compile(r"(?:fps=\s*([\d\.]+)\s+)?.*time=([\d:\.]+).*speed=\s*([\d\.]+x)")
         last_prog_report = 0.0
+        # Watchdog: a hung decode (proven on 10-bit HEVC + videotoolbox)
+        # burns CPU with zero stderr output. No output for 90s = dead:
+        # kill it and try the next decode path instead of wedging forever
+        # (which froze TUI + admin at 18% with an expired lease).
+        last_output_at = time.monotonic()
+        STALL_TIMEOUT_S = 90.0
 
         def _parse_time(t_str: str) -> float:
             try:
@@ -86,47 +92,74 @@ def _ffmpeg_detect_scenes(
 
         try:
             assert proc.stderr is not None
-            for line in proc.stderr:
-                if cancel and cancel():
-                    proc.kill()
-                    proc.wait()
-                    raise InterruptedError("Scene detection cancelled by user")
+            stalled = False
+            # Watchdog thread: `for line in proc.stderr` blocks forever on a
+            # hung decode. Kill the child after 90s of silence so we fall
+            # through to the next decode path instead of wedging the worker
+            # (frozen UIs + expired lease).
+            import threading as _th
 
-                if "pts_time:" in line:
-                    m = pts_pattern.search(line)
-                    if m:
-                        t = float(m.group(1))
-                        if 0.0 < t < duration:
-                            if not cuts or (t - cuts[-1]) >= min_scene_len_seconds:
-                                cuts.append(t)
-                                if on_log:
-                                    on_log(
-                                        f"Scene cut detected at {t:.2f}s (scene {len(cuts)})",
-                                        "INFO",
-                                    )
+            stop_watch = _th.Event()
 
-                elif "speed=" in line:
-                    if heartbeat:
-                        heartbeat()
-                    now = time.monotonic()
-                    if on_progress and (now - last_prog_report >= 2.5):
-                        last_prog_report = now
-                        m = prog_pattern.search(line)
+            def _watchdog() -> None:
+                while not stop_watch.wait(timeout=5.0):
+                    try:
+                        if proc.poll() is not None:
+                            return
+                    except Exception:
+                        return
+                    if time.monotonic() - last_output_at > STALL_TIMEOUT_S:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                        return
+
+            _watch_thread = _th.Thread(target=_watchdog, daemon=True)
+            _watch_thread.start()
+            try:
+                for line in proc.stderr:
+                    if cancel and cancel():
+                        proc.kill()
+                        proc.wait()
+                        raise InterruptedError("Scene detection cancelled by user")
+                    last_output_at = time.monotonic()
+                    if "pts_time:" in line:
+                        m = pts_pattern.search(line)
                         if m:
-                            fps_val = float(m.group(1)) if m.group(1) else None
-                            time_val = m.group(2)
-                            speed_val = m.group(3)
-                            cur_sec = _parse_time(time_val)
-                            pct = round((cur_sec / duration) * 100.0, 1) if duration > 0 else 0.0
-                            payload: dict[str, Any] = {
-                                "time": time_val,
-                                "speed": speed_val,
-                                "stage": "SCENES",
-                                "percent": min(100.0, max(0.0, pct)),
-                            }
-                            if fps_val is not None:
-                                payload["fps"] = fps_val
-                            on_progress(payload)
+                            t = float(m.group(1))
+                            if 0.0 < t < duration:
+                                if not cuts or (t - cuts[-1]) >= min_scene_len_seconds:
+                                    cuts.append(t)
+                                    if on_log:
+                                        on_log(
+                                            f"Scene cut detected at {t:.2f}s (scene {len(cuts)})",
+                                            "INFO",
+                                        )
+                    elif "speed=" in line:
+                        if heartbeat:
+                            heartbeat()
+                        now = time.monotonic()
+                        if on_progress and (now - last_prog_report >= 2.5):
+                            last_prog_report = now
+                            m = prog_pattern.search(line)
+                            if m:
+                                fps_val = float(m.group(1)) if m.group(1) else None
+                                time_val = m.group(2)
+                                speed_val = m.group(3)
+                                cur_sec = _parse_time(time_val)
+                                pct = round((cur_sec / duration) * 100.0, 1) if duration > 0 else 0.0
+                                payload: dict[str, Any] = {
+                                    "time": time_val,
+                                    "speed": speed_val,
+                                    "stage": "SCENES",
+                                    "percent": min(100.0, max(0.0, pct)),
+                                }
+                                if fps_val is not None:
+                                    payload["fps"] = fps_val
+                                on_progress(payload)
+            finally:
+                stop_watch.set()
 
             proc.wait()
             if proc.returncode == 0:
@@ -199,7 +232,30 @@ def detect_scenes(
         except InterruptedError as exc:
             raise SceneAnalysisError(str(exc)) from exc
 
-    # 2. Resilient fallback to PySceneDetect
+    # 2. Resilient fallback to PySceneDetect (slow on 4K — heartbeat ticker
+    # keeps the worker lease alive and emits periodic log lines so TUI/admin
+    # show life instead of freezing; the ffmpeg path above handles the common
+    # case in minutes and reports real percent).
+    import threading as _fb_th
+
+    _fb_stop = _fb_th.Event()
+
+    def _fb_ticker() -> None:
+        _n = 0
+        while not _fb_stop.wait(timeout=30.0):
+            _n += 1
+            if heartbeat:
+                try:
+                    heartbeat()
+                except Exception:
+                    pass
+            if on_log:
+                try:
+                    on_log(f"Fallback scene detector still running ({_n * 30}s)…", "DEBUG")
+                except Exception:
+                    pass
+
+    _fb_ticker_thread = _fb_th.Thread(target=_fb_ticker, daemon=True)
     try:
         video = open_video(str(source))
         manager = SceneManager()
@@ -209,6 +265,9 @@ def detect_scenes(
         manager.add_detector(
             ContentDetector(threshold=threshold, min_scene_len=min_scene_len_frames)
         )
+        if on_progress and duration > 0:
+            on_progress({"stage": "SCENES", "percent": 0.0, "note": "fallback detector"})
+        _fb_ticker_thread.start()
         manager.detect_scenes(video=video, show_progress=False)
         scene_list = manager.get_scene_list()
         detected_duration = (
@@ -218,8 +277,12 @@ def detect_scenes(
         )
         if duration <= 0:
             duration = detected_duration
+        if on_progress and duration > 0:
+            on_progress({"stage": "SCENES", "percent": 100.0})
     except Exception as exc:
         raise SceneAnalysisError(f"scene detection failed: {exc}") from exc
+    finally:
+        _fb_stop.set()
 
     if duration <= 0:
         raise SceneAnalysisError("source duration is not positive")

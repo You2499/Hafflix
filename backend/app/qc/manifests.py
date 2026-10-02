@@ -326,4 +326,15 @@ def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
                 f"{prev_uri} bandwidth {prev_peak}: ladder must strictly increase"
             )
             break
+    # Timeline alignment gate: ZERO TOLERANCE (one-frame epsilon 0.05s).
+    # Any measured A/V spread above auto-heals tails or blocks publish.
+    # No amber, no warnings-shipped — fixed or failed.
+    try:
+        from app.package.alignment import validate_timeline_alignment
+
+        aligned, alignment_failures = validate_timeline_alignment(path.parent / "package")
+        if not aligned:
+            errors.extend(alignment_failures)
+    except Exception as exc:
+        errors.append(f"timeline alignment check errored: {exc}")
     return not errors, tuple(dict.fromkeys(errors))

@@ -209,3 +209,57 @@ def set_spotlight(payload: SpotlightPayload) -> SpotlightStatus:
             return SpotlightStatus(asset_id=None, title=None, is_manual=False)
         storage.set_spotlight_asset_id(asset.id)
         return SpotlightStatus(asset_id=asset.id, title=asset.title, is_manual=True)
+
+
+_sync_health_cache: dict[str, tuple[float, float, dict]] = {}
+_SYNC_HEALTH_TTL_S = 60.0
+
+
+def _package_stamp(package_dir) -> float:
+    """Playlist-mtime stamp: in-place tail trims rewrite playlists + segments
+    without bumping dir mtime on POSIX, so dir-mtime keys serve stale
+    passed/failed forever. TUI already keys on playlist mtimes — copy it."""
+    try:
+        mtimes = [p.stat().st_mtime for p in package_dir.glob("*/playlist.m3u8")]
+        return max(mtimes) if mtimes else 0.0
+    except OSError:
+        return 0.0
+
+
+@router.get("/sync-health", response_model=dict[str, dict])
+def sync_health() -> dict[str, dict]:
+    """Per-title A/V timeline sync for the admin library + TUI.
+
+    Measures published package trees sample-exact (header reads only —
+    seconds per title, not minutes). Results cached per asset keyed by
+    playlist mtimes + 60s TTL, so polling this endpoint is cheap and
+    in-place repairs never serve stale.
+    """
+    import time
+
+    from app.package.alignment import summarize_package
+
+    storage = LibraryStorage(settings.library_root)
+    result: dict[str, dict] = {}
+    now = time.monotonic()
+    with SessionLocal() as session:
+        assets = session.scalars(select(Asset).where(Asset.state == "READY")).all()
+        for asset in assets:
+            version_dirs = sorted(
+                (storage.library_root / "assets" / asset.id / "versions").glob(
+                    "*/published/package"
+                )
+            )
+            if not version_dirs:
+                result[asset.id] = {"tracks": [], "spread_seconds": 0.0, "passed": False}
+                continue
+            package_dir = version_dirs[-1]
+            stamp = _package_stamp(package_dir)
+            cached = _sync_health_cache.get(asset.id)
+            if cached is not None and cached[0] == stamp and (now - cached[1]) < _SYNC_HEALTH_TTL_S:
+                result[asset.id] = cached[2]
+                continue
+            summary = summarize_package(package_dir)
+            _sync_health_cache[asset.id] = (stamp, now, summary)
+            result[asset.id] = summary
+    return result

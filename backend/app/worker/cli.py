@@ -3,6 +3,11 @@ from __future__ import annotations
 import argparse
 import os
 import socket
+import sys
+
+_backend_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _backend_root not in sys.path:
+    sys.path.insert(0, _backend_root)
 
 from app.worker.pipeline import OfflinePipeline
 from app.worker.runtime import WorkerRuntime
@@ -68,7 +73,11 @@ def main() -> None:
 
         signal.signal(signal.SIGINT, _handle_signal)
         signal.signal(signal.SIGTERM, _handle_signal)
-        runtime.run_forever(stop_event=stop_event)
+        while not stop_event.is_set():
+            runtime.run_forever(stop_event=stop_event)
+            if not stop_event.is_set():
+                import time
+                time.sleep(1)
 
 
 if __name__ == "__main__":

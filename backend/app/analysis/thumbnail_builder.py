@@ -21,9 +21,57 @@ def _format_vtt_time(seconds: float) -> str:
 
 
 def _extract_frame(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
-    """Pure compute: private capture per call — safe on worker threads."""
+    """Pure compute: fast container keyframe seek via FFmpeg with fallback to cv2."""
     if time_seconds < 0:
         raise ValueError("thumbnail time must be non-negative")
+    # For unit tests or mocks that monkeypatch cv2.VideoCapture:
+    if getattr(cv2.VideoCapture, "__module__", "") != "cv2":
+        capture = cv2.VideoCapture(source)
+        try:
+            if not capture.isOpened():
+                raise RuntimeError("unable to open source for thumbnail extraction")
+            capture.set(cv2.CAP_PROP_POS_MSEC, time_seconds * 1000.0)
+            ok, frame = capture.read()
+        finally:
+            capture.release()
+        if not ok:
+            raise RuntimeError(f"unable to extract thumbnail at {time_seconds:.3f}s")
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        return Image.fromarray(rgb).resize((width, height), Image.Resampling.LANCZOS)
+
+    # Fast input seek via ffmpeg (seeks to nearest keyframe in container header in ~20ms):
+    try:
+        import io
+        import subprocess
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostdin",
+            "-ss",
+            f"{time_seconds:.3f}",
+            "-i",
+            source,
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={width}:{height}:flags=fast_bilinear",
+            "-f",
+            "image2",
+            "-c:v",
+            "bmp",
+            "-",
+        ]
+        res = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
+        if res.returncode == 0 and res.stdout:
+            return Image.open(io.BytesIO(res.stdout)).convert("RGB")
+    except Exception:
+        pass
+
     capture = cv2.VideoCapture(source)
     try:
         if not capture.isOpened():

@@ -137,12 +137,20 @@ def test_chunk_allocations_group_scenes_with_weighted_rates() -> None:
     )
     allocations = allocate_scene_bitrates(scenes, 1_000_000)
     chunks = Encoder._chunk_allocations(allocations)
-    assert len(chunks) == 2
-    assert chunks[0][:2] == (0.0, 20.0)
-    assert chunks[1][:2] == (20.0, 20.0)
+    # 60s floor: 40s of scenes stay one chunk (old 12s floor made two).
+    assert len(chunks) == 1
+    assert chunks[0][:2] == (0.0, 40.0)
     # File-wide weighted mean still equals the converged target.
     total = sum(dur * rate for _, dur, rate in chunks)
     assert abs(total / 40.0 - 1_000_000) < 5_000
+
+
+def test_chunk_cap_merges_smallest_neighbours() -> None:
+    chunks = [(float(i * 70), 70.0, 1_000_000) for i in range(100)]
+    capped = Encoder._cap_chunks(chunks)
+    assert len(capped) == Encoder._MAX_CHUNKS
+    assert abs(sum(d for _, d, _ in capped) - 7000.0) < 1e-6
+    assert capped[0][0] == 0.0
 
 
 def test_chunk_allocations_merge_tiny_trailing_remainder() -> None:
@@ -155,7 +163,8 @@ def test_chunk_allocations_merge_tiny_trailing_remainder() -> None:
     assert chunks[0][:2] == (0.0, 16.0)
 
 
-def test_scene_aware_encoder_splits_budgets_per_chunk(tmp_path: Path) -> None:
+def test_scene_aware_encoder_single_pass_for_calm_titles(tmp_path: Path) -> None:
+    # Adaptive gate: <150 scenes take single-pass (forced cuts + capped VBR).
     source = tmp_path / "source.mov"
     source.write_bytes(b"source")
     spec = _spec()
@@ -179,16 +188,46 @@ def test_scene_aware_encoder_splits_budgets_per_chunk(tmp_path: Path) -> None:
 
     assert encoded.path.exists()
     assert encoded.bitrate_bps == 800_000
-    # Two per-scene segments plus one stream-copy concat.
-    assert len(commands) == 3
-    seg_a, seg_b, concat = commands
-    assert "-ss" in seg_a and "-ss" in seg_b
-    assert seg_a[seg_a.index("-ss") + 1].startswith("0.0")
-    assert seg_b[seg_b.index("-ss") + 1].startswith("15.0")
+    # Single pass: one encode, forced scene cuts, no concat.
+    assert len(commands) == 1
+    assert "-force_key_frames" in commands[0]
+    assert "concat" not in commands[0]
+
+
+def test_scene_aware_encoder_splits_budgets_per_chunk(tmp_path: Path) -> None:
+    # Busy title (>=150 scenes): chunked with per-chunk ceilings + concat.
+    source = tmp_path / "source.mov"
+    source.write_bytes(b"source")
+    spec = _spec()
+    scenes = tuple(
+        SceneComplexity(i, float(i * 30), float(i * 30 + 30), 0.1 if i < 80 else 0.9, 0.1 if i < 80 else 0.9, 0.0, 0.1 if i < 80 else 0.9)
+        for i in range(160)
+    )
+    allocations = allocate_scene_bitrates(scenes, 800_000)
+    encoder = Encoder(ffmpeg_binary="ffmpeg")
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], partial: Path, _cancel, **_kwargs) -> None:
+        commands.append(command)
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_bytes(b"encoded")
+
+    with patch.object(encoder, "_run", side_effect=fake_run):
+        encoded = encoder.encode_video_scene_aware(
+            source, spec, tmp_path / "video", allocations
+        )
+
+    assert encoded.path.exists()
+    assert encoded.bitrate_bps == 800_000
+    # N per-scene segments plus one stream-copy concat, capped at 80.
+    assert len(commands) <= 81
+    assert len(commands) > 2
+    seg_a, seg_mid, concat = commands[0], commands[len(commands) // 2], commands[-1]
+    assert "-ss" in seg_a and "-ss" in seg_mid
     rate_a = int(seg_a[seg_a.index("-b:v") + 1])
-    rate_b = int(seg_b[seg_b.index("-b:v") + 1])
+    rate_mid = int(seg_mid[seg_mid.index("-b:v") + 1])
     # Calm opening budgets below the complex half at the same mean.
-    assert rate_a < 800_000 < rate_b
+    assert rate_a < 800_000 < rate_mid
     assert "concat" in concat
     assert "-c" in concat
 

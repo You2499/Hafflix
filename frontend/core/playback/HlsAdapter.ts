@@ -233,7 +233,7 @@ function attachHlsJs(
     abrEwmaDefaultEstimate: isLocalOrigin() ? 50_000_000 : 8_000_000,
     abrEwmaDefaultEstimateMax: 200_000_000,
     abrEwmaFastVoD: 4,
-    abrEwmaSlowVoD: 12,
+    abrEwmaSlowVoD: 8,
     abrBandWidthFactor: 0.85,
     // Conservative upgrades: only step up with real headroom (>1.4x required).
     abrBandWidthUpFactor: 0.70,
@@ -242,12 +242,13 @@ function attachHlsJs(
     // Disable prefetching during startup to eliminate in-flight fragment aborts
     startFragPrefetch: false,
     backBufferLength: 20,
-    maxBufferLength: 20,
-    // Remote tunnels ride out uplink jitter on a deeper ceiling: the extra
-    // headroom lets the forward buffer outlast bufferbloat stalls instead
-    // of starving into retry storms. Localhost keeps the lean values.
-    maxMaxBufferLength: isLocalOrigin() ? 40 : 80,
-    maxBufferSize: (isLocalOrigin() ? 60 : 120) * 1024 * 1024,
+    maxBufferLength: 14,
+    // Approved 2026-10: save less so ABR keeps re-evaluating. 80s remote
+    // banked a minute of low rung then parked (no loads = no new bandwidth
+    // samples = nextAutoLevel frozen at rung 0 forever). 32s ceiling keeps
+    // ~5 fragments in flight rotation and forces a decision every ~15-20s.
+    maxMaxBufferLength: isLocalOrigin() ? 30 : 32,
+    maxBufferSize: (isLocalOrigin() ? 60 : 80) * 1024 * 1024,
     maxBufferHole: 0.5,
     // Append watchdog: a SourceBuffer stuck `updating` without updateend
     // parks the stream in PARSING forever (FRAG_BUFFERED never fires and no
@@ -262,6 +263,9 @@ function attachHlsJs(
   let lastLevel = -1;
   let fragmentsBufferedCount = 0;
   let pendingManualLevel: number | null = null;
+  let lastFragBufferedAt = 0;
+  let fpsDropNoted = false;
+  let fpsDropAt = 0;
   const engineLabel = family ? `HLS.js ABR · ${family}` : "HLS.js ABR";
 
   const forwardBuffer = (): number => {
@@ -308,12 +312,26 @@ function attachHlsJs(
         pendingManualLevel = index;
         const maxLevel = (hls.levels && hls.levels.length > 0) ? hls.levels.length - 1 : index;
         const clamped = Math.max(0, Math.min(index, maxLevel));
-        // Next-fragment switch ONLY. Setting currentLevel as well fires
-        // hls.js immediateLevelSwitch(): abort + flushMainBuffer(0, ∞),
-        // discarding up to 40s/60MB of buffer and refetching over whatever
-        // link is slowest — on a tunnel that stall reads as a frozen tab,
-        // and repeated clicks compound it with engine teardowns.
-        hls.nextLevel = clamped;
+        // Approved UX (2026-10): manual picks jump NOW with a brief spin,
+        // never silently queue behind 30s of buffer. currentLevel fires
+        // immediateLevelSwitch (abort + flush + refetch at new rung).
+        // Same-rung picks are no-ops (no LEVEL_SWITCHED will fire).
+        try {
+          const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
+          if (cur === clamped) return;
+        } catch {
+          // fall through to switch attempt
+        }
+        try {
+          hls.nextLevel = clamped;
+        } catch {
+          // ignore
+        }
+        try {
+          hls.currentLevel = clamped;
+        } catch {
+          // native fallback path handles this; keep nextLevel set above
+        }
       }
     },
     getQualityLevel() {
@@ -339,6 +357,13 @@ function attachHlsJs(
       // single values, so take the first when an array shows up.
       const attr = (key: string): string | null => first(active?.attrs?.[key]);
       const frameRateRaw = attr("FRAME-RATE");
+      let maxAuto: number | null = null;
+      try {
+        const m = (hls as unknown as { maxAutoLevel?: number }).maxAutoLevel;
+        if (typeof m === "number" && Number.isFinite(m)) maxAuto = m;
+      } catch {
+        // ignore
+      }
       return {
         engine: "hls.js",
         engineLabel,
@@ -366,6 +391,19 @@ function attachHlsJs(
         variantUri: first(active?.url) ?? manifestUrl,
         droppedFrames: null,
         decodedFrames: null,
+        bandwidthEstimate:
+          typeof hls.bandwidthEstimate === "number" && hls.bandwidthEstimate > 0
+            ? Math.round(hls.bandwidthEstimate)
+            : null,
+        ttfbEstimate:
+          typeof (hls as unknown as { ttfbEstimate?: number }).ttfbEstimate === "number"
+            ? Math.round((hls as unknown as { ttfbEstimate: number }).ttfbEstimate * 1000) / 1000
+            : null,
+        autoLevelCapping:
+          typeof hls.autoLevelCapping === "number" ? hls.autoLevelCapping : null,
+        maxAutoLevel: maxAuto,
+        lastFragAgeMs: lastFragBufferedAt > 0 ? Date.now() - lastFragBufferedAt : null,
+        fpsDropNoted,
       };
     },
     destroy() {
@@ -490,6 +528,16 @@ function attachHlsJs(
     const level = hls.levels[data.level];
     lastSwitchAt = Date.now();
     lastLevel = data.level;
+    // A real switch proves decode is healthy — release any FPS cap now,
+    // not only on FRAG_BUFFERED (which starves when buffer is full).
+    if (fpsDropNoted) {
+      fpsDropNoted = false;
+      try {
+        hls.autoLevelCapping = -1;
+      } catch {
+        // keep playback over cap hygiene
+      }
+    }
     if (level) {
       emitLevelSwitched(video, {
         height: level.height,
@@ -503,14 +551,28 @@ function attachHlsJs(
 
   // FPS-drop caps are sticky for the session and invisible to the buffer
   // watcher: note them, then auto-clear on sustained healthy buffer (the
-  // drop was tunnel jank, not decode weakness).
-  let fpsDropNoted = false;
+  // drop was tunnel jank, not decode weakness). Timeout release covers
+  // the buffer-full starvation case where FRAG_BUFFERED never fires.
   hls.on(Hls.Events.FPS_DROP, () => {
     fpsDropNoted = true;
+    fpsDropAt = Date.now();
+    later(() => {
+      if (fpsDropNoted && Date.now() - fpsDropAt >= 10000) {
+        try {
+          if (forwardBuffer() > UP_BUFFER_S) {
+            fpsDropNoted = false;
+            hls.autoLevelCapping = -1;
+          }
+        } catch {
+          // keep playback over cap hygiene
+        }
+      }
+    }, 10000);
   });
 
   hls.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
     fragmentsBufferedCount += 1;
+    lastFragBufferedAt = Date.now();
     const duration = data.frag?.duration;
     const total = data.stats?.total;
     if (duration && duration > 0 && total && total > 0) {
@@ -526,6 +588,63 @@ function attachHlsJs(
     }
     maybeForceDowngrade();
   });
+
+  // Buffer-full unstick + FPS-note janitor: with a fat buffer hls.js loads
+  // nothing, so bwEstimator.sample() never runs and nextAutoLevel freezes
+  // at the low rung forever. Every 5s, if auto + fat buffer + stuck on
+  // non-top rung while the EWMA estimate already clears the next rung's
+  // average, nudge one step up. Same tick clears a stale FPS note when
+  // the decoder is provably healthy (top MaxAuto + fat buffer) — a
+  // startup jank note must not orange-glow the whole movie. Downgrade
+  // path (thin buffer) still wins immediately.
+  const unstickTimer: ReturnType<typeof setInterval> | null =
+    typeof setInterval === "function"
+      ? setInterval(() => {
+          try {
+            // Janitor runs even when paused/locked: a stale note is stale.
+            if (fpsDropNoted) {
+              try {
+                const capNow = hls.autoLevelCapping;
+                const maxNow = (hls as unknown as { maxAutoLevel?: number }).maxAutoLevel;
+                const lvLen = (hls.levels ?? []).length;
+                const uncapped =
+                  !(typeof capNow === "number" && Number.isFinite(capNow) && capNow >= 0) ||
+                  (typeof maxNow === "number" && lvLen > 0 && maxNow >= lvLen - 1);
+                if (uncapped && forwardBuffer() > UP_BUFFER_S) {
+                  fpsDropNoted = false;
+                  try {
+                    hls.autoLevelCapping = -1;
+                  } catch {
+                    // ignore
+                  }
+                }
+              } catch {
+                // ignore janitor failure
+              }
+            }
+            if (!hls.autoLevelEnabled) return;
+            if (video.paused) return;
+            const levels = hls.levels ?? [];
+            if (levels.length < 2) return;
+            const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
+            if (cur < 0 || cur >= levels.length - 1) return;
+            const fwd = forwardBuffer();
+            if (fwd < 20) return;
+            if (Date.now() - lastSwitchAt < UPGRADE_DWELL_MS) return;
+            const est =
+              typeof hls.bandwidthEstimate === "number" ? hls.bandwidthEstimate : 0;
+            if (!(est > 0)) return;
+            const next = levels[cur + 1];
+            const avg = next?.averageBitrate ?? next?.bitrate ?? 0;
+            if (!(avg > 0)) return;
+            if (est * 0.7 >= avg) {
+              hls.nextAutoLevel = cur + 1;
+            }
+          } catch {
+            // telemetry only — never break playback
+          }
+        }, 5000)
+      : null;
 
   let errorStreak = 0;
   hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -575,6 +694,11 @@ function attachHlsJs(
   });
 
   return () => {
+    try {
+      if (unstickTimer) clearInterval(unstickTimer);
+    } catch {
+      // ignore
+    }
     handle.destroy();
     clearPlaybackHandle(video);
     video.pause();
@@ -623,7 +747,7 @@ function attachNativeHls(
     const fixupSeek = () => {
       if (video.readyState >= 1 && restoreTime !== null) {
         try {
-          if (Math.abs(video.currentTime - restoreTime) > 0.5) video.currentTime = restoreTime;
+          if (Math.abs(video.currentTime - restoreTime) > 0.25) video.currentTime = restoreTime;
         } catch {
           // ignore
         }
@@ -818,6 +942,12 @@ function attachNativeHls(
         variantUri: manifestUrl,
         droppedFrames: null,
         decodedFrames: null,
+        bandwidthEstimate: estimateResourceBandwidthBps(),
+        ttfbEstimate: null,
+        autoLevelCapping: null,
+        maxAutoLevel: null,
+        lastFragAgeMs: null,
+        fpsDropNoted: null,
       };
     },
     destroy() {

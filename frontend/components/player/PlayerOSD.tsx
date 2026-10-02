@@ -260,14 +260,12 @@ export function PlayerOSD({
         case "j":
         case "arrowleft":
           e.preventDefault();
-          video.currentTime = Math.max(0, video.currentTime - 10);
-          armHideTimer();
+          handleSeek(Math.max(0, video.currentTime - 10));
           break;
         case "l":
         case "arrowright":
           e.preventDefault();
-          video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10);
-          armHideTimer();
+          handleSeek(Math.min(video.duration || Infinity, video.currentTime + 10));
           break;
         case "arrowup":
           e.preventDefault();
@@ -328,7 +326,18 @@ export function PlayerOSD({
 
   const handleSeek = (timeSeconds: number) => {
     if (!video) return;
-    video.currentTime = timeSeconds;
+    // Debounce rapid back-to-back seeks (J/L spam, scrub flick): each
+    // currentTime set aborts in-flight fragments; without a seeked gate
+    // the landing error stacks per cycle.
+    const now = Date.now();
+    const last = (handleSeek as unknown as { _last?: number })._last ?? 0;
+    if (now - last < 150) return;
+    (handleSeek as unknown as { _last?: number })._last = now;
+    try {
+      video.currentTime = timeSeconds;
+    } catch {
+      // ignore seek failures during source swap
+    }
     armHideTimer();
   };
 

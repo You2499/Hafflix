@@ -228,7 +228,10 @@ export default function HafflixPage() {
   })();
   const prevPinned = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!liveHeroId || !heroSettled) return;
+    if (!liveHeroId || !heroSettled) {
+      if (heroRepick > 0) setHeroRepick(0);
+      return;
+    }
     const storedMissing = !storedHeroId || !assetsById.has(storedHeroId);
     const storedFinished = !!storedHeroId && completedSet.has(storedHeroId);
     let next: string | null = null;
@@ -272,16 +275,22 @@ export default function HafflixPage() {
   // settles is what flashed Invite-then-Mayday on every load. Pre-settle
   // renders the skeleton (below) instead — one correct paint, zero swap.
   const heroAsset = frozenHeroId ? (assetsById.get(frozenHeroId) ?? null) : null;
-  const displayedId = heroAsset?.id ?? null;
+  const displayedId = heroAsset?.id ?? catalog.processingHero?.id ?? null;
   const switchCover =
+    heroAsset != null &&
     (heroRepick > 0 ||
       (!!decidedRef.current && decidedRef.current !== displayedId)) &&
     !coverLift;
+  // No timed backstop: the switch cover lifts ONLY when the displayed card
+  // matches the decision (decidedRef effect below clears coverLift on match
+  // via Spotlight onReady). A stalled cover is correct — boxes persist.
   useEffect(() => {
-    if (!switchCover) return;
-    const timer = window.setTimeout(() => setCoverLift(true), 2500);
-    return () => window.clearTimeout(timer);
-  }, [switchCover]);
+    if (decidedRef.current && decidedRef.current === displayedId) {
+      setCoverLift(true);
+    } else if (!heroAsset) {
+      setCoverLift(true);
+    }
+  }, [displayedId, heroAsset]);
   // Legacy browser keys from the pre-Convex freeze (hafflix:hero:*) are
   // unread dead weight — remove once per profile.
   useEffect(() => {
@@ -295,6 +304,7 @@ export default function HafflixPage() {
   const handleTabChange = useCallback((next: GuideTab) => {
     setTab(next);
     writeTabToUrl(next);
+    setSpotReady(false);
     // Moving tabs is a navigation moment — re-evaluate the billboard.
     setHeroRepick((n) => n + 1);
     // ...and dismiss any open dialog: a Mayday details card staying open
@@ -511,26 +521,24 @@ export default function HafflixPage() {
   const heroTint = useAdaptiveTint(heroArt);
 
   // Billboard cover: the skeleton stays mounted OVER the decoding card and
-  // lifts in the same instant the card reports full reveal — the handoff is
-  // skeleton → complete card with no empty middle state. One-time per hero:
-  // revealedHeroes survives tab-switch remounts, so coming back Home never
-  // replays the cover (replaying it every return was the switch flash);
-  // a backstop timer covers stalled art.
+  // lifts ONLY when the card reports full reveal — skeleton → complete card
+  // with no empty middle state, ever. No timers: per approved 2026-10 UX,
+  // spotlight art always exists, so STALL maps to LOADING (boxes persist
+  // indefinitely) rather than to any black-card fallback.
   const heroCoverId = heroAsset?.id ?? processingHero?.id ?? null;
-  const revealedHeroes = useRef<Set<string>>(new Set());
   const [spotReady, setSpotReady] = useState(false);
   const markSpotReady = useCallback(() => {
-    if (heroCoverId) revealedHeroes.current.add(heroCoverId);
     setSpotReady(true);
-  }, [heroCoverId]);
+  }, []);
   useEffect(() => {
-    setSpotReady(heroCoverId ? revealedHeroes.current.has(heroCoverId) : false);
-  }, [heroCoverId]);
-  useEffect(() => {
-    if (spotReady) return;
-    const timer = window.setTimeout(markSpotReady, 6000);
-    return () => window.clearTimeout(timer);
-  }, [spotReady, heroCoverId, markSpotReady]);
+    // New hero or tab navigation = new cover. Never skip the cover (revisits replay it)
+    // because the remounted card starts opacity-0 — skipping would flash
+    // the pre-reveal black card with no skeleton.
+    setSpotReady(false);
+  }, [heroCoverId, tab]);
+
+  // Hold adaptive tint on Home until the spotlight has fully revealed all content (photo + text + buttons)
+  const isHomeSpotReady = tab !== "home" ? Boolean(heroTint) : Boolean(heroTint && spotReady && hasHeroContent);
 
   return (
     <div className="relative min-h-screen bg-[#0A0A0A] font-sans text-white">
@@ -546,7 +554,7 @@ export default function HafflixPage() {
           className="absolute inset-x-0 top-0 h-[1100px] transition-[opacity,background-color] duration-1000 ease-out"
           style={{
             backgroundColor: heroTint ?? "transparent",
-            opacity: heroTint ? 0.55 : 0,
+            opacity: isHomeSpotReady ? 0.55 : 0,
             maskImage:
               "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
             WebkitMaskImage:
@@ -557,7 +565,7 @@ export default function HafflixPage() {
           className="absolute inset-x-0 top-0 h-[2200px] transition-[opacity,background-color] duration-1000 ease-out"
           style={{
             backgroundColor: heroTint ?? "transparent",
-            opacity: heroTint ? 0.3 : 0,
+            opacity: isHomeSpotReady ? 0.3 : 0,
             maskImage:
               "linear-gradient(to bottom, black 0px, transparent 2000px)",
             WebkitMaskImage:

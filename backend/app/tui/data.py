@@ -26,6 +26,54 @@ def connect_ro(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+_sync_health_cache: dict[str, tuple[float, float, dict]] = {}
+_SYNC_HEALTH_TTL_SECONDS = 60.0
+
+
+def fetch_sync_health(library_root: Path, asset_id: str | None) -> dict | None:
+    """A/V timeline sync summary for one asset (admin TUI detail card).
+
+    Sample-exact spread across the published package tree. Results cached
+    per asset for 60s keyed by playlist mtimes — refresh ticks must never
+    re-walk thousands of segments. Returns None when nothing published yet.
+    """
+    if not asset_id:
+        return None
+    try:
+        version_dirs = sorted(
+            (library_root / "assets" / asset_id / "versions").glob("*/published/package")
+        )
+        if not version_dirs:
+            return None
+        package_dir = version_dirs[-1]
+        try:
+            # Key on playlist mtimes: in-place tail trims don't bump dir
+            # mtime, but always rewrite their playlist.
+            stamp = max(
+                (p.stat().st_mtime for p in package_dir.glob("*/playlist.m3u8")),
+                default=0.0,
+            )
+        except OSError:
+            return None
+        now = time.monotonic()
+        cached = _sync_health_cache.get(asset_id)
+        if (
+            cached is not None
+            and cached[0] == stamp
+            and now - cached[1] < _SYNC_HEALTH_TTL_SECONDS
+        ):
+            return cached[2]
+        from app.package.alignment import summarize_package
+
+        summary = summarize_package(package_dir)
+        if not summary.get("tracks"):
+            return None
+        _sync_health_cache[asset_id] = (stamp, now, summary)
+        return summary
+    except Exception:
+        return None
+
+
 def fetch_jobs(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
         """

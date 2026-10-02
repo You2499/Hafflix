@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 import { etaLabel, viewerDuration } from "@/lib/catalog-selectors";
-import { useDecodedImgRef } from "@/lib/img-ready";
 import { TitleArtwork } from "./TitleArtwork";
 import { hrefForWatch, prewarmTitle } from "@/lib/watch-handoff";
 import { ActionButton } from "./primitives/ActionButton";
@@ -31,19 +30,69 @@ interface SpotlightProps {
 export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: SpotlightProps) {
   const [treatmentFailed, setTreatmentFailed] = useState(false);
   const [treatmentLoaded, setTreatmentLoaded] = useState(false);
+  const [treatmentTimedOut, setTreatmentTimedOut] = useState(false);
   const [heroSettled, setHeroSettled] = useState(false);
-  const [forceShow, setForceShow] = useState(false);
-
-  // Safety: never hold the card past a few seconds even if an image stalls.
-  useEffect(() => {
-    const timer = window.setTimeout(() => setForceShow(true), 4000);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const treatmentImgRef = useRef<HTMLImageElement | null>(null);
 
   const isProcessing = !asset && Boolean(job);
   const title = asset?.title ?? job?.title ?? "";
-  const posterUrl = asset ? (asset.backdropUrl || asset.posterUrl) : (job?.posterUrl ?? null);
+  // Artwork fallback chain: backdrop first, then poster. On error we step
+  // to the next source — text NEVER reveals over an empty card no matter
+  // how slow the link is. Exhaustion lands on the Film placeholder
+  // (TitleArtwork renders it for null src) instead of a timed force-show.
+  const artSources = asset
+    ? [asset.backdropUrl, asset.posterUrl].filter(Boolean) as string[]
+    : [job?.backdropUrl, job?.posterUrl].filter(Boolean) as string[];
+  const [artStep, setArtStep] = useState(0);
+  const artSrc = artStep < artSources.length ? artSources[artStep] : null;
+  useEffect(() => {
+    setArtStep(0);
+    // No artwork at all: settle immediately onto the placeholder rather
+    // than holding text hostage for images that don't exist.
+    setHeroSettled(artSources.length === 0);
+  }, [asset?.id, job?.id, artSources.length]);
+  const posterUrl = artSrc;
   const treatmentUrl = asset?.titleTreatmentUrl ?? job?.titleTreatmentUrl ?? null;
+
+  const handleTreatmentLoad = useCallback(() => {
+    setTreatmentLoaded(true);
+    setTreatmentFailed(false);
+  }, []);
+
+  const handleTreatmentError = useCallback(() => {
+    setTreatmentFailed(true);
+  }, []);
+
+  // Reset treatment decode state ONLY when a new treatment URL actually changes
+  const prevUrlRef = useRef(treatmentUrl);
+  useEffect(() => {
+    if (prevUrlRef.current !== treatmentUrl) {
+      prevUrlRef.current = treatmentUrl;
+      setTreatmentFailed(false);
+      setTreatmentLoaded(false);
+      setTreatmentTimedOut(false);
+      if (treatmentImgRef.current?.complete) {
+        if (treatmentImgRef.current.naturalWidth > 0) {
+          setTreatmentLoaded(true);
+        } else {
+          setTreatmentFailed(true);
+        }
+      }
+    }
+  }, [treatmentUrl]);
+
+  // Synchronous cache check when ref attaches
+  const treatmentRef = useCallback((el: HTMLImageElement | null) => {
+    treatmentImgRef.current = el;
+    if (el?.complete) {
+      if (el.naturalWidth > 0) {
+        setTreatmentLoaded(true);
+        setTreatmentFailed(false);
+      } else {
+        setTreatmentFailed(true);
+      }
+    }
+  }, []);
 
   const duration = asset ? viewerDuration(asset.durationSeconds) : null;
   const metaItems = [
@@ -58,7 +107,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
   // All-at-once: text content joins the photo + treatment in the same
   // dissolve — never synopsis-early/image-late. One system, one instant.
   const showAll =
-    forceShow || (heroSettled && (!treatmentUrl || treatmentFailed || treatmentLoaded));
+    heroSettled && (!treatmentUrl || treatmentFailed || treatmentLoaded || treatmentTimedOut);
 
   // Report full reveal once so the host can lift its skeleton cover in the
   // same instant — the handoff is skeleton → complete card, no middle state.
@@ -72,11 +121,15 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
     }
   }, [showAll]);
 
-  // Cache-hot treatment can decode before onLoad attaches — resolve on mount.
-  const treatmentRef = useDecodedImgRef(
-    () => setTreatmentLoaded(true),
-    () => setTreatmentFailed(true),
-  );
+  // Treatment stall fallback: hero art always exists (approved UX), but the
+  // logo is optional. If it neither loads nor errors in 8s, allow reveal
+  // with fallback text so hero+text can still reveal together — never wedge showAll
+  // forever on a hung logo. But NEVER permanently disable the image if it loads later.
+  useEffect(() => {
+    if (!treatmentUrl || treatmentLoaded || treatmentFailed || treatmentTimedOut) return;
+    const timer = window.setTimeout(() => setTreatmentTimedOut(true), 8000);
+    return () => window.clearTimeout(timer);
+  }, [treatmentUrl, treatmentLoaded, treatmentFailed, treatmentTimedOut]);
 
   if (!asset && !job) return null;
 
@@ -89,30 +142,43 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
           is also decoded so both reveal in the same instant */}
       <div className="absolute inset-0">
         <TitleArtwork
+          key={artSrc ?? "art-none"}
           src={posterUrl}
           title={title}
           layout="hero"
           eager
           dimmed={isProcessing}
-          reveal={!treatmentUrl || treatmentFailed || treatmentLoaded}
+          reveal={!treatmentUrl || treatmentFailed || treatmentLoaded || treatmentTimedOut}
           onLoad={() => setHeroSettled(true)}
-          onError={() => setHeroSettled(true)}
-        />
-        {/* Neutral diffused top light (atmosphere only — scrims keep text contrast) */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(110% 70% at 50% 0%, rgba(226, 226, 228, 0.16) 0%, transparent 70%)",
+          onError={() => {
+            // Step the fallback chain; only settle when pixels exist
+            // (or the chain is exhausted into the placeholder).
+            if (artStep + 1 < artSources.length) {
+              setArtStep(artStep + 1);
+            } else {
+              setArtStep(artSources.length);
+              setHeroSettled(true);
+            }
           }}
         />
-        {/* Layer 1: Exponential bottom scrim + left veil for text contrast */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[55%] sm:h-[60%] lg:h-[65%] scrim-hero-bottom" />
-        <div className="pointer-events-none absolute inset-y-0 left-0 hidden lg:block lg:w-[55%] xl:w-[50%] scrim-hero-left" />
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-24 sm:h-28 bg-gradient-to-b from-black/60 via-transparent to-transparent" />
-        {/* Film grain above artwork, diffusion and scrims — kills banding lines */}
-        <div aria-hidden="true" className="hx-grain pointer-events-none absolute inset-0" />
+        {/* Atmosphere + Scrims + Grain: ONLY visible once everything is decoded and ready (showAll) */}
+        <div className={`transition-opacity duration-300 ease-out ${showAll ? "opacity-100" : "opacity-0"}`}>
+          {/* Neutral diffused top light (atmosphere only — scrims keep text contrast) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(110% 70% at 50% 0%, rgba(226, 226, 228, 0.16) 0%, transparent 70%)",
+            }}
+          />
+          {/* Layer 1: Exponential bottom scrim + left veil for text contrast */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[55%] sm:h-[60%] lg:h-[65%] scrim-hero-bottom" />
+          <div className="pointer-events-none absolute inset-y-0 left-0 hidden lg:block lg:w-[55%] xl:w-[50%] scrim-hero-left" />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-24 sm:h-28 bg-gradient-to-b from-black/60 via-transparent to-transparent" />
+          {/* Film grain above artwork, diffusion and scrims — kills banding lines */}
+          <div aria-hidden="true" className="hx-grain pointer-events-none absolute inset-0" />
+        </div>
       </div>
 
       {/* Layer 2: Bottom-anchored content — gutters match rails/masthead */}
@@ -133,7 +199,12 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
           {/* Layer 3: Title Treatment — always laid out (no shift), revealed
               only once hero + logo have both decoded so they arrive together */}
           {treatmentUrl && !treatmentFailed ? (
-            <div className="mb-3.5 sm:mb-4 h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] max-w-[220px] sm:max-w-[360px] md:max-w-[440px] lg:max-w-[480px] flex items-end overflow-hidden drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
+            <div className="relative mb-3.5 sm:mb-4 h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] max-w-[220px] sm:max-w-[360px] md:max-w-[440px] lg:max-w-[480px] flex items-end drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
+              {!treatmentLoaded && treatmentTimedOut && (
+                <h1 className="line-clamp-2 max-w-[620px] font-display text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
+                  {title}
+                </h1>
+              )}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 ref={treatmentRef}
@@ -141,10 +212,10 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
                 alt={title}
                 draggable={false}
                 decoding="async"
-                onLoad={() => setTreatmentLoaded(true)}
-                onError={() => setTreatmentFailed(true)}
+                onLoad={handleTreatmentLoad}
+                onError={handleTreatmentError}
                 className={`max-h-[56px] sm:max-h-[96px] md:max-h-[128px] lg:max-h-[160px] w-auto max-w-full object-contain object-left transition-opacity duration-150 ease-out ${
-                  heroSettled && treatmentLoaded ? "opacity-100" : "opacity-0"
+                  heroSettled && treatmentLoaded ? "opacity-100" : "opacity-0 pointer-events-none"
                 }`}
               />
             </div>

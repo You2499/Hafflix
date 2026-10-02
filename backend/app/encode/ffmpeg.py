@@ -18,6 +18,7 @@ def build_video_command(
     forced_key_frames: Sequence[float] | None = None,
     preset: str | None = None,
     fps: float | None = None,
+    is_vfr: bool = False,
 ) -> list[str]:
     if spec.width <= 0 or spec.height <= 0:
         raise EncodeCommandError("video dimensions must be positive")
@@ -26,9 +27,11 @@ def build_video_command(
     if spec.dolby_vision_profile is not None and spec.codec != "hevc":
         raise EncodeCommandError("Dolby Vision requires HEVC")
 
+    # Decode always in software: VT HW decode fails on 10-bit HEVC
+    # (error -78) in this ffmpeg build, and HW frames break fps/scale
+    # filters. Encode uses VT HW (fast). Proven: sw-decode+VT-encode does
+    # 5s in 1.8s; HW decode writes 0 bytes.
     hwaccel_args: list[str] = []
-    if use_videotoolbox:
-        hwaccel_args = ["-hwaccel", "videotoolbox"]
 
     if spec.codec == "h264":
         encoder = "h264_videotoolbox" if use_videotoolbox else "libx264"
@@ -43,7 +46,9 @@ def build_video_command(
             codec_args = list(["-preset", preset] if preset else [])
         elif use_videotoolbox:
             encoder = "hevc_videotoolbox"
-            codec_args = ["-realtime", "0", "-spatial_aq", "1", "-tag:v", "hvc1"]
+            is_10 = getattr(spec, "is_10bit", False) or spec.transfer in ("smpte2084", "arib-std-b67")
+            vt_profile = "main10" if is_10 else "main"
+            codec_args = ["-profile:v", vt_profile, "-realtime", "0", "-spatial_aq", "1", "-tag:v", "hvc1"]
         else:
             encoder = "libx265"
             codec_args = ["-tag:v", "hvc1", *(["-preset", preset] if preset else [])]
@@ -61,14 +66,38 @@ def build_video_command(
     else:
         raise EncodeCommandError(f"unsupported video codec: {spec.codec}")
 
-    # GOP ceiling is derived from the source frame rate (~2 s) so segments
-    # stay GOP-aligned at any fps; scene-cut detection stays ON so the
-    # encoder opens new GOPs on real cuts and varies quantization per scene
-    # (in-rung content adaptivity: static dialogue costs fewer bits than
-    # action under the same maxrate ceiling). Falls back to the historic
-    # 48/24 when fps is unknown.
+    # GOP: 2s density (seekable, resilient) + forced 6s wall-clock keys so
+    # Shaka cuts always land on IDR. 6s GOP (144@24) is brittle under
+    # scene-cut phase noise and still 6.006s vs 6.000s for NTSC — same slope,
+    # worse snap distance. 2s GOP + expr forcing is Apple/DASH-IF compliant.
+    # NTSC table snap: rounded tags (23.976/29.97/59.94) must map to exact
+    # rationals, never Fraction(float).limit_denominator (2997/125 drifts).
+    _NTSC_TABLE = (
+        (24000 / 1001, "24000/1001"),
+        (24.0, "24"),
+        (25.0, "25"),
+        (30000 / 1001, "30000/1001"),
+        (30.0, "30"),
+        (50.0, "50"),
+        (60000 / 1001, "60000/1001"),
+        (60.0, "60"),
+    )
+    def _snap_cfr(f: float) -> tuple[str, float]:
+        for rate, expr in _NTSC_TABLE:
+            if abs(f - rate) < 0.05:
+                return expr, rate
+        r = round(f)
+        return (str(r), float(r)) if r > 0 else ("24", 24.0)
     try:
-        fps_int = int(round(float(fps))) if fps else 0
+        fps_float = float(fps) if fps else 0.0
+    except (TypeError, ValueError):
+        fps_float = 0.0
+    fps_expr: str | None = None
+    fps_rate = 0.0
+    if fps_float > 0:
+        fps_expr, fps_rate = _snap_cfr(fps_float)
+    try:
+        fps_int = int(round(fps_rate)) if fps_rate > 0 else 0
     except (TypeError, ValueError):
         fps_int = 0
     if fps_int <= 0:
@@ -85,6 +114,11 @@ def build_video_command(
         "-flags",
         "+cgop",
     ]
+    # CFR normalization: fps filter rebuilds PTS from 0 on the CFR grid;
+    # muxer uses start_at_zero (NO copyts — copyts preserves source PTS and
+    # double-corrects with aresample first_pts=0 / setpts). Timebase pinned
+    # so NTSC rates are exact.
+    cfr_args = ["-fps_mode", "cfr", "-start_at_zero", "-avoid_negative_ts", "make_zero"]
 
     # Rate control: x264/x265 take capped VBR (-b:v == -maxrate with 2x
     # bufsize). SVT-AV1 REJECTS that shape ("Max Bitrate only supported
@@ -94,13 +128,27 @@ def build_video_command(
     if encoder == "libsvtav1":
         rate_args = ["-b:v", str(spec.max_bitrate_bps)]
     else:
+        # Constrained VBR: allow 1.50x peak burst headroom for high-complexity/action
+        # scenes with a 2.50x VBV buffer, rather than clamping maxrate == b:v (which
+        # forces CBR and starves action scenes).
+        max_burst_bps = int(spec.max_bitrate_bps * 1.50)
+        buffer_size_bps = int(spec.max_bitrate_bps * 2.50)
         rate_args = [
             "-b:v", str(spec.max_bitrate_bps),
-            "-maxrate", str(spec.max_bitrate_bps),
-            "-bufsize", str(spec.max_bitrate_bps * 2),
+            "-maxrate", str(max_burst_bps),
+            "-bufsize", str(buffer_size_bps),
         ]
 
     vf_chain = f"scale={spec.width}:{spec.height}:flags=lanczos"
+    # fps filter ONLY when normalizing (VFR or unknown rate). CFR sources
+    # bypass: filter is a no-op for them, breaks VT HW (error -78), and costs
+    # full-res conversion. -fps_mode cfr + timebase pin still apply always.
+    _need_cfr_filter = bool(fps_expr) and (is_vfr or not fps_float)
+    if _need_cfr_filter and fps_expr:
+        vf_chain += f",fps={fps_expr}:round=near:start_time=0,settb=AVTB,setpts=N/FRAME_RATE/TB"
+    elif use_videotoolbox and fps_expr and not is_vfr:
+        # CFR on HW: no filter needed; decoder already outputs CFR.
+        pass
     if spec.tonemap_sdr:
         # ITU-R BT.2408 compliant 3D LUT tone mapping (PQ/HLG BT.2020 -> BT.709 SDR)
         # preserves mid-tone brightness, avoids washed-out dark SDR modes, and performs
@@ -135,11 +183,19 @@ def build_video_command(
         setparams_parts.append("range=tv")
         vf_chain += ",setparams=" + ":".join(setparams_parts)
 
+    # Time-based 6s forcing: guarantees IDR on every Shaka cut regardless of
+    # NTSC rounding or scene-cut phase. 2s GOP gives density, expr gives grid.
+    force_key_args: list[str] = ["-force_key_frames", "expr:gte(t,n_forced*6)"]
+    if forced_key_frames:
+        timestamps = ",".join(f"{ts:.6f}" for ts in forced_key_frames)
+        force_key_args = ["-force_key_frames", timestamps]
     command = [
         "ffmpeg",
         "-hide_banner",
         "-nostdin",
         "-y",
+        "-probesize", "100M",
+        "-analyzeduration", "100M",
         *hwaccel_args,
         "-i",
         str(source),
@@ -152,6 +208,7 @@ def build_video_command(
         *rate_args,
         *codec_args,
         *gop_args,
+        *cfr_args,
         "-an",
     ]
 
@@ -170,8 +227,10 @@ def build_video_command(
     # primaries for libx264 in modern ffmpeg (only -colorspace lands), so
     # software color MUST ALSO ride -x264-params/-x265-params. Verified by
     # probe: without this, files measure transfer=unknown.
-    if not use_videotoolbox:
-        command.extend(["-color_range", "tv"])
+    # Explicit limited range: required across both software and hardware encoders.
+    # Omitting on VideoToolbox drops the range tag in VUI causing washed-out/milky
+    # blacks in web players.
+    command.extend(["-color_range", "tv"])
     # Software x264/x265 need color on -x264-params (generic flags drop
     # transfer+primaries there). SVT-AV1 honors the generic flags; VT
     # propagates source tags by design.
@@ -214,17 +273,16 @@ def build_video_command(
                 "dvh1",
             ]
         )
-    elif spec.transfer in ("smpte2084", "arib-std-b67"):
-        command.extend(["-pix_fmt", "yuv420p10le"])
+    elif getattr(spec, "is_10bit", False) or spec.transfer in ("smpte2084", "arib-std-b67"):
+        pix_fmt = "p010le" if use_videotoolbox else "yuv420p10le"
+        command.extend(["-pix_fmt", pix_fmt])
     else:
         command.extend(["-pix_fmt", "yuv420p"])
 
-    if forced_key_frames:
-        timestamps = ",".join(f"{ts:.6f}" for ts in forced_key_frames)
-        command.extend(["-force_key_frames", timestamps])
+    command.extend(force_key_args)
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    command.extend(["-f", "mp4", str(target)])
+    command.extend(["-movflags", "+faststart", "-f", "mp4", str(target)])
     return command
 
 
@@ -235,6 +293,9 @@ def build_video_segment_command(
     start_seconds: float,
     duration_seconds: float,
     use_videotoolbox: bool = False,
+    fps: float | None = None,
+    segment_index: int = 0,
+    is_vfr: bool = False,
 ) -> list[str]:
     if start_seconds < 0:
         raise EncodeCommandError("scene start must be non-negative")
@@ -245,11 +306,34 @@ def build_video_segment_command(
         target,
         spec,
         use_videotoolbox=use_videotoolbox,
+        fps=fps,
+        is_vfr=is_vfr,
     )
-    input_index = command.index("-i")
+    # INPUT seeking (before -i): fast keyframe seek; PTS rebuilt from 0 by
+    # fps filter + settb/setpts + start_at_zero (no copyts anywhere on this
+    # path, so no preserved source PTS). Output -ss would decode 50+ min.
+    input_index = command.index("-i")  # before "-i <source>"
     command[input_index:input_index] = ["-ss", f"{start_seconds:.6f}"]
+    # Chunk encodes re-read the same source header every spawn: drop the
+    # 100M probe tax here (240 chunks x 100MB re-scans = 24GB of pure
+    # overhead that made Rage crawl). Full/single-pass encodes keep it.
+    # NOTE: output_index MUST be computed AFTER these deletions — deleting
+    # 4 elements first then using a stale index planted `-t` AFTER the
+    # output path (ignored by ffmpeg), making every chunk encode the whole
+    # movie. That exact bug stalled VIDEO at Chunk 1/240.
+    for _flag in ("-probesize", "-analyzeduration"):
+        while _flag in command:
+            _i = command.index(_flag)
+            del command[_i : _i + 2]
     output_index = command.index(str(target))
+    # Chunk-relative 6s forcing keeps wall-clock grid across chunks.
     command[output_index:output_index] = ["-t", f"{duration_seconds:.6f}"]
+    # Replace global expr with chunk-relative offset so keys stay on k*6 wall clock.
+    try:
+        fki = command.index("-force_key_frames")
+        command[fki + 1] = f"expr:gte((t+{start_seconds:.6f}),n_forced*6)"
+    except ValueError:
+        pass
     return command
 
 
@@ -263,6 +347,8 @@ def build_video_concat_command(
         "-hide_banner",
         "-nostdin",
         "-y",
+        "-fflags",
+        "+genpts",
         "-f",
         "concat",
         "-safe",
@@ -271,6 +357,8 @@ def build_video_concat_command(
         str(concat_file),
         "-c",
         "copy",
+        "-avoid_negative_ts",
+        "make_zero",
         "-movflags",
         "+faststart",
         "-f",
@@ -318,24 +406,41 @@ def build_audio_transcode_command(
     if stream_index < 0:
         raise EncodeCommandError("audio stream index must be non-negative")
     target.parent.mkdir(parents=True, exist_ok=True)
+    # Delivery is always 48kHz (planner enforces): 44.1k AAC frames
+    # (1024/44100=23.22ms) never integer-align to 6s video segments, so
+    # Shaka cuts walk ±ms per segment. aresample async=1:first_pts=0
+    # re-times to the CFR grid and strips priming consistently; copyts
+    # block rebuilds from 0 with no edit-list offsets.
+    out_rate = 48000
     return [
         "ffmpeg",
         "-hide_banner",
         "-nostdin",
         "-y",
+        "-probesize", "100M",
+        "-analyzeduration", "100M",
         "-i",
         str(source),
         "-map",
         f"0:a:{stream_index}",
+        "-af",
+        f"aresample={out_rate}:async=1000:min_hard_comp=0.100:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo" if channels <= 2 else f"aresample={out_rate}:async=1000:min_hard_comp=0.100:first_pts=0",
         "-c:a",
         "aac",
+        "-profile:a", "aac_low",
         "-b:a",
         str(bitrate_bps),
         "-ac",
         str(channels),
         "-ar",
-        str(sample_rate_hz),
+        str(out_rate),
+        "-cutoff", "20000",
+        "-start_at_zero",
+        "-avoid_negative_ts",
+        "make_zero",
         "-vn",
+        "-movflags",
+        "+faststart",
         "-f",
         "mp4",
         str(target),

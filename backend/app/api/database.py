@@ -14,10 +14,12 @@ from app.db import (
     Asset,
     AssetVersion,
     AudioRendition,
+    CastMember,
     IFrameSet,
     JobLog,
     JobStage,
     PlaybackQualification,
+    PlaybackTelemetry,
     ProcessingJob,
     QCReport,
     Scene,
@@ -584,6 +586,10 @@ def purge_single_asset(asset_id: str, delete_disk: bool = Query(default=True)) -
             session.execute(delete(QCReport).where(QCReport.asset_version_id.in_(v_ids)))
             session.execute(delete(PlaybackQualification).where(PlaybackQualification.asset_version_id.in_(v_ids)))
             session.execute(delete(AssetVersion).where(AssetVersion.id.in_(v_ids)))
+
+        session.execute(delete(CastMember).where(CastMember.asset_id == asset_id))
+        session.execute(delete(WatchProgress).where(WatchProgress.asset_id == asset_id))
+        session.execute(delete(PlaybackTelemetry).where(PlaybackTelemetry.asset_id == asset_id))
 
         session.delete(asset)
         session.commit()

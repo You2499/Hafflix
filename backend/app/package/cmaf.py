@@ -48,6 +48,8 @@ def build_shaka_command(
         "packager",
         f"--segment_duration={duration:g}",
         f"--fragment_duration={duration:g}",
+        "--segment_sap_aligned=true",
+        "--fragment_sap_aligned=true",
         "--generate_static_live_mpd=false",
     ]
 

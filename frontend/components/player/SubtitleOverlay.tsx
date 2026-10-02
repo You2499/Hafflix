@@ -166,6 +166,7 @@ export function SubtitleOverlay({
         effectiveTime >= activeCues[index].startTime &&
         effectiveTime < activeCues[index].endTime;
       let found = -1;
+      let probe = -1;
       if (hits(cursor)) found = cursor;
       else if (hits(cursor + 1)) found = cursor + 1;
       else {
@@ -174,7 +175,7 @@ export function SubtitleOverlay({
         // match the old linear-scan behavior instead of vanishing.
         let low = 0;
         let high = count - 1;
-        let probe = -1;
+        probe = -1;
         while (low <= high) {
           const mid = (low + high) >> 1;
           if (activeCues[mid].startTime <= effectiveTime) {
@@ -191,7 +192,7 @@ export function SubtitleOverlay({
           }
         }
       }
-      cueCursorRef.current = found >= 0 ? found : 0;
+      cueCursorRef.current = found >= 0 ? found : probe >= 0 ? probe : cursor;
       const nextText = found >= 0 ? activeCues[found].text : null;
       setCurrentText((prev) => (prev !== nextText ? nextText : prev));
     };
@@ -217,9 +218,10 @@ export function SubtitleOverlay({
     const onSeeked = () => checkCues();
     // Programmatic currentTime sets while paused don't always fire
     // timeupdate/seeked on every engine — seeking covers scrub-pause.
-    // A seek invalidates the forward cursor outright.
+    // Do NOT reset the forward cursor to 0 here: every inter-cue gap would
+    // force a full re-search next frame (flicker/late cue under load).
+    // checkCues() binary-searches from the preserved cursor instead.
     const onSeeking = () => {
-      cueCursorRef.current = 0;
       checkCues();
     };
 

@@ -128,6 +128,7 @@ def list_processing_jobs(
                     created_at=job.created_at,
                     playable=(asset.state == "READY"),
                     poster_url=poster,
+                    backdrop_url=asset.backdrop_url,
                     title_treatment_url=treatment_url,
                     title_treatment_display=treatment_display,
                 )

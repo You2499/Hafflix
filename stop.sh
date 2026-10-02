@@ -81,6 +81,8 @@ port_pids() {
 repo_ffmpeg_pids() {
   # Only ffmpeg processes working on OUR tree (never foreign encodes).
   # shellcheck disable=SC2009
+  local repo_dir
+  repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   local pid=""
   for pid in $(pgrep -f "ffmpeg" 2>/dev/null || true); do
     if [[ "$pid" == "$$" ]]; then
@@ -89,19 +91,21 @@ repo_ffmpeg_pids() {
     local cmd
     cmd=$(ps -o command= -p "$pid" 2>/dev/null || true)
     case "$cmd" in
-      *"/Downloads/movie/"*) printf '%s\n' "$pid" ;;
+      *"$repo_dir"*|*"/Downloads/movie/"*) printf '%s\n' "$pid" ;;
     esac
   done
 }
 
+kill_pids "supervisor" $(collect_pids "start\.sh") || failed=1
 kill_pids "backend :$BACKEND_PORT" $(port_pids "$BACKEND_PORT") || failed=1
 kill_pids "backend uvicorn" $(collect_pids "uvicorn app.main") || failed=1
 kill_pids "frontend :$FRONTEND_PORT" $(port_pids "$FRONTEND_PORT") || failed=1
 kill_pids "public :$PUBLIC_FRONTEND_PORT" $(port_pids "$PUBLIC_FRONTEND_PORT") || failed=1
 kill_pids "next-server" $(collect_pids "next-server") || failed=1
-kill_pids "worker" $(collect_pids "app.worker.cli") || failed=1
-kill_pids "dashboard TUI" $(collect_pids "app.tui") || failed=1
+kill_pids "worker" $(collect_pids "app\.worker") || failed=1
+kill_pids "dashboard TUI" $(collect_pids "app\.tui") || failed=1
 kill_pids "repo ffmpeg" $(repo_ffmpeg_pids) || failed=1
+kill_pids "multiprocessing helpers" $(collect_pids "multiprocessing\.(resource_tracker|spawn)") || failed=1
 kill_pids "cloudflared tunnel :3000" $(collect_pids "cloudflared tunnel.*127.0.0.1:3000") || failed=1
 kill_pids "cloudflared tunnel :3001" $(collect_pids "cloudflared tunnel.*127.0.0.1:3001") || failed=1
 

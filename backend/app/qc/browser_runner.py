@@ -95,17 +95,17 @@ def run_headless_browser_qualification(
                     passed=manifest_ok and first_frame and audio_start and subtitles_ok,
                 )
         except Exception as exc:
-            logger.warning("Playwright qualification encountered an exception: %s", exc)
-            # Graceful fallback to server validation evidence
+            logger.error("Playwright qualification failed closed: %s", exc)
+            # Fail-closed: a crashed browser test must never pass a master.
             return PlaybackQualificationEvidence(
-                browser="chromium-headless-fallback",
+                browser="chromium-headless-error",
                 platform=platform.system().lower(),
                 capability_family=capability_family,
-                manifest_retrievable=master_file.is_file(),
-                first_frame=master_file.is_file(),
-                audio_start=True,
-                subtitles_available=True,
-                passed=master_file.is_file(),
+                manifest_retrievable=False,
+                first_frame=False,
+                audio_start=False,
+                subtitles_available=False,
+                passed=False,
             )
         finally:
             httpd.shutdown()

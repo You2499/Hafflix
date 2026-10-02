@@ -9,23 +9,66 @@ from pathlib import Path
 from app.config import settings
 
 
+_NTSC_RATES = ("24000/1001", "24/1", "24", "25/1", "25", "30000/1001", "30/1", "30", "50/1", "50", "60000/1001", "60/1", "60")
+
+def snap_cfr_expr(avg: str | None, r: str | None) -> tuple[str, float]:
+    """Snap probed rate to exact NTSC table; detect VFR. Never trust raw float."""
+    from fractions import Fraction
+    def _f(s):
+        try:
+            return float(Fraction(s)) if s else 0.0
+        except Exception:
+            return 0.0
+    table = [(24000/1001, "24000/1001"), (24.0, "24"), (25.0, "25"), (30000/1001, "30000/1001"), (30.0, "30"), (50.0, "50"), (60000/1001, "60000/1001"), (60.0, "60")]
+    a, rr = _f(avg), _f(r)
+    base = a or rr
+    # VFR if avg vs r diverge >0.5%
+    vfr = bool(a and rr and abs(a-rr)/max(a,rr) > 0.005)
+    for rate, expr in table:
+        if base and abs(base-rate) < 0.05:
+            return expr, rate
+    r0 = round(base) if base else 24
+    return str(r0), float(r0)
+
+def is_vfr(avg: str | None, r: str | None, nb_frames=None, duration=None) -> bool:
+    try:
+        from fractions import Fraction
+        a = float(Fraction(avg)) if avg else 0.0
+        rr = float(Fraction(r)) if r else 0.0
+        if a and rr and abs(a-rr)/max(a,rr) > 0.005:
+            return True
+        if nb_frames and duration and a:
+            expect = float(nb_frames)/float(duration)
+            if abs(expect-a)/max(a,1e-6) > 0.01:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 @dataclass(frozen=True)
 class SourceVideoFacts:
     width: int
     height: int
     fps: float
     duration_seconds: float
-    video_codec: str
-    color_primaries: str | None
-    transfer: str | None
-    matrix: str | None
-    hdr: bool
-    dolby_vision: bool
-    profile: str | None
-    pixel_format: str | None
+    fps_exact: str = "24"
+    r_frame_rate: str | None = None
+    avg_frame_rate: str | None = None
+    vfr: bool = False
+    start_time_seconds: float | None = None
+    video_codec: str = "unknown"
+    color_primaries: str | None = None
+    transfer: str | None = None
+    matrix: str | None = None
+    hdr: bool = False
+    dolby_vision: bool = False
+    profile: str | None = None
+    pixel_format: str | None = None
     dolby_vision_profile: int | None = None
     dolby_vision_level: int | None = None
     dolby_vision_compatibility_id: int | None = None
+    bitrate_bps: int | None = None
 
     @property
     def codec(self) -> str:
@@ -34,6 +77,14 @@ class SourceVideoFacts:
     @property
     def primaries(self) -> str | None:
         return self.color_primaries
+
+    @property
+    def is_10bit(self) -> bool:
+        if self.pixel_format and "10" in self.pixel_format:
+            return True
+        if self.profile and "10" in self.profile:
+            return True
+        return bool(self.hdr or self.dolby_vision)
 
 
 @dataclass(frozen=True)
@@ -45,6 +96,7 @@ class SourceAudioFacts:
     bitrate_bps: int | None = None
     channel_layout: str | None = None
     index: int = 0
+    start_time_seconds: float | None = None
 
     @property
     def sample_rate_hz(self) -> int:
@@ -57,6 +109,7 @@ class SourceSubtitleFacts:
     codec: str
     language: str | None = None
     title: str | None = None
+    start_time_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -164,6 +217,12 @@ def probe_file(path: Path) -> SourceProbe:
         (payload.get("format") or {}).get("duration"),
         _float(video.get("duration")),
     )
+    def _st(s):
+        try:
+            v = (s or {}).get("start_time")
+            return float(v) if v is not None else None
+        except Exception:
+            return None
 
     audio: list[SourceAudioFacts] = []
     for stream in streams:
@@ -188,6 +247,7 @@ def probe_file(path: Path) -> SourceProbe:
                 bitrate_bps=int(stream["bit_rate"]) if stream.get("bit_rate") else None,
                 channel_layout=layout,
                 index=audio_index,
+                start_time_seconds=_st(stream),
             )
         )
 
@@ -201,16 +261,29 @@ def probe_file(path: Path) -> SourceProbe:
                     codec=str(stream.get("codec_name") or "unknown").lower(),
                     language=st_tags.get("language"),
                     title=st_tags.get("title"),
+                    start_time_seconds=_st(stream),
                 )
             )
 
+    _avg = video.get("avg_frame_rate")
+    _r = video.get("r_frame_rate")
+    _expr, _rate = snap_cfr_expr(_avg if isinstance(_avg, str) else None, _r if isinstance(_r, str) else None)
+    _vfr = is_vfr(_avg if isinstance(_avg, str) else None, _r if isinstance(_r, str) else None, video.get("nb_frames"), video.get("duration") or duration)
+    _fmt_br = (payload.get("format") or {}).get("bit_rate")
+    _vid_br = video.get("bit_rate") or _fmt_br
+    _video_bitrate = int(_vid_br) if _vid_br and str(_vid_br).isdigit() else None
     return SourceProbe(
         format_name=str((payload.get("format") or {}).get("format_name", "unknown")),
         duration_seconds=duration,
         video=SourceVideoFacts(
             width=int(video.get("width") or 0),
             height=int(video.get("height") or 0),
-            fps=_fps(video.get("avg_frame_rate") or video.get("r_frame_rate")),
+            fps=_rate or _fps(_avg or _r),
+            fps_exact=_expr,
+            r_frame_rate=_r if isinstance(_r, str) else None,
+            avg_frame_rate=_avg if isinstance(_avg, str) else None,
+            vfr=_vfr,
+            start_time_seconds=_st(video),
             duration_seconds=_float(video.get("duration"), duration),
             video_codec=str(video.get("codec_name", "unknown")),
             color_primaries=color_primaries,
@@ -223,6 +296,7 @@ def probe_file(path: Path) -> SourceProbe:
             dolby_vision_profile=dv_profile,
             dolby_vision_level=dv_level,
             dolby_vision_compatibility_id=dv_compatibility,
+            bitrate_bps=_video_bitrate,
         ),
         audio=tuple(audio),
         subtitles=tuple(subtitles),

@@ -174,8 +174,11 @@ class OfflinePipeline:
 
     @staticmethod
     def _cancel(session: Session, job: ProcessingJob) -> bool:
-        session.refresh(job, attribute_names=["cancel_requested"])
-        return job.cancel_requested
+        try:
+            session.refresh(job, attribute_names=["cancel_requested"])
+            return bool(job.cancel_requested)
+        except Exception:
+            return False
 
     def _heartbeat(self, session: Session, job: ProcessingJob) -> None:
         self.scheduler.renew_lease(session, job, self.lease_seconds)
@@ -232,6 +235,9 @@ class OfflinePipeline:
             # in-flight title). Raises past stage error handling on purpose
             # — checkpoints stand, supervisor respawns, job resumes fresh.
             if code_baseline is not None and code_fingerprint() != code_baseline:
+                self.scheduler.release_claim(job)
+                job.status = JobStatus.QUEUED.value
+                session.commit()
                 raise StaleCodeRestart(
                     "worker code changed; exiting for supervisor respawn"
                 )

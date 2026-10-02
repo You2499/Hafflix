@@ -114,6 +114,7 @@ class ProcessingJobCard(ApiModel):
     created_at: datetime | None = None
     playable: bool = False
     poster_url: str | None = None
+    backdrop_url: str | None = None
     title_treatment_url: str | None = None
     title_treatment_display: TitleDisplay | None = None
 

@@ -122,6 +122,25 @@ class VmafProductionHandlers(ProductionHandlers):
 
         sample_root = self._version_dir(context) / "quality-search"
         sample_root.mkdir(parents=True, exist_ok=True)
+        # Result cache: retries re-runs pay zero. Key covers source bytes +
+        # rung + cap + target (complexity-mean changes move the cap).
+        # Stored OUTSIDE sample_root (wiped in finally below).
+        import hashlib as _hl
+        import json as _json
+        _cache_path = self._version_dir(context) / "quality-search-results.json"
+        try:
+            _src_sha = getattr(version, "source_sha256", "") or ""
+        except Exception:
+            _src_sha = ""
+        _search_cache: dict[str, dict] = {}
+        try:
+            if _cache_path.is_file():
+                _search_cache = _json.loads(_cache_path.read_text(encoding="utf-8"))
+        except Exception:
+            _search_cache = {}
+        def _cache_key(codec, w, h, cap, tgt) -> str:
+            return _hl.sha256(f"{_src_sha}|{codec}|{w}x{h}|{cap}|{tgt}".encode()).hexdigest()[:32]
+        _saturated_codecs: set[str] = set()
         outputs: list[str] = []
         total_renditions = len(rows)
 
@@ -144,6 +163,72 @@ class VmafProductionHandlers(ProductionHandlers):
         ffmpeg_binary = self.services.ffmpeg_binary
         cancel_event = threading.Event()
 
+        total_duration = getattr(self._probe(context), "duration_seconds", 0.0) or 7200.0
+        start_bound = 180.0 if total_duration >= 600.0 else (total_duration * 0.10)
+        end_bound = (total_duration - 300.0) if total_duration >= 600.0 else (total_duration * 0.90)
+        slice_duration = 4.0
+        # Active scenes: must be long enough for slice and have real visual complexity
+        # (complexity >= 0.15 eliminates static black screens, dark transitions, or title cards)
+        candidates = [
+            s for s in scenes
+            if s.start_seconds >= start_bound
+            and (s.end_seconds - s.start_seconds) >= (slice_duration + 0.5)
+            and getattr(s, "complexity", 0.0) >= 0.15
+        ]
+        if len(candidates) < 5:
+            candidates = [
+                s for s in scenes
+                if s.start_seconds >= start_bound
+                and (s.end_seconds - s.start_seconds) >= (slice_duration + 0.5)
+                and getattr(s, "complexity", 0.0) >= 0.05
+            ]
+
+        if len(candidates) >= 5:
+            sorted_scenes = sorted(candidates, key=lambda s: getattr(s, "complexity", 0.0))
+            p20 = sorted_scenes[int(len(sorted_scenes) * 0.20)]
+            p40 = sorted_scenes[int(len(sorted_scenes) * 0.40)]
+            p60 = sorted_scenes[int(len(sorted_scenes) * 0.60)]
+            p80 = sorted_scenes[int(len(sorted_scenes) * 0.80)]
+            p95 = sorted_scenes[int(len(sorted_scenes) * 0.95)]
+            selected = [p20, p40, p60, p80, p95]
+            slice_offsets = [
+                s.start_seconds + max(0.5, (s.end_seconds - s.start_seconds - slice_duration) / 2.0)
+                for s in selected
+            ]
+        elif len(candidates) >= 3:
+            sorted_scenes = sorted(candidates, key=lambda s: getattr(s, "complexity", 0.0))
+            low_idx = int(len(sorted_scenes) * 0.25)
+            mid_idx = int(len(sorted_scenes) * 0.50)
+            high_idx = int(len(sorted_scenes) * 0.80)
+            selected = [sorted_scenes[low_idx], sorted_scenes[mid_idx], sorted_scenes[high_idx]]
+            slice_offsets = [
+                s.start_seconds + max(0.5, (s.end_seconds - s.start_seconds - slice_duration) / 2.0)
+                for s in selected
+            ]
+        else:
+            slice_offsets = [
+                total_duration * 0.20,
+                total_duration * 0.35,
+                total_duration * 0.50,
+                total_duration * 0.65,
+                total_duration * 0.80,
+            ]
+        ref_snippets: list[Path] = []
+        ref_dir = sample_root / "ref_slices"
+        ref_dir.mkdir(parents=True, exist_ok=True)
+        import subprocess as _sp
+        for s_idx, s_off in enumerate(slice_offsets):
+            ref_path = ref_dir / f"ref_slice_{s_idx}.mp4"
+            if not ref_path.is_file() or ref_path.stat().st_size == 0:
+                _sp.run([
+                    ffmpeg_binary, "-hide_banner", "-y",
+                    "-ss", f"{s_off:.3f}", "-i", str(source_path),
+                    "-t", f"{slice_duration:.3f}",
+                    "-c:v", "libx264", "-crf", "0", "-preset", "ultrafast",
+                    "-an", str(ref_path)
+                ], check=True, capture_output=True)
+            ref_snippets.append(ref_path)
+
         def search_one(snapshot: dict[str, Any]) -> dict[str, Any]:
             row_id = snapshot["id"]
             r_codec = snapshot["codec"]
@@ -155,6 +240,38 @@ class VmafProductionHandlers(ProductionHandlers):
             records: list[tuple[str, str, str, dict | None]] = []
             last_vmaf: VmafResult | None = None
             eval_iter = 0
+            _ck = _cache_key(r_codec, r_width, r_height, maximum_bitrate, getattr(QualitySearchPolicy(), "target_vmaf", 92.0))
+            _hit = _search_cache.get(_ck)
+            if isinstance(_hit, dict) and int(_hit.get("bitrate_bps", 0) or 0) > 0:
+                _allocs = allocate_scene_bitrates(scene_inputs, int(_hit["bitrate_bps"]))
+                return {
+                    "row_id": row_id, "r_idx": r_idx, "codec": r_codec,
+                    "width": r_width, "height": r_height,
+                    "bitrate_bps": int(_hit["bitrate_bps"]), "vmaf": float(_hit.get("vmaf", 0.0)),
+                    "frames": int(_hit.get("frames", 0) or 0),
+                    "allocations": serialize_scene_rates(_allocs),
+                    "saturated": bool(_hit.get("saturated", False)),
+                    "records": [("log", f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] cache hit: {int(_hit['bitrate_bps']) // 1000:,} kbps", "INFO", None)],
+                    "cached": True,
+                }
+            max_width_for_codec = max(
+                (s["width"] for s in snapshots if s["codec"] == r_codec), default=0
+            )
+            if r_codec in _saturated_codecs and r_width >= max_width_for_codec:
+                # Clamped rung after a saturated same-codec sibling: the top
+                # rung cannot converge where the lower rung already failed.
+                # Ship the cap with zero evals.
+                _allocs = allocate_scene_bitrates(scene_inputs, maximum_bitrate)
+                return {
+                    "row_id": row_id, "r_idx": r_idx, "codec": r_codec,
+                    "width": r_width, "height": r_height,
+                    "bitrate_bps": maximum_bitrate, "vmaf": 0.0,
+                    "frames": 0,
+                    "allocations": serialize_scene_rates(_allocs),
+                    "saturated": True,
+                    "records": [("log", f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] saturated ladder: shipping {maximum_bitrate // 1000:,} kbps cap (same-codec sibling saturated)", "WARNING", None)],
+                    "cached": True,
+                }
 
             def record(msg: str, lvl: str = "INFO", payload: dict | None = None) -> None:
                 records.append(("log", msg, lvl, payload))
@@ -165,46 +282,48 @@ class VmafProductionHandlers(ProductionHandlers):
                     raise RuntimeError("video encode cancelled")
                 eval_iter += 1
                 spec = replace(base_spec, max_bitrate_bps=bitrate)
-                sample_path = sample_root / row_id / f"{bitrate}.mp4"
-                sample_path.parent.mkdir(parents=True, exist_ok=True)
+                
+                scores: list[float] = []
+                total_frames = 0
+                for s_idx, ref_file in enumerate(ref_snippets):
+                    sample_path = sample_root / row_id / f"{bitrate}_s{s_idx}.mp4"
+                    sample_path.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        encoder.encode_video_sample(
+                            ref_file,
+                            spec,
+                            sample_path,
+                            duration_seconds=slice_duration,
+                            use_videotoolbox=use_vt,
+                            cancel=cancel_event.is_set,
+                        )
+                        res = run_vmaf(
+                            ref_file,
+                            sample_path,
+                            ffmpeg_binary=ffmpeg_binary,
+                            duration_seconds=slice_duration,
+                            width=r_width,
+                            height=r_height,
+                        )
+                        scores.append(res.score)
+                        total_frames += res.frames
+                    finally:
+                        sample_path.unlink(missing_ok=True)
+                        with suppress(OSError):
+                            sample_path.parent.rmdir()
 
-                record(
-                    f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} | "
-                    f"Test #{eval_iter}: encoding 8s sample @ {bitrate // 1000:,} kbps...",
-                    "INFO",
-                    {"bitrate_kbps": bitrate // 1000, "rendition": f"{r_codec.upper()} {r_width}x{r_height}"},
-                )
-
-                try:
-                    encoder.encode_video_sample(
-                        source_path,
-                        spec,
-                        sample_path,
-                        duration_seconds=_SAMPLE_DURATION_SECONDS,
-                        use_videotoolbox=use_vt,
-                        cancel=cancel_event.is_set,
-                    )
-                    last_vmaf = run_vmaf(
-                        source_path,
-                        sample_path,
-                        ffmpeg_binary=ffmpeg_binary,
-                        duration_seconds=_SAMPLE_DURATION_SECONDS,
-                        width=r_width,
-                        height=r_height,
-                    )
-                finally:
-                    sample_path.unlink(missing_ok=True)
-                    with suppress(OSError):
-                        sample_path.parent.rmdir()
-
-                if last_vmaf.frames <= 0:
+                if not scores or total_frames <= 0:
                     raise RuntimeError("VMAF produced no comparable frames")
 
+                composite_score = sum(scores) / len(scores)
+
+                last_vmaf = VmafResult(score=composite_score, frames=total_frames)
+
                 record(
                     f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} | "
-                    f"Test #{eval_iter}: {bitrate // 1000:,} kbps -> VMAF {last_vmaf.score:.2f} ({last_vmaf.frames} frames)",
+                    f"Test #{eval_iter}: {bitrate // 1000:,} kbps -> composite VMAF {composite_score:.2f} ({total_frames} frames across {len(scores)} scenes)",
                     "INFO",
-                    {"vmaf": round(last_vmaf.score, 2), "bitrate_kbps": bitrate // 1000, "rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions} (iter {eval_iter})"},
+                    {"vmaf": round(composite_score, 2), "bitrate_kbps": bitrate // 1000, "rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions} (iter {eval_iter})"},
                 )
                 records.append((
                     "progress",
@@ -224,16 +343,15 @@ class VmafProductionHandlers(ProductionHandlers):
                 return last_vmaf.score
 
             baseline_policy = QualitySearchPolicy()
+            min_floor = getattr(base_spec, "min_bitrate_bps", baseline_policy.minimum_bitrate_bps)
             policy = QualitySearchPolicy(
-                minimum_bitrate_bps=min(
-                    baseline_policy.minimum_bitrate_bps,
-                    maximum_bitrate,
-                ),
+                target_vmaf=92.0,
+                minimum_bitrate_bps=min(min_floor, maximum_bitrate),
                 maximum_bitrate_bps=maximum_bitrate,
             )
             record(
                 f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] Starting VMAF search for {r_codec.upper()} {r_width}x{r_height} "
-                f"(cap: {maximum_bitrate // 1000:,} kbps, target: {getattr(policy, 'target_vmaf', 90.0):.1f})...",
+                f"(floor: {policy.minimum_bitrate_bps // 1000:,} kbps, cap: {maximum_bitrate // 1000:,} kbps, target: {getattr(policy, 'target_vmaf', 92.0):.1f})...",
                 "INFO",
                 {"rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions}"},
             )
@@ -261,6 +379,8 @@ class VmafProductionHandlers(ProductionHandlers):
                 "frames": last_vmaf.frames,
                 "allocations": serialize_scene_rates(allocations),
                 "records": records,
+                "cached": False,
+                "saturated": not result.target_reached,
             }
 
         snapshots = [
@@ -276,6 +396,12 @@ class VmafProductionHandlers(ProductionHandlers):
             for r_idx, row in enumerate(rows, start=1)
         ]
         by_id = {row.id: row for row in rows}
+        _cap_by_id = {s["id"]: s["bitrate_bps"] for s in snapshots}
+        def maximum_bitrate_for(row_id: str) -> int:
+            try:
+                return int(_cap_by_id.get(row_id, 0) or 0)
+            except Exception:
+                return 0
         done_count = 0
         # Overall progress advances on completions only (done/total), so the
         # bar glides monotonically even as parallel searches interleave.
@@ -303,6 +429,17 @@ class VmafProductionHandlers(ProductionHandlers):
                         )
                 # Completions advance the bar monotonically (done/total) —
                 # per-iteration samples only add terminal detail lines.
+                if outcome.get("saturated"):
+                    _saturated_codecs.add(outcome["codec"])
+                if not outcome.get("cached"):
+                    _search_cache[_cache_key(outcome["codec"], outcome["width"], outcome["height"], maximum_bitrate_for(outcome["row_id"]), getattr(QualitySearchPolicy(), "target_vmaf", 92.0))] = {
+                        "bitrate_bps": outcome["bitrate_bps"], "vmaf": outcome["vmaf"],
+                        "frames": outcome["frames"], "saturated": bool(outcome.get("saturated", False)),
+                    }
+                    try:
+                        _cache_path.write_text(_json.dumps(_search_cache), encoding="utf-8")
+                    except Exception:
+                        pass
                 row = by_id[outcome["row_id"]]
                 row.bitrate_bps = outcome["bitrate_bps"]
                 outputs.append(
@@ -334,6 +471,53 @@ class VmafProductionHandlers(ProductionHandlers):
                 )
                 safe_heartbeat = getattr(context, "heartbeat", lambda: None)
                 safe_heartbeat()
+
+        # Enforce Monotonic Ladder & Minimum Bitrate Invariants
+        for row in rows:
+            spec = specs.get((row.codec, row.width, row.height))
+            floor = getattr(spec, "min_bitrate_bps", 500_000) if spec else 500_000
+            if row.bitrate_bps < floor:
+                _safe_log(
+                    context,
+                    f"[QUALITY_SEARCH] Enforcing resolution floor on {row.codec.upper()} {row.width}x{row.height}: "
+                    f"raising from {row.bitrate_bps // 1000:,} kbps to floor {floor // 1000:,} kbps",
+                    "INFO",
+                )
+                row.bitrate_bps = floor
+
+        for codec_group in ["h264", "hevc", "av1"]:
+            group_rows = sorted(
+                [r for r in rows if r.codec == codec_group],
+                key=lambda r: (r.width, r.height),
+            )
+            for i in range(1, len(group_rows)):
+                if group_rows[i].bitrate_bps < group_rows[i - 1].bitrate_bps:
+                    _safe_log(
+                        context,
+                        f"[QUALITY_SEARCH] Enforcing ladder monotonic invariant for {codec_group.upper()}: "
+                        f"{group_rows[i].width}x{group_rows[i].height} ({group_rows[i].bitrate_bps // 1000:,} kbps) "
+                        f"was below {group_rows[i - 1].width}x{group_rows[i - 1].height} ({group_rows[i - 1].bitrate_bps // 1000:,} kbps). "
+                        f"Clamping to {group_rows[i - 1].bitrate_bps // 1000:,} kbps.",
+                        "WARNING",
+                    )
+                    group_rows[i].bitrate_bps = group_rows[i - 1].bitrate_bps
+
+        max_1080p_bps = max((r.bitrate_bps for r in rows if r.width < 3840), default=0)
+        for row in rows:
+            if row.width >= 3840 and row.bitrate_bps < max_1080p_bps:
+                _safe_log(
+                    context,
+                    f"[QUALITY_SEARCH] Enforcing cross-codec ladder invariant: 4K {row.codec.upper()} {row.width}x{row.height} "
+                    f"({row.bitrate_bps // 1000:,} kbps) was below 1080p ({max_1080p_bps // 1000:,} kbps). "
+                    f"Clamping 4K to {max_1080p_bps // 1000:,} kbps.",
+                    "WARNING",
+                )
+                row.bitrate_bps = max_1080p_bps
+
+        outputs = [o for o in outputs if not o.startswith(_SCENE_RATE_PREFIX)]
+        for row in rows:
+            allocs = allocate_scene_bitrates(scene_inputs, row.bitrate_bps)
+            outputs.append(f"{_SCENE_RATE_PREFIX}{row.id}:{serialize_scene_rates(allocs)}")
 
         context.session.commit()
         try:
@@ -433,6 +617,10 @@ class VmafProductionHandlers(ProductionHandlers):
             source_fps: float | None = self._probe(context).video.fps
         except Exception:
             source_fps = None
+        try:
+            source_vfr: bool = bool(self._probe(context).video.vfr)
+        except Exception:
+            source_vfr = False
         expected_duration = float(
             getattr(asset, "duration_seconds", None)
             or getattr(self._probe(context), "duration_seconds", None)
@@ -461,6 +649,7 @@ class VmafProductionHandlers(ProductionHandlers):
                     on_line=None,
                     on_progress=_report,
                     fps=source_fps,
+                    is_vfr=source_vfr,
                 )
             else:
                 encoded = encoder.encode_video(
@@ -473,6 +662,7 @@ class VmafProductionHandlers(ProductionHandlers):
                     on_line=None,
                     on_progress=_report,
                     fps=source_fps,
+                    is_vfr=source_vfr,
                 )
             prog_queue.put(("done", row_id, {}))
             return str(encoded.path)

@@ -23,6 +23,8 @@ interface SubtitleMenuProps {
 export function SubtitleMenu({
   tracks,
   onSelectTrack,
+  offsetMs = 0,
+  onOffsetChange,
   open,
   onToggle,
   onClose,
@@ -87,6 +89,46 @@ export function SubtitleMenu({
                 {track.active && <Check className="h-3.5 w-3.5 shrink-0" />}
               </button>
             ))}
+
+            {/* Manual A/V sync: persists across seeks (PlayerShell offsetRef),
+                lets viewers correct constant source-origin offsets without
+                re-encoding. Step 100ms, range ±2s, reset on double-click. */}
+            {onOffsetChange ? (
+              <div className="mt-1 border-t border-[#333333] pt-2">
+                <div className="flex items-center justify-between px-3 pb-1.5">
+                  <span className="font-sans text-[10px] uppercase font-semibold tracking-wider text-[#8E8E8E]">
+                    Sync {offsetMs === 0 ? "" : `${offsetMs > 0 ? "+" : ""}${offsetMs}ms`}
+                  </span>
+                  {offsetMs !== 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => onOffsetChange(0)}
+                      className="font-sans text-[10px] text-white/60 hover:text-white"
+                    >
+                      Reset
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-1.5 px-1">
+                  <button
+                    type="button"
+                    onClick={() => onOffsetChange(Math.max(-2000, offsetMs - 100))}
+                    className="flex-1 rounded-[10px] px-2 py-1.5 font-sans text-xs text-[#D4D4D4] hover:bg-[#2E2E2E] hover:text-white"
+                    aria-label="Subtitle 100ms earlier"
+                  >
+                    −100ms
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOffsetChange(Math.min(2000, offsetMs + 100))}
+                    className="flex-1 rounded-[10px] px-2 py-1.5 font-sans text-xs text-[#D4D4D4] hover:bg-[#2E2E2E] hover:text-white"
+                    aria-label="Subtitle 100ms later"
+                  >
+                    +100ms
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       )}

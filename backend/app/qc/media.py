@@ -9,8 +9,8 @@ from urllib.parse import unquote, urlparse
 from app.analysis.subtitles import parse_webvtt
 
 _DURATION_TOLERANCE_SECONDS = 15.0
-_INTRA_RENDITION_TOLERANCE_SECONDS = 2.5
-_AV_DURATION_TOLERANCE_SECONDS = 15.0
+_INTRA_RENDITION_TOLERANCE_SECONDS = 0.05
+_AV_DURATION_TOLERANCE_SECONDS = 0.15
 
 
 @dataclass(frozen=True)
@@ -454,8 +454,8 @@ def validate_asset_media(
         max_a = max(audio_durations)
         # Studio / RFC 8216 tolerance: In feature film production, audio tracks frequently
         # have trailing room tone, tail silence, or credit music that extends 3-10s past
-        # the last video picture frame. Allow up to 15s or 1% duration tolerance.
-        av_tolerance = max(_AV_DURATION_TOLERANCE_SECONDS, 0.01 * max_v)
+        # Self-heal policy: any A/V delta >0.15s is a defect, not room tone.
+        av_tolerance = max(0.05, 0.001 * max_v)
         if abs(max_v - max_a) > av_tolerance:
             failures.append("audio and video rendition durations are inconsistent")
 

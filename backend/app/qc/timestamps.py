@@ -15,8 +15,8 @@ def validate_timestamps(
     source_duration: float,
     output_duration: float,
     audio_video_drift_seconds: float,
-    max_duration_delta_seconds: float = 0.25,
-    max_av_drift_seconds: float = 0.10,
+    max_duration_delta_seconds: float = 0.05,
+    max_av_drift_seconds: float = 0.05,
 ) -> TimestampQcResult:
     if source_duration <= 0 or output_duration <= 0:
         failures = ["source and output durations must be positive"]

@@ -172,7 +172,7 @@ export function QualityMenu({
                               <span>{labelFor(family, level)}</span>
                               <span className={`tnum font-sans text-[10px] ${selected ? "text-black/60" : "text-[#8E8E8E]"}`}>{costFor(level)}</span>
                             </span>
-                            {isPending && !selected ? (
+                            {isPending ? (
                               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current opacity-60" aria-label="Switching" />
                             ) : (
                               selected && <Check className="h-3.5 w-3.5" />

@@ -40,9 +40,20 @@ def detect_profile() -> ResourceProfile:
     system = platform.system()
     is_macos = system == "Darwin"
     slots = 1 if is_macos else max(1, min(2, cpu_count // 2 or 1))
+    # Kill-switch: VideoToolbox HW encode sessions go catatonic on long
+    # 4K runs in this ffmpeg build (frames in, ~nothing out, hours lost;
+    # proven across isolated 8s repros vs wedged 20+min chunk encodes).
+    # Software x264/x265 is slower per frame but finishes reliably (all
+    # zero-drift slice proofs ran software). Set
+    # CINEMA_DISABLE_VIDEOTOOLBOX=1 to force software everywhere.
+    vt_disabled = os.getenv("CINEMA_DISABLE_VIDEOTOOLBOX", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
     return ResourceProfile(
         platform=system.lower(),
         cpu_count=cpu_count,
         process_slots=slots,
-        prefers_videotoolbox=is_macos,
+        prefers_videotoolbox=is_macos and not vt_disabled,
     )

@@ -35,6 +35,11 @@ def test_playback_returns_valid_subtitles_and_ready_media_families(monkeypatch) 
         state="READY",
         master_manifest_url="/media/asset-1/master.m3u8",
         quality_badges_json="{}",
+        poster_url=None,
+        backdrop_url=None,
+        release_year=None,
+        runtime_min=None,
+        synopsis=None,
     )
     version = SimpleNamespace(
         id="version-1",

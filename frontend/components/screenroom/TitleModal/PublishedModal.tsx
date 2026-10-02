@@ -53,7 +53,6 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel, resumeTime
   const [treatmentLoaded, setTreatmentLoaded] = useState(false);
   const [treatmentFailed, setTreatmentFailed] = useState(false);
   const [heroSettled, setHeroSettled] = useState(false);
-  const [forceShow, setForceShow] = useState(false);
   const isSaved = optimisticSaved !== null ? optimisticSaved : (isSavedQuery ?? false);
 
   useEffect(() => {
@@ -61,15 +60,15 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel, resumeTime
     setTreatmentLoaded(false);
     setTreatmentFailed(false);
     setHeroSettled(false);
-    setForceShow(false);
   }, [asset?.id]);
 
-  // Safety: never hold the dialog past a few seconds even if art stalls.
+  // Treatment stall fallback (no force-show timer: dialog reveals only when
+  // hero + treatment are both resolved, never text-over-empty).
   useEffect(() => {
-    if (!asset?.id) return;
-    const timer = window.setTimeout(() => setForceShow(true), 4000);
+    if (!asset?.titleTreatmentUrl || treatmentLoaded || treatmentFailed) return;
+    const timer = window.setTimeout(() => setTreatmentFailed(true), 8000);
     return () => window.clearTimeout(timer);
-  }, [asset?.id]);
+  }, [asset?.id, asset?.titleTreatmentUrl, treatmentLoaded, treatmentFailed]);
 
   // Cache-hot treatment can decode before onLoad attaches — resolve on mount.
   const treatmentRef = useDecodedImgRef(
@@ -127,8 +126,10 @@ export function PublishedModal({ asset, isOpen, onClose, resumeLabel, resumeTime
   const cast = (asset.cast ?? []).filter((m) => m && m.name).slice(0, 12);
 
   // All-at-once: the whole body joins hero + treatment in one dissolve.
+  // No timed force-show: stall stays hidden (dialog has its own skeleton
+  // path via parent), never text-over-empty.
   const showAll =
-    forceShow || (heroSettled && (!asset.titleTreatmentUrl || treatmentFailed || treatmentLoaded));
+    heroSettled && (!asset.titleTreatmentUrl || treatmentFailed || treatmentLoaded);
 
   return (
     <DialogShell open={isOpen} labelledBy="hx-details-title" width="lg" onClose={onClose}>
