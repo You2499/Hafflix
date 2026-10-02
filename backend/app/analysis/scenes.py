@@ -138,7 +138,10 @@ def _ffmpeg_detect_scenes(
                                         )
                     elif "speed=" in line:
                         if heartbeat:
-                            heartbeat()
+                            try:
+                                heartbeat()
+                            except Exception:
+                                pass
                         now = time.monotonic()
                         if on_progress and (now - last_prog_report >= 2.5):
                             last_prog_report = now

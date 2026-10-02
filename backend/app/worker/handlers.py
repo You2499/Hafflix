@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 
 from app.analysis.complexity import SceneBoundary, SceneComplexity, score_scenes
 from app.analysis.scenes import detect_scenes
@@ -537,6 +538,11 @@ class ProductionHandlers:
             on_log=lambda msg, lvl="INFO": context.log(msg, lvl),
             on_progress=on_prog,
         )
+        # Clean transaction state before persisting scenes to ensure no stale abort state
+        try:
+            context.session.rollback()
+        except Exception:
+            pass
         context.session.execute(delete(Scene).where(Scene.asset_version_id == version.id))
         for boundary in boundaries:
             context.session.add(
@@ -548,7 +554,15 @@ class ProductionHandlers:
                     end_seconds=boundary.end_seconds,
                 )
             )
-        context.session.commit()
+        for attempt in range(5):
+            try:
+                context.session.commit()
+                break
+            except OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < 4:
+                    time.sleep(1.0)
+                    continue
+                raise
         context.log(f"[SCENES] Scene detection complete: {len(boundaries)} cuts identified", "SUCCESS")
         context.update_progress(100.0, {"step": f"{len(boundaries)} scenes detected"})
         return (f"SCENES:{len(boundaries)}",)
@@ -583,7 +597,15 @@ class ProductionHandlers:
         by_ordinal = {result.ordinal: result for result in results}
         for row in rows:
             row.complexity = by_ordinal[row.ordinal].combined_score
-        context.session.commit()
+        for attempt in range(5):
+            try:
+                context.session.commit()
+                break
+            except OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < 4:
+                    time.sleep(1.0)
+                    continue
+                raise
         context.log(f"[COMPLEXITY] Complexity analysis complete: {len(results)} scenes scored", "SUCCESS")
         context.update_progress(100.0, {"step": f"{len(results)} scenes scored"})
         return (f"COMPLEXITY:{len(results)}",)
@@ -683,7 +705,15 @@ class ProductionHandlers:
                 asset.poster_url = custom_url
             elif not asset.poster_url:
                 asset.poster_url = f"/media/{asset.id}/thumbnails/poster.webp"
-        context.session.commit()
+        for attempt in range(5):
+            try:
+                context.session.commit()
+                break
+            except OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < 4:
+                    time.sleep(1.0)
+                    continue
+                raise
         context.log(f"[THUMBNAILS] Scrubber atlas ready with {len(choices)} frames", "SUCCESS")
         context.update_progress(100.0, {"step": f"{len(choices)} thumbnails ready"})
         return ("THUMBNAILS_READY",)

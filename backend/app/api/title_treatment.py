@@ -209,71 +209,73 @@ def preview(asset_id: str, params: TitleParams) -> Response:
 def save(asset_id: str, params: TitleParams) -> SaveResponse:
     with SessionLocal() as session:
         asset = _asset_or_404(session, asset_id)
-        source = _token_source(params.token)
-        try:
-            image = extract_title(
-                source,
-                (params.x, params.y, params.w, params.h),
-                mode=params.mode,
-                feather=params.feather,
-                threshold=params.threshold,
-                declutter=params.declutter,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        asset_dir = Path(settings.library_root) / "assets" / asset.id
-        asset_dir.mkdir(parents=True, exist_ok=True)
-        # Cap served pixels: treatments render at most ~700px wide, so a
-        # 4K cutout would only burn bandwidth. Optimize the PNG bytes too.
-        if image.width > 1200:
-            from PIL import Image as PilImage
+        asset_id_val = asset.id
 
-            ratio = 1200 / image.width
-            image = image.resize(
-                (1200, max(1, round(image.height * ratio))), PilImage.LANCZOS
-            )
-        target = asset_dir / TITLE_FILENAME
-        image.save(target, optimize=True)
-        try:
-            target.chmod(0o644)
-        except OSError:
-            pass
-        # Persist the source poster alongside the overlay so the Metadata
-        # tab can re-open this exact treatment for editing later.
-        source_ext = source.suffix.lower()
-        if source_ext not in SOURCE_SUFFIXES:
-            source_ext = ".png"
-        for stale in asset_dir.glob(f"{TITLE_SOURCE_STEM}.*"):
-            if stale.name != f"{TITLE_SOURCE_STEM}{source_ext}":
-                with suppress(OSError):
-                    stale.unlink()
-        with suppress(OSError):
-            shutil.copy2(source, asset_dir / f"{TITLE_SOURCE_STEM}{source_ext}")
-        meta = {
-            "x": params.x,
-            "y": params.y,
-            "w": params.w,
-            "h": params.h,
-            "mode": params.mode,
-            "feather": params.feather,
-            "threshold": params.threshold,
-            "declutter": params.declutter,
-            "display": {
-                k: v
-                for k, v in {
-                    "scale": params.display_scale,
-                    "x": params.display_x,
-                    "y": params.display_y,
-                    "w": params.display_w,
-                }.items()
-                if v is not None
-            },
-            "width": image.width,
-            "height": image.height,
-        }
-        (asset_dir / TITLE_META_FILENAME).write_text(
-            json.dumps(meta, indent=2), encoding="utf-8"
+    source = _token_source(params.token)
+    try:
+        image = extract_title(
+            source,
+            (params.x, params.y, params.w, params.h),
+            mode=params.mode,
+            feather=params.feather,
+            threshold=params.threshold,
+            declutter=params.declutter,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    asset_dir = Path(settings.library_root) / "assets" / asset_id_val
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    # Cap served pixels: treatments render at most ~700px wide, so a
+    # 4K cutout would only burn bandwidth. Optimize the PNG bytes too.
+    if image.width > 1200:
+        from PIL import Image as PilImage
+
+        ratio = 1200 / image.width
+        image = image.resize(
+            (1200, max(1, round(image.height * ratio))), PilImage.LANCZOS
+        )
+    target = asset_dir / TITLE_FILENAME
+    image.save(target, optimize=True)
+    try:
+        target.chmod(0o644)
+    except OSError:
+        pass
+    # Persist the source poster alongside the overlay so the Metadata
+    # tab can re-open this exact treatment for editing later.
+    source_ext = source.suffix.lower()
+    if source_ext not in SOURCE_SUFFIXES:
+        source_ext = ".png"
+    for stale in asset_dir.glob(f"{TITLE_SOURCE_STEM}.*"):
+        if stale.name != f"{TITLE_SOURCE_STEM}{source_ext}":
+            with suppress(OSError):
+                stale.unlink()
+    with suppress(OSError):
+        shutil.copy2(source, asset_dir / f"{TITLE_SOURCE_STEM}{source_ext}")
+    meta = {
+        "x": params.x,
+        "y": params.y,
+        "w": params.w,
+        "h": params.h,
+        "mode": params.mode,
+        "feather": params.feather,
+        "threshold": params.threshold,
+        "declutter": params.declutter,
+        "display": {
+            k: v
+            for k, v in {
+                "scale": params.display_scale,
+                "x": params.display_x,
+                "y": params.display_y,
+                "w": params.display_w,
+            }.items()
+            if v is not None
+        },
+        "width": image.width,
+        "height": image.height,
+    }
+    (asset_dir / TITLE_META_FILENAME).write_text(
+        json.dumps(meta, indent=2), encoding="utf-8"
+    )
     shutil.rmtree(_token_dir(params.token), ignore_errors=True)
     return SaveResponse(
         url=media_file_url(asset_id, TITLE_FILENAME, target),
@@ -297,55 +299,57 @@ def save_png(
     cap, optimize, and store with manual mode + display geometry. Re-edit
     loads this file back as the refine base.
     """
+    with SessionLocal() as session:
+        asset = _asset_or_404(session, asset_id)
+        asset_id_val = asset.id
+
     from PIL import Image as PilImage
     from PIL import UnidentifiedImageError
 
-    with SessionLocal() as session:
-        asset = _asset_or_404(session, asset_id)
-        try:
-            raw = image.file.read()
-        finally:
-            image.file.close()
-        if not raw or len(raw) > 20 * 1024 * 1024:
-            raise HTTPException(status_code=422, detail="image must be a non-empty PNG under 20 MB")
-        try:
-            parsed = PilImage.open(io.BytesIO(raw))
-            parsed.load()
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
-            raise HTTPException(status_code=422, detail="image must be a valid PNG") from exc
-        overlay = parsed.convert("RGBA")
-        if overlay.width > 1200:
-            ratio = 1200 / overlay.width
-            overlay = overlay.resize(
-                (1200, max(1, round(overlay.height * ratio))), PilImage.LANCZOS
-            )
-        asset_dir = Path(settings.library_root) / "assets" / asset.id
-        asset_dir.mkdir(parents=True, exist_ok=True)
-        target = asset_dir / TITLE_FILENAME
-        overlay.save(target, optimize=True)
-        try:
-            target.chmod(0o644)
-        except OSError:
-            pass
-        meta = {
-            "mode": "manual",
-            "declutter": None,
-            "display": {
-                k: v
-                for k, v in {
-                    "scale": display_scale,
-                    "x": display_x,
-                    "y": display_y,
-                    "w": display_w,
-                }.items()
-                if v is not None
-            },
-            "width": overlay.width,
-            "height": overlay.height,
-        }
-        (asset_dir / TITLE_META_FILENAME).write_text(
-            json.dumps(meta, indent=2), encoding="utf-8"
+    try:
+        raw = image.file.read()
+    finally:
+        image.file.close()
+    if not raw or len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=422, detail="image must be a non-empty PNG under 20 MB")
+    try:
+        parsed = PilImage.open(io.BytesIO(raw))
+        parsed.load()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="image must be a valid PNG") from exc
+    overlay = parsed.convert("RGBA")
+    if overlay.width > 1200:
+        ratio = 1200 / overlay.width
+        overlay = overlay.resize(
+            (1200, max(1, round(overlay.height * ratio))), PilImage.LANCZOS
         )
+    asset_dir = Path(settings.library_root) / "assets" / asset_id_val
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    target = asset_dir / TITLE_FILENAME
+    overlay.save(target, optimize=True)
+    try:
+        target.chmod(0o644)
+    except OSError:
+        pass
+    meta = {
+        "mode": "manual",
+        "declutter": None,
+        "display": {
+            k: v
+            for k, v in {
+                "scale": display_scale,
+                "x": display_x,
+                "y": display_y,
+                "w": display_w,
+            }.items()
+            if v is not None
+        },
+        "width": overlay.width,
+        "height": overlay.height,
+    }
+    (asset_dir / TITLE_META_FILENAME).write_text(
+        json.dumps(meta, indent=2), encoding="utf-8"
+    )
     return SaveResponse(
         url=media_file_url(asset_id, TITLE_FILENAME, target),
         width=overlay.width,
@@ -364,19 +368,21 @@ def edit_token(asset_id: str) -> DetectResponse:
     """
     with SessionLocal() as session:
         asset = _asset_or_404(session, asset_id)
-        asset_dir = Path(settings.library_root) / "assets" / asset.id
-        stored = _stored_source(asset_dir)
-        if stored is None:
-            raise HTTPException(
-                status_code=404,
-                detail="no editable source stored for this title — re-upload the poster",
-            )
-        _sweep_tmp()
-        token = uuid4().hex
-        directory = _token_dir(token)
-        directory.mkdir(parents=True, exist_ok=True)
-        workspace_source = directory / f"source{stored.suffix.lower()}"
-        shutil.copy2(stored, workspace_source)
+        asset_id_val = asset.id
+
+    asset_dir = Path(settings.library_root) / "assets" / asset_id_val
+    stored = _stored_source(asset_dir)
+    if stored is None:
+        raise HTTPException(
+            status_code=404,
+            detail="no editable source stored for this title — re-upload the poster",
+        )
+    _sweep_tmp()
+    token = uuid4().hex
+    directory = _token_dir(token)
+    directory.mkdir(parents=True, exist_ok=True)
+    workspace_source = directory / f"source{stored.suffix.lower()}"
+    shutil.copy2(stored, workspace_source)
     try:
         bands = detect_title_bands(workspace_source)
     except ValueError as exc:
@@ -397,20 +403,22 @@ def edit_token(asset_id: str) -> DetectResponse:
 def current(asset_id: str) -> CurrentResponse:
     with SessionLocal() as session:
         asset = _asset_or_404(session, asset_id)
-        asset_dir = Path(settings.library_root) / "assets" / asset.id
-        target = asset_dir / TITLE_FILENAME
-        if not target.is_file():
-            return CurrentResponse(url=None, params=None)
-        params: dict[str, object] | None = None
-        meta_path = asset_dir / TITLE_META_FILENAME
-        if meta_path.is_file():
-            try:
-                params = json.loads(meta_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                params = None
-        return CurrentResponse(
-            url=media_file_url(asset_id, TITLE_FILENAME, target), params=params
-        )
+        asset_id_val = asset.id
+
+    asset_dir = Path(settings.library_root) / "assets" / asset_id_val
+    target = asset_dir / TITLE_FILENAME
+    if not target.is_file():
+        return CurrentResponse(url=None, params=None)
+    params: dict[str, object] | None = None
+    meta_path = asset_dir / TITLE_META_FILENAME
+    if meta_path.is_file():
+        try:
+            params = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            params = None
+    return CurrentResponse(
+        url=media_file_url(asset_id, TITLE_FILENAME, target), params=params
+    )
 
 
 @router.patch("/{asset_id}/title-treatment/display", response_model=CurrentResponse)
@@ -424,43 +432,47 @@ def update_display(asset_id: str, body: DisplayUpdate) -> CurrentResponse:
     """
     with SessionLocal() as session:
         asset = _asset_or_404(session, asset_id)
-        asset_dir = Path(settings.library_root) / "assets" / asset.id
-        if not (asset_dir / TITLE_FILENAME).is_file():
-            raise HTTPException(status_code=404, detail="no overlay saved for this title")
-        meta_path = asset_dir / TITLE_META_FILENAME
-        meta: dict[str, object] = {}
-        if meta_path.is_file():
-            try:
-                loaded = json.loads(meta_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    meta = loaded
-            except (OSError, ValueError):
-                meta = {}
-        display = meta.get("display") if isinstance(meta.get("display"), dict) else {}
-        assert isinstance(display, dict)
-        display["scale"] = body.scale
-        # Placement: explicit null clears back to site defaults.
-        display["x"] = body.x
-        display["y"] = body.y
-        display["w"] = body.w
-        meta["display"] = {k: v for k, v in display.items() if v is not None or k == "scale"}
-        meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-        return CurrentResponse(
-            url=f"/media/{asset_id}/{TITLE_FILENAME}", params=meta
-        )
+        asset_id_val = asset.id
+
+    asset_dir = Path(settings.library_root) / "assets" / asset_id_val
+    if not (asset_dir / TITLE_FILENAME).is_file():
+        raise HTTPException(status_code=404, detail="no overlay saved for this title")
+    meta_path = asset_dir / TITLE_META_FILENAME
+    meta: dict[str, object] = {}
+    if meta_path.is_file():
+        try:
+            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                meta = loaded
+        except (OSError, ValueError):
+            meta = {}
+    display = meta.get("display") if isinstance(meta.get("display"), dict) else {}
+    assert isinstance(display, dict)
+    display["scale"] = body.scale
+    # Placement: explicit null clears back to site defaults.
+    display["x"] = body.x
+    display["y"] = body.y
+    display["w"] = body.w
+    meta["display"] = {k: v for k, v in display.items() if v is not None or k == "scale"}
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return CurrentResponse(
+        url=f"/media/{asset_id}/{TITLE_FILENAME}", params=meta
+    )
 
 
 @router.delete("/{asset_id}/title-treatment", status_code=204)
 def remove(asset_id: str) -> None:
     with SessionLocal() as session:
         asset = _asset_or_404(session, asset_id)
-        asset_dir = Path(settings.library_root) / "assets" / asset.id
-        for name in (TITLE_FILENAME, TITLE_META_FILENAME):
-            try:
-                (asset_dir / name).unlink(missing_ok=True)
-            except OSError:
-                pass
-        for stale in asset_dir.glob(f"{TITLE_SOURCE_STEM}.*"):
-            with suppress(OSError):
-                stale.unlink(missing_ok=True)
+        asset_id_val = asset.id
+
+    asset_dir = Path(settings.library_root) / "assets" / asset_id_val
+    for name in (TITLE_FILENAME, TITLE_META_FILENAME):
+        try:
+            (asset_dir / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+    for stale in asset_dir.glob(f"{TITLE_SOURCE_STEM}.*"):
+        with suppress(OSError):
+            stale.unlink(missing_ok=True)
     return None

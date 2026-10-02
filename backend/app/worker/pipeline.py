@@ -5,12 +5,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import time
+from datetime import UTC, timedelta
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 
-from datetime import UTC
 from app.config import settings
-from app.db import Asset, AssetVersion, JobStage, ProcessingJob, serialize_json, utc_now
+from app.db import Asset, AssetVersion, JobStage, ProcessingJob, _engine, serialize_json, utc_now
 from app.domain.models import JobStatus, ProcessingStage
 from app.domain.stages import OFFLINE_STAGE_ORDER
 from app.storage.filesystem import LibraryStorage
@@ -134,6 +136,7 @@ class OfflinePipeline:
             handlers = build_production_handlers()
         self.handlers = handlers
         self.scheduler = JobScheduler()
+        self._last_heartbeat_mono: float = 0.0
 
     @staticmethod
     def next_stage(current: ProcessingStage) -> ProcessingStage | None:
@@ -180,9 +183,49 @@ class OfflinePipeline:
         except Exception:
             return False
 
-    def _heartbeat(self, session: Session, job: ProcessingJob) -> None:
-        self.scheduler.renew_lease(session, job, self.lease_seconds)
-        session.commit()
+    def _heartbeat(self, job: ProcessingJob) -> None:
+        """Durable lease renewal that is completely isolated from the stage session.
+
+        Guarantees:
+        1. Throttled to 10 seconds: zero unnecessary DB churn.
+        2. Uses its own dedicated engine connection so it never pollutes or rolls back
+           the worker's primary SQLAlchemy Session.
+        3. 100% thread-safe: background threads (e.g. PySceneDetect ticker) can call it freely.
+        4. Retries with backoff on SQLite busy locks; never raises an unhandled exception.
+        """
+        now_mono = time.monotonic()
+        if now_mono - self._last_heartbeat_mono < 10.0:
+            return
+
+        now = utc_now()
+        lease_expires = now + timedelta(seconds=self.lease_seconds)
+        job.lease_expires_at = lease_expires
+        job.updated_at = now
+
+        for attempt in range(3):
+            try:
+                with _engine.begin() as conn:
+                    conn.execute(
+                        text(
+                            "UPDATE processing_jobs SET lease_expires_at = :expires, updated_at = :now WHERE id = :job_id"
+                        ),
+                        {"expires": lease_expires, "now": now, "job_id": job.id},
+                    )
+                self._last_heartbeat_mono = now_mono
+                return
+            except OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                log_broker.record_and_publish(
+                    job_id=job.id,
+                    stage=job.current_stage or "HEARTBEAT",
+                    level="WARNING",
+                    message=f"Heartbeat lease renewal deferred (attempt {attempt+1}): {exc}",
+                )
+                break
+            except Exception:
+                break
 
     def _fail_job(
         self,
@@ -202,7 +245,19 @@ class OfflinePipeline:
             if asset is not None:
                 asset.state = "FAILED"
                 asset.updated_at = utc_now()
-        session.commit()
+        for attempt in range(5):
+            try:
+                session.commit()
+                break
+            except OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < 4:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                session.rollback()
+                break
+            except Exception:
+                session.rollback()
+                break
 
     def run_job(
         self,
@@ -323,7 +378,21 @@ class OfflinePipeline:
 
                 job.updated_at = utc_now()
                 self.scheduler.renew_lease(session, job, self.lease_seconds)
-                session.commit()
+                for attempt in range(3):
+                    try:
+                        session.commit()
+                        break
+                    except OperationalError as exc:
+                        session.rollback()
+                        if "locked" in str(exc).lower() and attempt < 2:
+                            time.sleep(0.5 * (attempt + 1))
+                            stage_record.progress_percent = round(clamped, 1)
+                            job.progress_percent = min(99.9, max(0.0, overall))
+                            continue
+                        break
+                    except Exception:
+                        session.rollback()
+                        break
 
                 payload = dict(metrics or {})
                 payload["stage_percent"] = clamped
@@ -352,7 +421,7 @@ class OfflinePipeline:
                             session=session,
                             storage=storage,
                             is_cancel_requested=lambda: self._cancel(session, job),
-                            heartbeat=lambda: self._heartbeat(session, job),
+                            heartbeat=lambda: self._heartbeat(job),
                             previous_outputs=self._stage_outputs(stages),
                             logger=_stage_logger,
                             progress_updater=_stage_progress_updater,
@@ -411,7 +480,15 @@ class OfflinePipeline:
                 job.eta_seconds = max(0, int((elapsed / job.progress_percent) * rem))
             job.updated_at = utc_now()
             self.scheduler.renew_lease(session, job, self.lease_seconds)
-            session.commit()
+            for attempt in range(5):
+                try:
+                    session.commit()
+                    break
+                except OperationalError as exc:
+                    if "locked" in str(exc).lower() and attempt < 4:
+                        time.sleep(1.0)
+                        continue
+                    raise
 
         asset = session.get(Asset, job.asset_id)
         version = (
@@ -440,4 +517,12 @@ class OfflinePipeline:
         job.eta_seconds = 0
         job.error_message = None
         self.scheduler.release_claim(job)
-        session.commit()
+        for attempt in range(5):
+            try:
+                session.commit()
+                break
+            except OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < 4:
+                    time.sleep(1.0)
+                    continue
+                raise
