@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import Image from "next/image";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -604,16 +604,16 @@ export default function HafflixPage() {
         onTabChange={handleTabChange}
       />
 
-      {/* Content fades in smoothly — never remounts needlessly.
-          Overlays (modals, toast) live outside so data refreshes
-          never remount them. */}
-      <motion.div
-        key={tab === "home" ? "home" : "brand"}
-        initial={{ opacity: 0.9 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.2, ease: EASE }}
-        className="relative"
-      >
+      {/* Content crossfades smoothly across tabs and search mode */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={isSearching ? "search" : tab}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22, ease: [0.25, 0.1, 0.25, 1] }}
+          className="relative"
+        >
       {/* Search mode: displays search results in catalog grid */}
       {isSearching ? (
         <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pt-24 pb-12">
@@ -793,6 +793,7 @@ export default function HafflixPage() {
         </>
       )}
       </motion.div>
+      </AnimatePresence>
 
       <PublishedModal
         asset={selectedAsset}
