@@ -543,6 +543,14 @@ export default function HafflixPage() {
       : heroTint && library.length > 0 && heroAsset && spotReady
   );
 
+  const handleOpenQueueOrProgress = useCallback(() => {
+    const job = catalog.active[0] || processing[0];
+    if (job) {
+      setSelectedJobId(job.id);
+    }
+    setProgressOpen(true);
+  }, [catalog.active, processing]);
+
   return (
     <div className="relative min-h-screen bg-[#0A0A0A] font-sans text-white">
       {/* Adaptive page wash: hero-sampled hue emitted from the spotlight —
@@ -554,9 +562,11 @@ export default function HafflixPage() {
           via pure CSS, so hero swaps never pop. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 top-0 overflow-hidden">
         <div
-          className="absolute inset-x-0 top-0 h-[1100px] transition-[opacity,background-color] duration-1000 ease-out"
+          className={`absolute inset-x-0 top-0 h-[1100px] transition-[opacity,background-color] ${
+            isWashVisible ? "duration-700 ease-out" : "duration-150 ease-in"
+          }`}
           style={{
-            backgroundColor: heroTint ?? "transparent",
+            backgroundColor: isWashVisible ? (heroTint ?? "transparent") : "transparent",
             opacity: isWashVisible ? 0.55 : 0,
             maskImage:
               "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
@@ -565,9 +575,11 @@ export default function HafflixPage() {
           }}
         />
         <div
-          className="absolute inset-x-0 top-0 h-[2200px] transition-[opacity,background-color] duration-1000 ease-out"
+          className={`absolute inset-x-0 top-0 h-[2200px] transition-[opacity,background-color] ${
+            isWashVisible ? "duration-700 ease-out" : "duration-150 ease-in"
+          }`}
           style={{
-            backgroundColor: heroTint ?? "transparent",
+            backgroundColor: isWashVisible ? (heroTint ?? "transparent") : "transparent",
             opacity: isWashVisible ? 0.3 : 0,
             maskImage:
               "linear-gradient(to bottom, black 0px, transparent 2000px)",
@@ -597,17 +609,14 @@ export default function HafflixPage() {
         onTabChange={handleTabChange}
       />
 
-      {/* Content fades in exactly once on mount — never remounts, so data
-          arriving later swaps skeleton to content in place with zero
-          opacity restarts. The billboard is a raised rounded card (no rail
-          overlap); the adaptive tint behind carries the cohesion.
+      {/* Content fades in smoothly — never remounts needlessly.
           Overlays (modals, toast) live outside so data refreshes
           never remount them. */}
       <motion.div
         key={tab === "home" ? "home" : "brand"}
-        initial={{ opacity: 0 }}
+        initial={{ opacity: 0.9 }}
         animate={{ opacity: 1 }}
-        transition={{ duration: 0.25, ease: EASE }}
+        transition={{ duration: 0.2, ease: EASE }}
         className="relative"
       >
       {/* Search mode: displays search results in catalog grid */}
@@ -677,14 +686,15 @@ export default function HafflixPage() {
         <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pt-28 pb-20">
           <EmptyStage
             kind={catalog.active.length > 0 ? "preparing" : "library"}
+            onViewQueue={handleOpenQueueOrProgress}
             onReset={undefined}
           />
         </main>
       ) : (
-        /* Home tab with published titles */
+        /* Home tab with published titles or loading state */
         <>
-          {/* Billboard slot: hero content only when library has published titles */}
-          {hasHeroContent && heroAsset && (
+          {/* Billboard slot: hero content when ready, else skeleton while library is loading */}
+          {hasHeroContent && heroAsset ? (
             <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
               <Spotlight
                 key={heroAsset.id}
@@ -693,7 +703,11 @@ export default function HafflixPage() {
                 onReady={markSpotReady}
               />
             </div>
-          )}
+          ) : isLoading ? (
+            <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
+              <SpotlightSkeleton />
+            </div>
+          ) : null}
 
           <div className="relative z-20 pb-20">
             {tab === "home" && (railJobs.length > 0 || catalog.failed.length > 0) && (

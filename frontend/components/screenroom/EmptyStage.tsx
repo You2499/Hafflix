@@ -165,13 +165,23 @@ export function EmptyStage({ kind, query, onReset, onViewQueue }: EmptyStageProp
       title="Your library is empty."
       body="Ingest master video files through the admin console to generate adaptive HLS ladders and publish titles."
       action={
-        <ActionButton
-          variant="primary"
-          size="md"
-          label="Open Admin Console"
-          ariaLabel="Open Admin Console to ingest movies"
-          href="/admin"
-        />
+        onViewQueue ? (
+          <ActionButton
+            variant="primary"
+            size="md"
+            label="Check processing queue"
+            ariaLabel="Check processing queue"
+            onPress={onViewQueue}
+          />
+        ) : (
+          <ActionButton
+            variant="primary"
+            size="md"
+            label="Open Admin Console"
+            ariaLabel="Open Admin Console to ingest movies"
+            href="/admin"
+          />
+        )
       }
     />
   );
