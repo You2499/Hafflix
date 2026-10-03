@@ -275,6 +275,7 @@ class VmafProductionHandlers(ProductionHandlers):
 
             def record(msg: str, lvl: str = "INFO", payload: dict | None = None) -> None:
                 records.append(("log", msg, lvl, payload))
+                _safe_log(context, msg, lvl, payload)
 
             def metric(bitrate: int, _multiplier: float) -> float:
                 nonlocal last_vmaf, eval_iter
@@ -282,10 +283,19 @@ class VmafProductionHandlers(ProductionHandlers):
                     raise RuntimeError("video encode cancelled")
                 eval_iter += 1
                 spec = replace(base_spec, max_bitrate_bps=bitrate)
-                
+
+                record(
+                    f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} | "
+                    f"Test #{eval_iter}: Testing {bitrate // 1000:,} kbps across {len(ref_snippets)} representative scenes...",
+                    "INFO",
+                    {"bitrate_kbps": bitrate // 1000, "rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions} (iter {eval_iter})"},
+                )
+
                 scores: list[float] = []
                 total_frames = 0
                 for s_idx, ref_file in enumerate(ref_snippets):
+                    if cancel_event.is_set():
+                        raise RuntimeError("video encode cancelled")
                     sample_path = sample_root / row_id / f"{bitrate}_s{s_idx}.mp4"
                     sample_path.parent.mkdir(parents=True, exist_ok=True)
                     try:
@@ -307,6 +317,12 @@ class VmafProductionHandlers(ProductionHandlers):
                         )
                         scores.append(res.score)
                         total_frames += res.frames
+                        record(
+                            f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] Scene {s_idx + 1}/{len(ref_snippets)}: "
+                            f"VMAF {res.score:.2f} ({res.frames} frames @ {bitrate // 1000:,} kbps)",
+                            "DEBUG",
+                            {"vmaf": round(res.score, 2), "scene": s_idx + 1, "bitrate_kbps": bitrate // 1000},
+                        )
                     finally:
                         sample_path.unlink(missing_ok=True)
                         with suppress(OSError):
@@ -316,7 +332,6 @@ class VmafProductionHandlers(ProductionHandlers):
                     raise RuntimeError("VMAF produced no comparable frames")
 
                 composite_score = sum(scores) / len(scores)
-
                 last_vmaf = VmafResult(score=composite_score, frames=total_frames)
 
                 record(
@@ -325,21 +340,22 @@ class VmafProductionHandlers(ProductionHandlers):
                     "INFO",
                     {"vmaf": round(composite_score, 2), "bitrate_kbps": bitrate // 1000, "rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions} (iter {eval_iter})"},
                 )
-                records.append((
-                    "progress",
-                    "",
-                    "",
+
+                # Smoothly glide intermediate progress bar across test iterations
+                iter_fraction = min(0.95, eval_iter / 6.0)
+                rung_base_pct = ((r_idx - 1) / total_renditions) * 100.0
+                rung_span_pct = (1.0 / total_renditions) * 100.0
+                current_pct = round(rung_base_pct + (iter_fraction * rung_span_pct), 1)
+                _safe_update_progress(
+                    context,
+                    current_pct,
                     {
-                        "vmaf": round(last_vmaf.score, 2),
-                        "bitrate_kbps": bitrate // 1000,
+                        "step": f"Rendition {r_idx}/{total_renditions} · test #{eval_iter} ({bitrate // 1000:,} kbps -> VMAF {composite_score:.1f})",
                         "rendition": f"{r_codec.upper()} {r_width}x{r_height}",
-                        "rendition_index": r_idx,
-                        "rendition_total": total_renditions,
-                        "frame": last_vmaf.frames,
-                        "step": f"Rendition {r_idx}/{total_renditions} (iter {eval_iter})",
-                        "_fraction": min(1.0, eval_iter / 7.0),
+                        "bitrate_kbps": bitrate // 1000,
+                        "vmaf": round(composite_score, 2),
                     },
-                ))
+                )
                 return last_vmaf.score
 
             baseline_policy = QualitySearchPolicy()
