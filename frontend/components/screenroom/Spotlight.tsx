@@ -47,6 +47,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
   const artSrc = artStep < artSources.length ? artSources[artStep] : null;
   useEffect(() => {
     setArtStep(0);
+    readyFired.current = false;
     // No artwork at all: settle immediately onto the placeholder rather
     // than holding text hostage for images that don't exist.
     setHeroSettled(artSources.length === 0);

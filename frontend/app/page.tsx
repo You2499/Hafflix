@@ -188,7 +188,13 @@ export default function HafflixPage() {
   const [heroRepick, setHeroRepick] = useState(0);
   const liveHeroId = catalog.heroPick?.id ?? null;
   const completedSet = useMemo(() => new Set(completedIds), [completedIds]);
-  const storedHeroId = heroState?.assetId ?? null;
+  const lastKnownHeroIdRef = useRef<string | null>(null);
+  const storedHeroId = heroState?.assetId ?? lastKnownHeroIdRef.current ?? liveHeroId;
+  useEffect(() => {
+    if (heroState?.assetId) {
+      lastKnownHeroIdRef.current = heroState.assetId;
+    }
+  }, [heroState?.assetId]);
   // Switch cover: while a new hero is decided-but-not-yet-displayed (tab
   // return, pin/unpin, breakthrough), the skeleton stays OVER the old hero
   // — you never watch Mayday become Tony. decidedRef tracks the verdict,
@@ -278,8 +284,8 @@ export default function HafflixPage() {
   const displayedId = heroAsset?.id ?? catalog.processingHero?.id ?? null;
   const switchCover =
     heroAsset != null &&
-    (heroRepick > 0 ||
-      (!!decidedRef.current && decidedRef.current !== displayedId)) &&
+    decidedRef.current != null &&
+    decidedRef.current !== displayedId &&
     !coverLift;
   // No timed backstop: the switch cover lifts ONLY when the displayed card
   // matches the decision (decidedRef effect below clears coverLift on match
@@ -304,11 +310,7 @@ export default function HafflixPage() {
   const handleTabChange = useCallback((next: GuideTab) => {
     setTab(next);
     writeTabToUrl(next);
-    setSpotReady(false);
-    // Moving tabs is a navigation moment — re-evaluate the billboard.
-    setHeroRepick((n) => n + 1);
-    // ...and dismiss any open dialog: a Mayday details card staying open
-    // over the Movies tab is exactly the "Mayday bleeding through" ghost.
+    // Dismiss any open dialog: keeps modal state clean across tabs
     setDetailsOpen(false);
     setProgressOpen(false);
     setFailureOpen(false);
@@ -509,36 +511,33 @@ export default function HafflixPage() {
   // whole interface and eases to black at the bottom. The absolute layer
   // stretches with the content, so it adapts to any rail count — cohesion
   // without a billboard edge to melt.
-  // Adaptive page wash: Home samples the hero art; Shows/Movies sample
-  // the brand mark through the same pipeline — one source, so both tabs
-  // always resolve the identical tint, distinct from Home.
-  const heroArt =
-    tab !== "home"
-      ? "/hafflix-logo.png"
-      : !isSearching
-        ? (heroAsset?.backdropUrl || heroAsset?.posterUrl || processingHero?.posterUrl || null)
-        : null;
+  // Adaptive page wash: a single tint sampled from the hero art fills the
+  // whole interface and eases to black at the bottom.
+  const heroArt = !isSearching
+    ? (heroAsset?.backdropUrl || heroAsset?.posterUrl || processingHero?.posterUrl || null)
+    : null;
   const heroTint = useAdaptiveTint(heroArt);
 
   // Billboard cover: the skeleton stays mounted OVER the decoding card and
-  // lifts ONLY when the card reports full reveal — skeleton → complete card
-  // with no empty middle state, ever. No timers: per approved 2026-10 UX,
-  // spotlight art always exists, so STALL maps to LOADING (boxes persist
-  // indefinitely) rather than to any black-card fallback.
+  // lifts smoothly when the card reports full reveal — skeleton → complete card
+  // with no empty middle state, ever.
   const heroCoverId = heroAsset?.id ?? processingHero?.id ?? null;
   const [spotReady, setSpotReady] = useState(false);
   const markSpotReady = useCallback(() => {
     setSpotReady(true);
+    setCoverLift(true);
   }, []);
+  const prevHeroCoverIdRef = useRef<string | null>(null);
   useEffect(() => {
-    // New hero or tab navigation = new cover. Never skip the cover (revisits replay it)
-    // because the remounted card starts opacity-0 — skipping would flash
-    // the pre-reveal black card with no skeleton.
-    setSpotReady(false);
-  }, [heroCoverId, tab]);
+    // Only reset spotReady when the hero asset ID ACTUALLY changes to a different title!
+    if (heroCoverId && prevHeroCoverIdRef.current && heroCoverId !== prevHeroCoverIdRef.current) {
+      setSpotReady(false);
+    }
+    prevHeroCoverIdRef.current = heroCoverId;
+  }, [heroCoverId]);
 
-  // Hold adaptive tint on Home until the spotlight has fully revealed all content (photo + text + buttons)
-  const isHomeSpotReady = tab !== "home" ? Boolean(heroTint) : Boolean(heroTint && spotReady && hasHeroContent);
+  // Keep wash visible once heroTint is known; hue morphs smoothly via CSS duration-1000 without flash
+  const isWashVisible = Boolean(heroTint && (spotReady || heroAsset || processingHero));
 
   return (
     <div className="relative min-h-screen bg-[#0A0A0A] font-sans text-white">
@@ -554,7 +553,7 @@ export default function HafflixPage() {
           className="absolute inset-x-0 top-0 h-[1100px] transition-[opacity,background-color] duration-1000 ease-out"
           style={{
             backgroundColor: heroTint ?? "transparent",
-            opacity: isHomeSpotReady ? 0.55 : 0,
+            opacity: isWashVisible ? 0.55 : 0,
             maskImage:
               "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
             WebkitMaskImage:
@@ -565,7 +564,7 @@ export default function HafflixPage() {
           className="absolute inset-x-0 top-0 h-[2200px] transition-[opacity,background-color] duration-1000 ease-out"
           style={{
             backgroundColor: heroTint ?? "transparent",
-            opacity: isHomeSpotReady ? 0.3 : 0,
+            opacity: isWashVisible ? 0.3 : 0,
             maskImage:
               "linear-gradient(to bottom, black 0px, transparent 2000px)",
             WebkitMaskImage:
@@ -602,31 +601,6 @@ export default function HafflixPage() {
           never remount them. */}
       <div className="relative"
       >
-      {tab !== "home" ? (
-        /* Brand billboard — the exact spotlight shell/geometry, centered
-           mark instead of title content. */
-        <main
-          aria-label={tab === "shows" ? "Shows" : "Movies"}
-          className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12"
-        >
-          <section
-            aria-label={tab === "shows" ? "Shows" : "Movies"}
-            className="relative w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
-          >
-            <div className="flex min-h-[440px] w-full items-center justify-center px-6 sm:min-h-[560px] lg:min-h-[75vh]">
-              <Image
-                src="/hafflix-logo.png"
-                alt="Hafflix"
-                width={640}
-                height={181}
-                priority
-                className="h-10 w-auto object-contain opacity-90 sm:h-12"
-              />
-            </div>
-          </section>
-        </main>
-      ) : (
-      <>
       {/* Billboard slot: hero content, else the skeleton — the section
           never collapses to nothing, so no layout snap at any wait. */}
       {!isSearching && hasHeroContent ? (
@@ -646,22 +620,16 @@ export default function HafflixPage() {
               onReady={markSpotReady}
             />
           ) : null}
-          {/* Skeleton cover over the decoding card — same geometry, lifts
-              the instant the card is complete. Never an empty middle state. */}
-          {!spotReady && (
-            <div aria-hidden="true" className="absolute inset-0 px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
-              <SpotlightSkeleton />
-            </div>
-          )}
-          {/* Switch cover: while a newly decided hero isn't on screen yet
-              (tab return, pin/unpin, breakthrough), the shimmer stays over
-              the stale card — the swap happens behind it, never in front
-              of you. Lifts on match, or via backstop. */}
-          {switchCover && (
-            <div aria-hidden="true" className="absolute inset-0 px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
-              <SpotlightSkeleton />
-            </div>
-          )}
+          {/* Skeleton cover over the decoding card — smooth crossfade dissolve, lifts
+              once the card is complete. Never an abrupt hard cut, never an empty black void. */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12 z-20 transition-opacity duration-500 ease-out ${
+              spotReady && !switchCover ? "opacity-0" : "opacity-100"
+            }`}
+          >
+            <SpotlightSkeleton />
+          </div>
         </div>
       ) : !isSearching ? (
         <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
@@ -779,8 +747,6 @@ export default function HafflixPage() {
             </main>
           )}
         </>
-      )}
-      </>
       )}
       </div>
 

@@ -650,22 +650,31 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
         setRefineBgUrl(null);
       }
 
-      const canvas = editCanvasRef.current;
-      // The canvas element mounts with this step — wait a frame for it.
-      await new Promise((resolve) => window.setTimeout(resolve, 30));
-      const live = editCanvasRef.current ?? canvas;
+      let live = editCanvasRef.current;
+      if (!live) {
+        for (let i = 0; i < 20; i++) {
+          await new Promise((resolve) => window.setTimeout(resolve, 25));
+          live = editCanvasRef.current;
+          if (live) break;
+        }
+      }
       const lctx = live?.getContext("2d", { willReadFrequently: true });
-      if (!live || !lctx) throw new Error("Refine canvas is not ready — reopen this step");
+      if (!live || !lctx) throw new Error("Refine canvas could not be initialized — try again");
       live.width = width;
       live.height = height;
       lctx.clearRect(0, 0, width, height);
       lctx.drawImage(pristine, 0, 0);
       // Fit the working pixels into a 620x260 stage box at zoom 1.
       const fit = Math.min(1, 620 / width, 260 / height);
+      const baseW = Math.max(1, Math.round(width * fit));
+      const baseH = Math.max(1, Math.round(height * fit));
       setRefineBase({
-        w: Math.max(1, Math.round(width * fit)),
-        h: Math.max(1, Math.round(height * fit)),
+        w: baseW,
+        h: baseH,
       });
+      live.style.width = `${baseW}px`;
+      live.style.height = `${baseH}px`;
+      setRefineDims({ w: baseW, h: baseH });
       undoRef.current = [];
       redoRef.current = [];
       setCanUndo(false);
@@ -1334,22 +1343,22 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   className="pointer-events-none absolute inset-0 h-full w-full object-fill opacity-65"
                 />
               )}
-            {busy === "refine" && !refineReady ? (
+            {busy === "refine" && !refineReady && (
               <div className="relative z-10 flex min-h-60 items-center justify-center gap-2 p-10 font-sans tnum text-[11px] text-text-tertiary">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Preparing canvas…
               </div>
-            ) : (
-              <canvas
-                ref={editCanvasRef}
-                onPointerDown={beginStroke}
-                onPointerMove={moveStroke}
-                onPointerUp={endStroke}
-                onPointerCancel={endStroke}
-                className="relative z-10 block cursor-crosshair touch-none"
-                aria-label="Overlay pixel editor. Erase background remnants or restore clipped strokes."
-              />
             )}
+            <canvas
+              ref={editCanvasRef}
+              onPointerDown={beginStroke}
+              onPointerMove={moveStroke}
+              onPointerUp={endStroke}
+              onPointerCancel={endStroke}
+              style={{ display: refineReady ? "block" : "none" }}
+              className="relative z-10 cursor-crosshair touch-none"
+              aria-label="Overlay pixel editor. Erase background remnants or restore clipped strokes."
+            />
             </div>
           </div>
           <p className="font-sans tnum text-[10px] leading-relaxed text-text-tertiary">
