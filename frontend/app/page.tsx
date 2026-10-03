@@ -505,14 +505,12 @@ export default function HafflixPage() {
   // Preparation rail jobs: show active processing jobs
   const railJobs = catalog.active;
 
-  // Adaptive page wash: Home samples the hero art when library has published titles;
-  // Shows and Movies sample the brand mark (/hafflix-logo.png) through the same pipeline.
+  // Adaptive page wash: Root wash applies ONLY to the Home tab when published titles exist
+  // and the spotlight billboard is ready. Shows and Movies have their own scoped brand bloom.
   const heroArt =
-    tab !== "home"
-      ? "/hafflix-logo.png"
-      : !isSearching && library.length > 0 && heroAsset
-        ? (heroAsset.backdropUrl || heroAsset.posterUrl || null)
-        : null;
+    tab === "home" && !isSearching && library.length > 0 && heroAsset
+      ? (heroAsset.backdropUrl || heroAsset.posterUrl || null)
+      : null;
   const heroTint = useAdaptiveTint(heroArt);
 
   // Billboard cover: the skeleton stays mounted OVER the decoding card and
@@ -533,14 +531,11 @@ export default function HafflixPage() {
     prevHeroCoverIdRef.current = heroCoverId;
   }, [heroCoverId]);
 
-  // Synchronized adaptive wash visibility:
-  // On Shows and Movies tabs: visible as soon as the brand tint resolves.
-  // On Home tab: visible ONLY when library has titles AND the spotlight card is fully decoded/ready (spotReady).
-  // When library is empty: always false (opacity 0).
+  // Synchronized adaptive wash visibility on Home:
+  // Root wash is active ONLY when on Home, with published titles, and spotlight is ready.
+  // Never active when library is empty or on other tabs.
   const isWashVisible = Boolean(
-    tab !== "home"
-      ? heroTint
-      : heroTint && library.length > 0 && heroAsset && spotReady
+    tab === "home" && heroTint && library.length > 0 && heroAsset && spotReady
   );
 
   const handleOpenQueueOrProgress = useCallback(() => {
@@ -660,14 +655,29 @@ export default function HafflixPage() {
         </main>
       ) : tab !== "home" ? (
         /* Brand billboard — the exact spotlight shell/geometry, centered
-           mark instead of title content. Reimplemented on Shows and Movies tabs. */
+           mark with brand ambient glow. Shows and Movies tabs. */
         <main
           aria-label={tab === "shows" ? "Shows" : "Movies"}
-          className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12 pb-20"
+          className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12 pb-20"
         >
+          {/* Crimson brand ambient bloom — scoped strictly to Shows and Movies, unmounts cleanly with tab */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-24 h-[1100px] overflow-hidden">
+            <div
+              className="absolute inset-x-0 top-0 h-[900px] transition-opacity duration-500 ease-out"
+              style={{
+                backgroundColor: "#E60023",
+                opacity: 0.28,
+                maskImage:
+                  "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
+                WebkitMaskImage:
+                  "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
+              }}
+            />
+          </div>
+
           <section
             aria-label={tab === "shows" ? "Shows" : "Movies"}
-            className="relative w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
+            className="relative z-10 w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
           >
             <div className="flex min-h-[440px] w-full items-center justify-center px-6 sm:min-h-[560px] lg:min-h-[75vh]">
               <Image
