@@ -505,10 +505,11 @@ export default function HafflixPage() {
   // Preparation rail jobs: show active processing jobs
   const railJobs = catalog.active;
 
-  // Adaptive page wash: Root wash applies ONLY to the Home tab when published titles exist
-  // and the spotlight billboard is ready. Shows and Movies have their own scoped brand bloom.
+  // Adaptive page wash: Persistent root wash that smoothly morphs across hues
+  // and dissolves to/from pure black (#0A0A0A) with cinematic ease-in-out.
+  const brandCrimson = "#E60023";
   const heroArt =
-    tab === "home" && !isSearching && library.length > 0 && heroAsset
+    library.length > 0 && heroAsset
       ? (heroAsset.backdropUrl || heroAsset.posterUrl || null)
       : null;
   const heroTint = useAdaptiveTint(heroArt);
@@ -531,11 +532,41 @@ export default function HafflixPage() {
     prevHeroCoverIdRef.current = heroCoverId;
   }, [heroCoverId]);
 
-  // Synchronized adaptive wash visibility on Home:
-  // Root wash is active ONLY when on Home, with published titles, and spotlight is ready.
-  // Never active when library is empty or on other tabs.
+  // Compute what color should currently be targeted:
+  // - Shows & Movies tabs: signature brand crimson "#E60023"
+  // - Home tab: sampled heroTint from the published hero asset (if any)
+  const targetWashColor = useMemo(() => {
+    if (tab === "shows" || tab === "movies") {
+      return brandCrimson;
+    }
+    if (tab === "home" && heroTint) {
+      return heroTint;
+    }
+    return null;
+  }, [tab, heroTint]);
+
+  // Persistent wash color state: holds last valid color during fade-out to black
+  // so CSS dissolves opacity cleanly to #0A0A0A without muddy color interpolation
+  const [washColor, setWashColor] = useState<string>(() => heroTint || brandCrimson);
+
+  useEffect(() => {
+    if (targetWashColor) {
+      setWashColor(targetWashColor);
+    }
+  }, [targetWashColor]);
+
+  // Wash is visible ONLY when:
+  // 1) Not in search mode
+  // 2) Shows / Movies tab: always visible
+  // 3) Home tab: published library has content, heroAsset exists, Spotlight image is fully ready/decoded,
+  //    heroTint is resolved, and not initial loading.
+  // When empty library, loading, or Spotlight image decoding: smoothly eases out to pure page black (#0A0A0A).
   const isWashVisible = Boolean(
-    tab === "home" && heroTint && library.length > 0 && heroAsset && spotReady
+    !isSearching && (
+      tab === "shows" ||
+      tab === "movies" ||
+      (tab === "home" && library.length > 0 && heroAsset && spotReady && heroTint && !isLoading)
+    )
   );
 
   const handleOpenQueueOrProgress = useCallback(() => {
@@ -557,12 +588,12 @@ export default function HafflixPage() {
           via pure CSS, so hero swaps never pop. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 top-0 overflow-hidden">
         <div
-          className={`absolute inset-x-0 top-0 h-[1100px] transition-[opacity,background-color] ${
-            isWashVisible ? "duration-700 ease-out" : "duration-150 ease-in"
-          }`}
+          className="absolute inset-x-0 top-0 h-[1100px]"
           style={{
-            backgroundColor: isWashVisible ? (heroTint ?? "transparent") : "transparent",
+            backgroundColor: washColor,
             opacity: isWashVisible ? 0.55 : 0,
+            transition:
+              "opacity 650ms cubic-bezier(0.4, 0, 0.2, 1), background-color 750ms cubic-bezier(0.4, 0, 0.2, 1)",
             maskImage:
               "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
             WebkitMaskImage:
@@ -570,12 +601,12 @@ export default function HafflixPage() {
           }}
         />
         <div
-          className={`absolute inset-x-0 top-0 h-[2200px] transition-[opacity,background-color] ${
-            isWashVisible ? "duration-700 ease-out" : "duration-150 ease-in"
-          }`}
+          className="absolute inset-x-0 top-0 h-[2200px]"
           style={{
-            backgroundColor: isWashVisible ? (heroTint ?? "transparent") : "transparent",
+            backgroundColor: washColor,
             opacity: isWashVisible ? 0.3 : 0,
+            transition:
+              "opacity 650ms cubic-bezier(0.4, 0, 0.2, 1), background-color 750ms cubic-bezier(0.4, 0, 0.2, 1)",
             maskImage:
               "linear-gradient(to bottom, black 0px, transparent 2000px)",
             WebkitMaskImage:
@@ -611,7 +642,7 @@ export default function HafflixPage() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.22, ease: [0.25, 0.1, 0.25, 1] }}
+          transition={{ duration: 0.24, ease: [0.4, 0, 0.2, 1] }}
           className="relative"
         >
       {/* Search mode: displays search results in catalog grid */}
@@ -660,32 +691,6 @@ export default function HafflixPage() {
           aria-label={tab === "shows" ? "Shows" : "Movies"}
           className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12 pb-20"
         >
-          {/* Crimson brand ambient bloom — full bold signature intensity (0.55 top bloom + 0.3 deep drift) */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-24 h-[2200px] overflow-hidden">
-            <div
-              className="absolute inset-x-0 top-0 h-[1100px] transition-opacity duration-500 ease-out"
-              style={{
-                backgroundColor: "#E60023",
-                opacity: 0.55,
-                maskImage:
-                  "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
-                WebkitMaskImage:
-                  "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
-              }}
-            />
-            <div
-              className="absolute inset-x-0 top-0 h-[2200px] transition-opacity duration-500 ease-out"
-              style={{
-                backgroundColor: "#E60023",
-                opacity: 0.3,
-                maskImage:
-                  "linear-gradient(to bottom, black 0px, transparent 2000px)",
-                WebkitMaskImage:
-                  "linear-gradient(to bottom, black 0px, transparent 2000px)",
-              }}
-            />
-          </div>
-
           <section
             aria-label={tab === "shows" ? "Shows" : "Movies"}
             className="relative z-10 w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
