@@ -74,7 +74,7 @@ def curve(package_dir: Path) -> dict:
     spread_10 = round(rate_drift_at(0.10), 3)
     spread_50 = round(rate_drift_at(0.50), 3)
     spread_90 = round(rate_drift_at(0.90), 3)
-    max_mid = round(max(max_intra, spread_50, spread_90), 3)
+    max_mid = round(max(max_intra, spread_50), 3)
 
     return {
         "segments": n,

@@ -1334,7 +1334,7 @@ class ProductionHandlers:
         for row in audios:
             if row.id not in totals:
                 continue
-            if abs(totals[row.id][1] - v_ref) <= 0.15:
+            if abs(totals[row.id][1] - v_ref) <= 0.05:
                 continue
             # Find source stream: exact channels+rate, else widest.
             cand = None
@@ -1410,15 +1410,15 @@ class ProductionHandlers:
             try:
                 from app.package.alignment import align_package_tree as _align_resume
                 from app.package.drift_curve import curve as _resume_curve
+                _r = _align_resume(output_dir)
                 _rc = _resume_curve(output_dir)
                 _rmid = float(_rc.get("max_mid", 0.0) or 0.0)
-                if _rmid > 0.05:
-                    raise RuntimeError(f"reused package tree has A/V mid drift {_rmid:.3f}s: remedy=delete package dir and re-run PACKAGE")
-                _r = _align_resume(output_dir)
-                if _r.tracks_measured >= 2 and _r.max_spread_after > 0.05:
+                if _r.tracks_measured >= 2 and (_r.max_spread_after > 0.05 or _rmid > 0.05):
                     _r2 = _align_resume(output_dir)
-                    if _r2.max_spread_after > 0.05:
-                        raise RuntimeError(f"reused package tree spread {_r2.max_spread_after:.3f}s after align: remedy=delete package dir and re-run PACKAGE")
+                    _rc2 = _resume_curve(output_dir)
+                    _rmid2 = float(_rc2.get("max_mid", 0.0) or 0.0)
+                    if _r2.max_spread_after > 0.05 or _rmid2 > 0.05:
+                        raise RuntimeError(f"reused package tree spread {_r2.max_spread_after:.3f}s / mid drift {_rmid2:.3f}s after align: remedy=delete package dir and re-run PACKAGE")
                     context.log(f"[PACKAGE] Timeline alignment (resume, healed on retry): {_r2.max_spread_after:.2f}s", "SUCCESS")
                 elif _r.tracks_measured >= 2:
                     context.log(
@@ -1562,39 +1562,52 @@ class ProductionHandlers:
             monitor_thread.join(timeout=2.0)
 
         context.log("[PACKAGE] CMAF packaging complete: single-initialization fMP4 segments generated", "SUCCESS")
-        # Self-healing timeline: measure curve -> fix tails -> BLOCK on mid
-        # drift (never warn-only). Mid drift = rate root needing re-encode.
+        # Self-healing timeline:
+        # 1. Run container alignment first (trims independent Shaka tail cuts to common sample grid).
+        # 2. Check post-alignment timeline spread and mid drift (must be <= 0.05s).
+        # 3. If drift > 0.05 persists after alignment, attempt targeted audio CFR fix + repackage.
         from app.package.alignment import align_package_tree
         from app.package.drift_curve import curve as drift_curve
 
         try:
-            _pre = drift_curve(output_dir)
-            _mid = float(_pre.get("max_mid", 0.0) or 0.0)
-            if _mid > 0.05:
-                # Targeted fix first: audio-side deviation gets rebuilt onto
-                # the video grid and Shaka re-runs (minutes). Video-side
-                # deviation still BLOCKs — it needs a real re-encode, and
-                # looping Shaka on it would burn hours for nothing.
-                # Bounded: one fix + one re-package, then raise regardless.
+            alignment = align_package_tree(output_dir)
+            _post = drift_curve(output_dir)
+            _mid = float(_post.get("max_mid", 0.0) or 0.0)
+
+            if alignment.max_spread_after > 0.05 or _mid > 0.05:
+                # Alignment alone could not bring drift under 0.05s — attempt targeted audio CFR fix
+                context.log(
+                    f"[PACKAGE] Timeline spread {alignment.max_spread_after:.3f}s / mid drift {_mid:.3f}s after align; attempting targeted audio CFR fix...",
+                    "WARNING",
+                )
                 _fixed_any = self._targeted_audio_fix(context, videos, audios, output_dir)
                 if _fixed_any:
                     self.executor.run(
                         command,
                         cancel=context.is_cancel_requested,
                         heartbeat=context.heartbeat,
+                        pump=_pump_fragments,
                     )
-                    _re = drift_curve(output_dir)
-                    _re_mid = float(_re.get("max_mid", 0.0) or 0.0)
-                    if _re_mid <= 0.05:
-                        context.log(
-                            f"[PACKAGE] Targeted audio fix healed mid drift {_mid:.3f}s -> {_re_mid:.3f}s",
-                            "SUCCESS",
-                        )
-                    else:
-                        raise RuntimeError(f"package A/V mid drift {_mid:.3f}s persists after targeted audio fix (re={_re_mid:.3f}s): remedy=re-encode VIDEO/AUDIO with CFR hardening, not re-package")
-                else:
-                    raise RuntimeError(f"package A/V mid drift {_mid:.3f}s (10%={_pre.get('spread_at_10pct')} 50%={_pre.get('spread_at_50pct')} 90%={_pre.get('spread_at_90pct')}): remedy=re-encode VIDEO/AUDIO with CFR hardening, not re-package")
-            alignment = align_package_tree(output_dir)
+                    alignment = align_package_tree(output_dir)
+                    _post = drift_curve(output_dir)
+                    _mid = float(_post.get("max_mid", 0.0) or 0.0)
+
+                if alignment.max_spread_after > 0.05 or _mid > 0.05:
+                    # One bounded retry pass: partial-trim remainder can need 2 passes.
+                    _retry = align_package_tree(output_dir)
+                    _post = drift_curve(output_dir)
+                    _retry_mid = float(_post.get("max_mid", 0.0) or 0.0)
+                    if _retry.max_spread_after <= 0.05 and _retry_mid <= 0.05:
+                        alignment = _retry
+                        _mid = _retry_mid
+
+                if alignment.max_spread_after > 0.05 or _mid > 0.05:
+                    raise RuntimeError(
+                        f"package A/V spread {alignment.max_spread_after:.3f}s / mid drift {_mid:.3f}s persists "
+                        f"(10%={_post.get('spread_at_10pct')} 50%={_post.get('spread_at_50pct')} 90%={_post.get('spread_at_90pct')}): "
+                        "remedy=re-encode VIDEO/AUDIO with CFR hardening, not re-package"
+                    )
+
             if alignment.tracks_measured >= 2:
                 spread_msg = (
                     f"{alignment.tracks_measured} tracks, spread "
@@ -1603,16 +1616,7 @@ class ProductionHandlers:
                     f"{alignment.segments_dropped} tail segments pruned "
                     f"({alignment.bytes_reclaimed / 1048576:.1f} MB)"
                 )
-                if alignment.max_spread_after <= 0.05:
-                    context.log(f"[PACKAGE] Timeline alignment: {spread_msg}", "SUCCESS")
-                else:
-                    # One bounded retry: partial-trim remainder can need 2 passes.
-                    _retry = align_package_tree(output_dir)
-                    _post = drift_curve(output_dir)
-                    if _retry.max_spread_after <= 0.05 and float(_post.get("max_mid", 1) or 1) <= 0.05:
-                        context.log(f"[PACKAGE] Timeline alignment healed on retry: {_retry.max_spread_after:.2f}s", "SUCCESS")
-                    else:
-                        raise RuntimeError(f"package A/V spread {alignment.max_spread_after:.3f}s after align (retry={_retry.max_spread_after:.3f}s, mid={_post.get('max_mid')}): remedy=re-encode with CFR hardening")
+                context.log(f"[PACKAGE] Timeline alignment: {spread_msg}", "SUCCESS")
         except Exception as exc:
             raise RuntimeError(f"package timeline self-heal failed: {exc}")
         context.update_progress(100.0, {"step": "CMAF packaging complete", "speed": "Done"})

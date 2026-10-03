@@ -424,7 +424,7 @@ def build_audio_transcode_command(
         "-map",
         f"0:a:{stream_index}",
         "-af",
-        f"aresample={out_rate}:async=1000:min_hard_comp=0.100:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo" if channels <= 2 else f"aresample={out_rate}:async=1000:min_hard_comp=0.100:first_pts=0",
+        f"aresample={out_rate}:async=1000:min_hard_comp=0.040:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo" if channels <= 2 else f"aresample={out_rate}:async=1000:min_hard_comp=0.040:first_pts=0",
         "-c:a",
         "aac",
         "-profile:a", "aac_low",
