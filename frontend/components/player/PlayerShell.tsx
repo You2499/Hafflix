@@ -283,19 +283,21 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         },
       });
 
-      const rawUrl = process.env.NEXT_PUBLIC_CONVEX_URL || "https://sensible-lark-802.convex.cloud";
-      const siteUrl = rawUrl.replace(".cloud", ".site").replace(/\/$/, "");
-      const beaconEndpoint = `${siteUrl}/api/save-progress-beacon`;
-
-      if (typeof navigator !== "undefined" && navigator.sendBeacon) {
-        navigator.sendBeacon(beaconEndpoint, payload);
-      } else {
-        void fetch(beaconEndpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: payload,
-          keepalive: true,
-        }).catch(() => undefined);
+      try {
+        const endpoint = "/api/progress";
+        if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+          const blob = new Blob([payload], { type: "application/json" });
+          navigator.sendBeacon(endpoint, blob);
+        } else {
+          void fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+            keepalive: true,
+          }).catch(() => undefined);
+        }
+      } catch {
+        // Safe fallback — ignore privacy blocker interventions
       }
     };
 
@@ -908,7 +910,6 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       window.removeEventListener("beforeunload", sendBeaconProgress);
       window.removeEventListener("pagehide", sendBeaconProgress);
       persist(true);
-      sendBeaconProgress();
       manager.detach(video);
       video.removeEventListener("loadedmetadata", onLoadedMetadata);
       video.removeEventListener("timeupdate", onTimeUpdate);
