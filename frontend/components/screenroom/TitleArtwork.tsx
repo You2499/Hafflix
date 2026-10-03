@@ -56,7 +56,7 @@ export function TitleArtwork({ src, title, layout, eager, dimmed, reveal, onLoad
           objectPosition="object-[center_15%] sm:object-center"
           dimmed={dimmed}
           dimmedClassName="brightness-[0.75] saturate-[0.60]"
-          slowFade
+          slowFade={false}
           reveal={reveal}
           onLoad={onLoad}
           onError={onError}

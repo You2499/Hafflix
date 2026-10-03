@@ -281,7 +281,7 @@ export default function HafflixPage() {
   // settles is what flashed Invite-then-Mayday on every load. Pre-settle
   // renders the skeleton (below) instead — one correct paint, zero swap.
   const heroAsset = frozenHeroId ? (assetsById.get(frozenHeroId) ?? null) : null;
-  const displayedId = heroAsset?.id ?? catalog.processingHero?.id ?? null;
+  const displayedId = heroAsset?.id ?? null;
   const switchCover =
     heroAsset != null &&
     decidedRef.current != null &&
@@ -498,30 +498,27 @@ export default function HafflixPage() {
   }, [toast]);
 
   const isSearching = search.trim().length > 0;
-  const processingHero = !heroAsset ? catalog.processingHero : null;
-  const hasHeroContent = heroAsset != null || processingHero != null;
+  // Spotlight is strictly for published titles in the library — never promote a processing job to hero when library is empty
+  const hasHeroContent = library.length > 0 && heroAsset != null;
   const showContinue = continueItems.some((i) => assetsById.has(i.asset_id)) && !isSearching;
 
-  // If a processing job is featured as the Hero billboard, don't duplicate it in the PreparationRail
-  const railJobs = processingHero
-    ? catalog.active.filter((j) => j.id !== processingHero.id)
-    : catalog.active;
+  // Preparation rail jobs: show active processing jobs
+  const railJobs = catalog.active;
 
-  // Adaptive page wash: a single tint sampled from the hero art fills the
-  // whole interface and eases to black at the bottom. The absolute layer
-  // stretches with the content, so it adapts to any rail count — cohesion
-  // without a billboard edge to melt.
-  // Adaptive page wash: a single tint sampled from the hero art fills the
-  // whole interface and eases to black at the bottom.
-  const heroArt = !isSearching && tab !== "shows"
-    ? (heroAsset?.backdropUrl || heroAsset?.posterUrl || processingHero?.posterUrl || null)
-    : null;
+  // Adaptive page wash: Home samples the hero art when library has published titles;
+  // Shows and Movies sample the brand mark (/hafflix-logo.png) through the same pipeline.
+  const heroArt =
+    tab !== "home"
+      ? "/hafflix-logo.png"
+      : !isSearching && library.length > 0 && heroAsset
+        ? (heroAsset.backdropUrl || heroAsset.posterUrl || null)
+        : null;
   const heroTint = useAdaptiveTint(heroArt);
 
   // Billboard cover: the skeleton stays mounted OVER the decoding card and
   // lifts smoothly when the card reports full reveal — skeleton → complete card
   // with no empty middle state, ever.
-  const heroCoverId = heroAsset?.id ?? processingHero?.id ?? null;
+  const heroCoverId = heroAsset?.id ?? null;
   const [spotReady, setSpotReady] = useState(false);
   const markSpotReady = useCallback(() => {
     setSpotReady(true);
@@ -536,8 +533,15 @@ export default function HafflixPage() {
     prevHeroCoverIdRef.current = heroCoverId;
   }, [heroCoverId]);
 
-  // Keep wash visible once heroTint is known; hue morphs smoothly via CSS duration-1000 without flash
-  const isWashVisible = Boolean(heroTint && (heroAsset || processingHero) && tab !== "shows");
+  // Synchronized adaptive wash visibility:
+  // On Shows and Movies tabs: visible as soon as the brand tint resolves.
+  // On Home tab: visible ONLY when library has titles AND the spotlight card is fully decoded/ready (spotReady).
+  // When library is empty: always false (opacity 0).
+  const isWashVisible = Boolean(
+    tab !== "home"
+      ? heroTint
+      : heroTint && library.length > 0 && heroAsset && spotReady
+  );
 
   return (
     <div className="relative min-h-screen bg-[#0A0A0A] font-sans text-white">
@@ -599,7 +603,12 @@ export default function HafflixPage() {
           overlap); the adaptive tint behind carries the cohesion.
           Overlays (modals, toast) live outside so data refreshes
           never remount them. */}
-      <div className="relative"
+      <motion.div
+        key={tab === "home" ? "home" : "brand"}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.25, ease: EASE }}
+        className="relative"
       >
       {/* Search mode: displays search results in catalog grid */}
       {isSearching ? (
@@ -640,41 +649,51 @@ export default function HafflixPage() {
             )}
           </div>
         </main>
-      ) : tab === "shows" ? (
-        /* Shows / Series tab: dedicated TV Shows stage */
+      ) : tab !== "home" ? (
+        /* Brand billboard — the exact spotlight shell/geometry, centered
+           mark instead of title content. Reimplemented on Shows and Movies tabs. */
+        <main
+          aria-label={tab === "shows" ? "Shows" : "Movies"}
+          className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12 pb-20"
+        >
+          <section
+            aria-label={tab === "shows" ? "Shows" : "Movies"}
+            className="relative w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
+          >
+            <div className="flex min-h-[440px] w-full items-center justify-center px-6 sm:min-h-[560px] lg:min-h-[75vh]">
+              <Image
+                src="/hafflix-logo.png"
+                alt="Hafflix"
+                width={640}
+                height={181}
+                priority
+                className="h-10 w-auto object-contain opacity-90 sm:h-12"
+              />
+            </div>
+          </section>
+        </main>
+      ) : library.length === 0 && !isLoading ? (
+        /* Clean empty stage when library is empty — NO spotlight billboard, zero black flash */
         <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pt-28 pb-20">
           <EmptyStage
-            kind="shows"
-            onReset={() => handleTabChange("movies")}
+            kind={catalog.active.length > 0 ? "preparing" : "library"}
+            onReset={undefined}
           />
         </main>
       ) : (
-        /* Home & Movies tabs */
+        /* Home tab with published titles */
         <>
-          {/* Billboard slot: hero content, else the skeleton during initial load */}
-          {hasHeroContent ? (
+          {/* Billboard slot: hero content only when library has published titles */}
+          {hasHeroContent && heroAsset && (
             <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
-              {heroAsset ? (
-                <Spotlight
-                  key={heroAsset.id}
-                  asset={heroAsset}
-                  onOpenDetails={openDetails}
-                  onReady={markSpotReady}
-                />
-              ) : processingHero ? (
-                <Spotlight
-                  key={processingHero.id}
-                  job={processingHero}
-                  onOpenJob={openProgress}
-                  onReady={markSpotReady}
-                />
-              ) : null}
+              <Spotlight
+                key={heroAsset.id}
+                asset={heroAsset}
+                onOpenDetails={openDetails}
+                onReady={markSpotReady}
+              />
             </div>
-          ) : isLoading ? (
-            <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
-              <SpotlightSkeleton />
-            </div>
-          ) : null}
+          )}
 
           <div className="relative z-20 pb-20">
             {tab === "home" && (railJobs.length > 0 || catalog.failed.length > 0) && (
@@ -730,14 +749,7 @@ export default function HafflixPage() {
               })()}
             </main>
           )}
-          {!isLoading && !error && library.length === 0 && !processingHero && (
-            <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
-              <EmptyStage
-                kind={catalog.active.length > 0 ? "preparing" : "library"}
-                onReset={undefined}
-              />
-            </main>
-          )}
+
           {!isLoading && !error && library.length > 0 && catalog.genreRows.length === 0 && (
             <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
               <EmptyStage kind="unenriched" onReset={undefined} />
@@ -745,7 +757,7 @@ export default function HafflixPage() {
           )}
         </>
       )}
-      </div>
+      </motion.div>
 
       <PublishedModal
         asset={selectedAsset}

@@ -139,31 +139,60 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
       aria-label={`Featured: ${title}`}
       className="relative w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
     >
-      {/* Layer 0: Card-bleed backdrop artwork — held until the treatment
-          is also decoded so both reveal in the same instant */}
-      <div className="absolute inset-0">
-        <TitleArtwork
-          key={artSrc ?? "art-none"}
-          src={posterUrl}
-          title={title}
-          layout="hero"
-          eager
-          dimmed={isProcessing}
-          reveal={!treatmentUrl || treatmentFailed || treatmentLoaded || treatmentTimedOut}
-          onLoad={() => setHeroSettled(true)}
-          onError={() => {
-            // Step the fallback chain; only settle when pixels exist
-            // (or the chain is exhausted into the placeholder).
-            if (artStep + 1 < artSources.length) {
-              setArtStep(artStep + 1);
-            } else {
-              setArtStep(artSources.length);
-              setHeroSettled(true);
-            }
-          }}
-        />
-        {/* Atmosphere + Scrims + Grain: ONLY visible once everything is decoded and ready (showAll) */}
-        <div className={`transition-opacity duration-300 ease-out ${showAll ? "opacity-100" : "opacity-0"}`}>
+      {/* Wireframe skeleton placeholder: visible while assets are decoding so there is NEVER an empty black state */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 z-0 transition-opacity duration-500 ease-out ${
+          showAll ? "opacity-0" : "opacity-100"
+        }`}
+      >
+        <div className="flex min-h-[440px] w-full flex-col justify-end px-5 pb-6 pt-16 sm:min-h-[560px] sm:px-8 sm:pb-8 md:px-10 lg:min-h-[75vh] lg:px-12 lg:pb-10 xl:px-14">
+          <div className="w-full max-w-[620px] lg:max-w-[700px] space-y-4">
+            <div className="h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] w-3/4 max-w-[420px] rounded-md bg-[#1C1C1C] animate-pulse" />
+            <div className="h-4 w-1/2 max-w-[260px] rounded bg-[#1C1C1C] animate-pulse" />
+            <div className="space-y-2 pt-1 max-w-[560px]">
+              <div className="h-4 w-full rounded bg-[#181818] animate-pulse" />
+              <div className="h-4 w-[92%] rounded bg-[#181818] animate-pulse" />
+              <div className="h-4 w-[65%] rounded bg-[#181818] animate-pulse" />
+            </div>
+            <div className="flex items-center gap-3 pt-3">
+              <div className="h-11 w-32 rounded-[16px] bg-[#222222] animate-pulse" />
+              <div className="h-9 w-28 rounded-[16px] bg-[#181818] animate-pulse" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Layer 1: Real billboard content (Artwork + Scrims + Typography + Actions)
+          Unified composite container: held at opacity-0 until showAll is true,
+          then dissolves in as ONE complete picture so scrim overlays NEVER appear before or after artwork */}
+      <div
+        className={`relative z-10 transition-opacity duration-500 ease-out ${
+          showAll ? "opacity-100" : "opacity-0 pointer-events-none"
+        }`}
+      >
+        {/* Layer 0: Card-bleed backdrop artwork */}
+        <div className="absolute inset-0">
+          <TitleArtwork
+            key={artSrc ?? "art-none"}
+            src={posterUrl}
+            title={title}
+            layout="hero"
+            eager
+            dimmed={isProcessing}
+            reveal={true}
+            onLoad={() => setHeroSettled(true)}
+            onError={() => {
+              // Step the fallback chain; only settle when pixels exist
+              // (or the chain is exhausted into the placeholder).
+              if (artStep + 1 < artSources.length) {
+                setArtStep(artStep + 1);
+              } else {
+                setArtStep(artSources.length);
+                setHeroSettled(true);
+              }
+            }}
+          />
           {/* Neutral diffused top light (atmosphere only — scrims keep text contrast) */}
           <div
             aria-hidden="true"
@@ -180,124 +209,118 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
           {/* Film grain above artwork, diffusion and scrims — kills banding lines */}
           <div aria-hidden="true" className="hx-grain pointer-events-none absolute inset-0" />
         </div>
-      </div>
 
-      {/* Layer 2: Bottom-anchored content — gutters match rails/masthead */}
-      <div className="relative z-10 flex min-h-[440px] w-full flex-col justify-end px-5 pb-6 pt-16 sm:min-h-[560px] sm:px-8 sm:pb-8 md:px-10 lg:min-h-[75vh] lg:px-12 lg:pb-10 xl:px-14">
-        <div
-          className={`w-full max-w-[620px] lg:max-w-[700px] transition-opacity duration-300 ease-out ${
-            showAll ? "opacity-100" : "opacity-0"
-          }`}
-        >
-          {/* Layer 4 (Processing): Solid Preparing Status Pill — ZERO PULSE */}
-          {isProcessing && job && (
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#333333] bg-[#1E1E1E]/90 px-3.5 py-1.5 font-sans text-button-sm uppercase tracking-wider text-white shadow-lg backdrop-blur-sm">
-              <span className="h-2 w-2 rounded-full bg-[#E60023] shrink-0" aria-hidden="true" />
-              PREPARING · {stageUpper} · {percent}%
-            </div>
-          )}
+        {/* Layer 2: Bottom-anchored content — gutters match rails/masthead */}
+        <div className="relative z-10 flex min-h-[440px] w-full flex-col justify-end px-5 pb-6 pt-16 sm:min-h-[560px] sm:px-8 sm:pb-8 md:px-10 lg:min-h-[75vh] lg:px-12 lg:pb-10 xl:px-14">
+          <div className="w-full max-w-[620px] lg:max-w-[700px]">
+            {/* Layer 4 (Processing): Solid Preparing Status Pill — ZERO PULSE */}
+            {isProcessing && job && (
+              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#333333] bg-[#1E1E1E]/90 px-3.5 py-1.5 font-sans text-button-sm uppercase tracking-wider text-white shadow-lg backdrop-blur-sm">
+                <span className="h-2 w-2 rounded-full bg-[#E60023] shrink-0" aria-hidden="true" />
+                PREPARING · {stageUpper} · {percent}%
+              </div>
+            )}
 
-          {/* Layer 3: Title Treatment — always laid out (no shift), revealed
-              only once hero + logo have both decoded so they arrive together */}
-          {treatmentUrl && !treatmentFailed ? (
-            <div className="relative mb-3.5 sm:mb-4 h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] max-w-[220px] sm:max-w-[360px] md:max-w-[440px] lg:max-w-[480px] flex items-end drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
-              {!treatmentLoaded && treatmentTimedOut && (
+            {/* Layer 3: Title Treatment — always laid out (no shift), revealed
+                only once hero + logo have both decoded so they arrive together */}
+            {treatmentUrl && !treatmentFailed ? (
+              <div className="relative mb-3.5 sm:mb-4 h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] max-w-[220px] sm:max-w-[360px] md:max-w-[440px] lg:max-w-[480px] flex items-end drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
+                {!treatmentLoaded && treatmentTimedOut && (
+                  <h1 className="line-clamp-2 max-w-[620px] font-display text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
+                    {title}
+                  </h1>
+                )}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  ref={treatmentRef}
+                  src={treatmentUrl}
+                  alt={title}
+                  draggable={false}
+                  decoding="async"
+                  onLoad={handleTreatmentLoad}
+                  onError={handleTreatmentError}
+                  className="max-h-[56px] sm:max-h-[96px] md:max-h-[128px] lg:max-h-[160px] w-auto max-w-full object-contain object-left"
+                />
+              </div>
+            ) : (
+              <div className="mb-3.5 sm:mb-4 min-h-[56px] sm:min-h-[96px] md:min-h-[128px] lg:min-h-[160px] flex items-end">
                 <h1 className="line-clamp-2 max-w-[620px] font-display text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
                   {title}
                 </h1>
-              )}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                ref={treatmentRef}
-                src={treatmentUrl}
-                alt={title}
-                draggable={false}
-                decoding="async"
-                onLoad={handleTreatmentLoad}
-                onError={handleTreatmentError}
-                className={`max-h-[56px] sm:max-h-[96px] md:max-h-[128px] lg:max-h-[160px] w-auto max-w-full object-contain object-left transition-opacity duration-150 ease-out ${
-                  heroSettled && treatmentLoaded ? "opacity-100" : "opacity-0 pointer-events-none"
-                }`}
-              />
-            </div>
-          ) : (
-            <div className="mb-3.5 sm:mb-4 min-h-[56px] sm:min-h-[96px] md:min-h-[128px] lg:min-h-[160px] flex items-end">
-              <h1 className="line-clamp-2 max-w-[620px] font-display text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
-                {title}
-              </h1>
-            </div>
-          )}
-
-          {/* Layer 3: Metadata Line */}
-          {metaItems.length > 0 && (
-            <p className="tnum mt-3 font-sans text-body-sm font-medium text-white/80 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
-              {metaItems.join(" · ")}
-            </p>
-          )}
-
-          {/* Layer 4 (Processing): Telemetry & Deterministic Progress Rule */}
-          {isProcessing && job && (
-            <>
-              <p className="tnum mt-2 font-sans text-body-sm font-medium text-white/70 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
-                {eta} · Stage: {job.currentStage}
-              </p>
-              <div className="mt-4 w-full max-w-[420px]">
-                <ProgressRule
-                  fraction={percent / 100}
-                  label={`Preparing ${job.title}`}
-                  valuetext={`${percent} percent preparing`}
-                  tone="signal"
-                  height={4}
-                />
               </div>
-            </>
-          )}
+            )}
 
-          {/* Layer 3: Full synopsis — 14px on mobile, body-md from sm up. Never clamped.
-              Mobile gets full-white text + a tighter, heavier shadow: there is
-              no left veil below lg, so gray text drowns on bright backdrops.
-              sm+ keeps the #D4D4D4 tone that reads as amazing there. */}
-          {asset?.synopsis && (
-            <p className="mt-3 max-w-[560px] font-sans text-sm sm:text-body-md leading-[1.4] text-white sm:text-[#D4D4D4] font-normal drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)] sm:drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
-              {asset.synopsis}
-            </p>
-          )}
+            {/* Layer 3: Metadata Line */}
+            {metaItems.length > 0 && (
+              <p className="tnum mt-3 font-sans text-body-sm font-medium text-white/80 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                {metaItems.join(" · ")}
+              </p>
+            )}
 
-          {/* Layer 4: Action Cluster */}
-          <div className="mt-6 flex items-center gap-3">
-            {asset && (
+            {/* Layer 4 (Processing): Telemetry & Deterministic Progress Rule */}
+            {isProcessing && job && (
               <>
-                <ActionButton
-                  variant="play"
-                  size="lg"
-                  label="Play"
-                  ariaLabel={`Play ${asset.title}`}
-                  href={hrefForWatch(asset.id)}
-                  onFocus={() => prewarmTitle(asset.id)}
-                  onPointerDown={() => prewarmTitle(asset.id)}
-                  leadingIcon="play"
-                />
-                <ActionButton
-                  variant="secondary"
-                  size="lg"
-                  label="More info"
-                  ariaLabel={`More info about ${asset.title}`}
-                  onPress={() => onOpenDetails?.(asset)}
-                  leadingIcon="info"
-                />
+                <p className="tnum mt-2 font-sans text-body-sm font-medium text-white/70 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                  {eta} · Stage: {job.currentStage}
+                </p>
+                <div className="mt-4 w-full max-w-[420px]">
+                  <ProgressRule
+                    fraction={percent / 100}
+                    label={`Preparing ${job.title}`}
+                    valuetext={`${percent} percent preparing`}
+                    tone="signal"
+                    height={4}
+                  />
+                </div>
               </>
             )}
 
-            {isProcessing && job && (
-              <ActionButton
-                variant="play"
-                size="lg"
-                label="View Progress"
-                ariaLabel={`View processing progress for ${job.title}`}
-                onPress={() => onOpenJob?.(job)}
-                leadingIcon="info"
-              />
+            {/* Layer 3: Full synopsis — 14px on mobile, body-md from sm up. Never clamped.
+                Mobile gets full-white text + a tighter, heavier shadow: there is
+                no left veil below lg, so gray text drowns on bright backdrops.
+                sm+ keeps the #D4D4D4 tone that reads as amazing there. */}
+            {asset?.synopsis && (
+              <p className="mt-3 max-w-[560px] font-sans text-sm sm:text-body-md leading-[1.4] text-white sm:text-[#D4D4D4] font-normal drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)] sm:drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                {asset.synopsis}
+              </p>
             )}
+
+            {/* Layer 4: Action Cluster */}
+            <div className="mt-6 flex items-center gap-3">
+              {asset && (
+                <>
+                  <ActionButton
+                    variant="play"
+                    size="lg"
+                    label="Play"
+                    ariaLabel={`Play ${asset.title}`}
+                    href={hrefForWatch(asset.id)}
+                    onFocus={() => prewarmTitle(asset.id)}
+                    onPointerDown={() => prewarmTitle(asset.id)}
+                    leadingIcon="play"
+                  />
+                  <ActionButton
+                    variant="secondary"
+                    size="lg"
+                    label="More info"
+                    ariaLabel={`More info about ${asset.title}`}
+                    onPress={() => onOpenDetails?.(asset)}
+                    leadingIcon="info"
+                  />
+                </>
+              )}
+
+              {isProcessing && job && (
+                <ActionButton
+                  variant="play"
+                  size="lg"
+                  label="View Progress"
+                  ariaLabel={`View processing progress for ${job.title}`}
+                  onPress={() => onOpenJob?.(job)}
+                  leadingIcon="info"
+                />
+              )}
+            </div>
           </div>
         </div>
       </div>
