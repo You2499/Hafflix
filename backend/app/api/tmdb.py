@@ -44,8 +44,31 @@ def tmdb_search(
     with SessionLocal() as session:
         if session.get(Asset, asset_id) is None:
             raise HTTPException(status_code=404, detail="Asset not found")
+
+    import re
+
+    clean_query = query.strip()
+    effective_year = year
+    if effective_year is None:
+        paren_match = re.search(r"\((\d{4})\)", clean_query)
+        year_match = paren_match or re.search(r"\b(19\d{2}|20\d{2})\b", clean_query)
+        if year_match:
+            try:
+                candidate = int(year_match.group(1))
+                if 1900 <= candidate <= 2100:
+                    effective_year = candidate
+                    clean_query = re.sub(r"\(?\b" + str(candidate) + r"\b\)?", "", clean_query).strip()
+            except ValueError:
+                pass
+    else:
+        clean_query = re.sub(r"\(?\b" + str(year) + r"\b\)?", "", clean_query).strip()
+
+    clean_query = re.sub(r"\s+", " ", clean_query).strip() or query.strip()
+
     try:
-        hits = _client().search_movies(query, year)
+        hits = _client().search_movies(clean_query, effective_year)
+        if not hits and effective_year is not None:
+            hits = _client().search_movies(clean_query, None)
     except TmdbError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return [

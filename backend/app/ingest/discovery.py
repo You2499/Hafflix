@@ -61,12 +61,23 @@ def apfs_clone_file(src: Path | str, dst: Path | str) -> bool:
     return False
 
 
-def clean_title_from_filename(filename: str) -> str:
-    """Transform messy torrent/scene filenames into a clean human movie title.
+def parse_title_and_year_from_filename(filename: str) -> tuple[str, int | None]:
+    """Transform messy torrent/scene filenames into a clean human movie title and release year.
 
-    E.g. 'Project.Hail.Mary.2026.2160p.4K.WEB.x265.10bit.AAC5.1-_YTS.BZ_.mkv' -> 'Project Hail Mary'
+    E.g. 'Project.Hail.Mary.2026.2160p.4K.WEB.x265.10bit.AAC5.1-_YTS.BZ_.mkv' -> ('Project Hail Mary', 2026)
     """
     stem = Path(filename).stem
+    # 1. Check for (YYYY) in parens
+    year: int | None = None
+    paren_year_match = re.search(r"\((\d{4})\)", stem)
+    if paren_year_match:
+        try:
+            val = int(paren_year_match.group(1))
+            if 1900 <= val <= 2100:
+                year = val
+        except ValueError:
+            pass
+
     # Remove bracketed release info: [YTS.BZ], (2026), etc.
     cleaned = re.sub(r"\[.*?\]|\(.*?\)|-_.*?_-|_\w+_", " ", stem)
     # Split on release technical tokens
@@ -77,14 +88,19 @@ def clean_title_from_filename(filename: str) -> str:
     }
     parts = re.split(r"[\.\s_\-]+", cleaned)
     title_parts: list[str] = []
-    year: str | None = None
 
     for part in parts:
         if not part:
             continue
         p_lower = part.lower()
         if re.match(r"^(19\d{2}|20\d{2})$", part):
-            year = part
+            if year is None:
+                try:
+                    val = int(part)
+                    if 1900 <= val <= 2100:
+                        year = val
+                except ValueError:
+                    pass
             break
         if p_lower in tokens_to_stop:
             break
@@ -93,9 +109,19 @@ def clean_title_from_filename(filename: str) -> str:
     title = " ".join(title_parts).strip()
     if not title:
         title = stem.replace(".", " ").replace("_", " ").strip()
-    if year and year not in title:
-        title = f"{title} ({year})"
-    return title.title() if title.islower() else title
+    if year:
+        # Strip any standalone occurrence of the year from the title
+        title = re.sub(rf"\b{year}\b", "", title).strip()
+        title = re.sub(r"\(\s*\)", "", title).strip()
+
+    title = re.sub(r"\s+", " ", title).strip(" -_")
+    clean = title.title() if title.islower() else title
+    return clean, year
+
+
+def clean_title_from_filename(filename: str) -> str:
+    """Return clean human movie title without year."""
+    return parse_title_and_year_from_filename(filename)[0]
 
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -110,6 +136,7 @@ class LocalFileCandidate:
     modified_epoch: float
     modified_iso: str
     clean_title: str
+    detected_year: int | None = None
     companion_subtitle: str | None = None
     companion_poster: str | None = None
     all_subtitles_found: list[str] = field(default_factory=list)
@@ -220,6 +247,7 @@ def discover_input_files(input_dir: Path) -> list[LocalFileCandidate]:
         except Exception:
             pass
 
+        parsed_title, parsed_year = parse_title_and_year_from_filename(video_file.name)
         candidates.append(
             LocalFileCandidate(
                 filename=video_file.name,
@@ -228,7 +256,8 @@ def discover_input_files(input_dir: Path) -> list[LocalFileCandidate]:
                 size_formatted=format_bytes(file_size),
                 modified_epoch=st.st_mtime,
                 modified_iso=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
-                clean_title=clean_title_from_filename(video_file.name),
+                clean_title=parsed_title,
+                detected_year=parsed_year,
                 companion_subtitle=companion,
                 companion_poster=companion_poster,
                 all_subtitles_found=matching_subs or all_sub_names,

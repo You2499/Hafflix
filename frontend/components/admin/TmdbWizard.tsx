@@ -109,8 +109,17 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
     setPreview(null);
     setSelectedId(null);
     try {
-      const params = new URLSearchParams({ query });
-      if (/^\d{4}$/.test(year.trim())) params.set("year", year.trim());
+      let q = query.trim();
+      let y = year.trim();
+      const parenMatch = q.match(/\((\d{4})\)/) || q.match(/\b(19\d{2}|20\d{2})\b/);
+      if (parenMatch && !y) {
+        y = parenMatch[1];
+        q = q.replace(parenMatch[0], "").replace(/\(\s*\)/, "").trim();
+        setQuery(q);
+        setYear(y);
+      }
+      const params = new URLSearchParams({ query: q });
+      if (/^\d{4}$/.test(y)) params.set("year", y);
       const res = await fetch(`/api/v3/assets/${assetId}/tmdb/search?${params.toString()}`, { cache: "no-store" });
       if (res.status === 503) throw new Error("TMDB is not configured on the server");
       if (!res.ok) throw new Error(`Search failed: HTTP ${res.status}`);
@@ -250,7 +259,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
               onClick={() => void handleSearch()}
               className="sr-focusable flex h-10 items-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
             >
-              {busy === "search" && <Loader2 className="h-3.5 w-3.5" aria-hidden="true" />}
+              {busy === "search" && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               Find
             </button>
           </div>
@@ -291,7 +300,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
                     )}
                   </span>
                   {busy === "preview" && selectedId === hit.tmdb_id && (
-                    <Loader2 className="h-4 w-4 shrink-0 text-white/60" aria-hidden="true" />
+                    <Loader2 className="h-4 w-4 shrink-0 text-white/60 animate-spin" aria-hidden="true" />
                   )}
                 </button>
               ))}
@@ -328,7 +337,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
           </div>
           {busy === "preview" && !preview ? (
             <p className="flex items-center gap-2 font-sans text-sm text-white/60">
-              <Loader2 className="h-4 w-4" aria-hidden="true" />
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               Loading…
             </p>
           ) : preview ? (
@@ -377,10 +386,30 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
                 type="button"
                 disabled={busy === "import" || selectedId == null}
                 onClick={() => void handleImport()}
-                className="sr-focusable flex h-10 w-full items-center justify-center gap-2 rounded-md bg-white font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
+                className={`sr-focusable relative flex h-10 w-full items-center justify-center gap-2 overflow-hidden rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-all duration-150 ease-out ${
+                  selectedId == null
+                    ? "opacity-40 cursor-not-allowed"
+                    : busy === "import"
+                      ? "cursor-wait"
+                      : "hover:bg-[#E8E8E8]"
+                }`}
               >
-                {busy === "import" && <Loader2 className="h-4 w-4" aria-hidden="true" />}
-                Import
+                {busy === "import" && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-black/15 animate-pulse"
+                  />
+                )}
+                {busy === "import" && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-black/20 to-transparent"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2">
+                  {busy === "import" && <Loader2 className="h-4 w-4 animate-spin text-black" aria-hidden="true" />}
+                  {busy === "import" ? "Importing metadata & artwork…" : "Import"}
+                </span>
               </button>
               {result && (
                 <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3 text-xs">

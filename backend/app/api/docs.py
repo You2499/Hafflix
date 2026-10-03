@@ -119,7 +119,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
       width: 100% !important;
       height: 65px !important;
       background-color: var(--bg-surface) !important;
-      border-bottom: 1px solid var(--border-subtle) !important;
+      border-bottom: none !important;
       box-sizing: border-box !important;
       display: flex !important;
       align-items: center !important;

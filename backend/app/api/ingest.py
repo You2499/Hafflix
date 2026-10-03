@@ -17,6 +17,7 @@ from app.ingest.discovery import (
     apfs_clone_file,
     clean_title_from_filename,
     discover_input_files,
+    parse_title_and_year_from_filename,
 )
 from app.ingest.uploader import store_upload
 from app.ingest.validation import (
@@ -36,6 +37,7 @@ class LocalIngestRequest(BaseModel):
     video_filename: str = Field(description="Filename or relative path inside data/input/")
     subtitle_filename: str | None = Field(default=None, description="Optional subtitle filename inside data/input/")
     poster_filename: str | None = Field(default=None, description="Optional poster filename inside data/input/")
+    release_year: int | None = Field(default=None, ge=1900, le=2100)
 
 
 @router.get("/local-files")
@@ -51,6 +53,7 @@ def list_local_files() -> list[dict[str, Any]]:
             "modified_epoch": c.modified_epoch,
             "modified_iso": c.modified_iso,
             "clean_title": c.clean_title,
+            "detected_year": c.detected_year,
             "companion_subtitle": c.companion_subtitle,
             "companion_poster": c.companion_poster,
             "all_subtitles_found": c.all_subtitles_found,
@@ -119,7 +122,16 @@ async def ingest_local(req: LocalIngestRequest) -> dict[str, str]:
             if poster_ext in {".jpg", ".jpeg", ".png", ".webp"}:
                 source_poster = candidate_poster
 
-    norm_title = safe_title(req.title.strip() or clean_title_from_filename(source_video.name))
+    clean_name, extracted_year = parse_title_and_year_from_filename(source_video.name)
+    user_title = req.title.strip() if req.title else ""
+    if user_title:
+        norm_user, user_year = parse_title_and_year_from_filename(user_title)
+        final_title = norm_user or clean_name
+        final_year = req.release_year or user_year or extracted_year
+    else:
+        final_title = clean_name
+        final_year = req.release_year or extracted_year
+    norm_title = safe_title(final_title)
 
     asset_id = uuid4().hex
     version_id = uuid4().hex
@@ -165,6 +177,7 @@ async def ingest_local(req: LocalIngestRequest) -> dict[str, str]:
             asset = Asset(
                 id=asset_id,
                 title=norm_title,
+                release_year=final_year,
                 state="PROCESSING",
                 source_sha256=digest,
                 poster_url=stored_poster_url,
@@ -252,7 +265,11 @@ async def ingest_upload(
     poster: Annotated[UploadFile | None, File()] = None,
 ) -> dict[str, str]:
     try:
-        normalized_title = safe_title(title)
+        clean_name, extracted_year = parse_title_and_year_from_filename(video.filename or "")
+        clean_user, user_year = parse_title_and_year_from_filename(title)
+        final_title = clean_user or clean_name or title
+        final_year = user_year or extracted_year
+        normalized_title = safe_title(final_title)
         safe_extension(video.filename or "", VIDEO_EXTENSIONS)
         if subtitle is not None:
             safe_extension(subtitle.filename or "", SUBTITLE_EXTENSIONS)
@@ -303,6 +320,7 @@ async def ingest_upload(
             asset = Asset(
                 id=asset_id,
                 title=normalized_title,
+                release_year=final_year,
                 state="PROCESSING",
                 source_sha256=digest,
                 poster_url=stored_poster_url,
@@ -371,7 +389,11 @@ def ingest(
     import shutil
 
     try:
-        normalized_title = safe_title(title)
+        clean_name, extracted_year = parse_title_and_year_from_filename(video.filename or "")
+        clean_user, user_year = parse_title_and_year_from_filename(title)
+        final_title = clean_user or clean_name or title
+        final_year = user_year or extracted_year
+        normalized_title = safe_title(final_title)
         safe_extension(video.filename or "", VIDEO_EXTENSIONS)
         if subtitle is not None:
             safe_extension(subtitle.filename or "", SUBTITLE_EXTENSIONS)
@@ -420,6 +442,7 @@ def ingest(
             asset = Asset(
                 id=asset_id,
                 title=normalized_title,
+                release_year=final_year,
                 state="PROCESSING",
                 source_sha256=stored_video.sha256,
                 poster_url=stored_poster_url,

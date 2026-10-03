@@ -34,7 +34,7 @@ export function AdminTopBar() {
 
   return (
     <header
-      className="sticky top-0 z-50 w-full bg-[#0F0F0F] border-b border-[#1F1F1F]"
+      className="sticky top-0 z-50 w-full bg-[#0F0F0F]"
       style={{ backgroundColor: "#0F0F0F", isolation: "isolate" }}
     >
       <div className="flex h-16 w-full items-center justify-between gap-4 px-6 lg:px-8 xl:px-10">
@@ -60,10 +60,10 @@ export function AdminTopBar() {
                   key={t.id}
                   href={t.href}
                   aria-current={active ? "page" : undefined}
-                  className={`flex h-16 items-center border-b-2 px-3 font-sans text-[13px] font-medium transition-colors duration-150 ease-out ${
+                  className={`rounded-full px-3.5 py-1.5 font-sans text-xs transition-colors duration-150 ${
                     active
-                      ? "border-white text-white"
-                      : "border-transparent text-[#A8A8A8] hover:text-white"
+                      ? "bg-white/10 font-semibold text-white"
+                      : "font-medium text-[#A3A3A3] hover:bg-white/[0.06] hover:text-white"
                   }`}
                 >
                   {t.label}

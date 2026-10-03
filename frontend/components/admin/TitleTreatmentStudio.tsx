@@ -7,6 +7,7 @@ import {
   Eraser,
   Layers,
   Loader2,
+  Magnet,
   Pencil,
   Redo2,
   ScanText,
@@ -60,6 +61,7 @@ function asDisplayCoord(raw: unknown, min: number, max: number): number | null {
 function loadHtmlImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    img.crossOrigin = "anonymous";
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("Could not load overlay image"));
     img.src = src;
@@ -116,6 +118,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
   const [brushSize, setBrushSize] = useState(36);
   const [zoom, setZoom] = useState(1);
   const [refineBg, setRefineBg] = useState<"poster" | "checker">("poster");
+  const [refineBgUrl, setRefineBgUrl] = useState<string | null>(null);
   const [refineReady, setRefineReady] = useState(false);
   const [refineDirty, setRefineDirty] = useState(false);
   // Display size at zoom 1, computed in JS from the working pixels — CSS
@@ -172,6 +175,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
     setRefineDirty(false);
     setRefineBase(null);
     setRefineDims(null);
+    setRefineBgUrl(null);
     undoRef.current = [];
     redoRef.current = [];
     setCanUndo(false);
@@ -616,6 +620,36 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
       if (!pctx) throw new Error("Canvas 2D is unavailable in this browser");
       pctx.drawImage(img, 0, 0, width, height);
       pristineRef.current = pristine;
+
+      // Prepare 1:1 pixel-aligned crop of the source poster matching the cut box
+      const sourcePoster = verticalPreview || posterUrl;
+      if (sourcePoster) {
+        try {
+          const pImg = await loadHtmlImage(sourcePoster);
+          if (pImg.naturalWidth > 0 && pImg.naturalHeight > 0) {
+            const sx = Math.max(0, Math.floor(box.x * pImg.naturalWidth));
+            const sy = Math.max(0, Math.floor(box.y * pImg.naturalHeight));
+            const sw = Math.min(Math.ceil(box.w * pImg.naturalWidth), pImg.naturalWidth - sx);
+            const sh = Math.min(Math.ceil(box.h * pImg.naturalHeight), pImg.naturalHeight - sy);
+            if (sw > 0 && sh > 0) {
+              const bgCanvas = document.createElement("canvas");
+              bgCanvas.width = width;
+              bgCanvas.height = height;
+              const bgCtx = bgCanvas.getContext("2d");
+              if (bgCtx) {
+                bgCtx.drawImage(pImg, sx, sy, sw, sh, 0, 0, width, height);
+                setRefineBgUrl(bgCanvas.toDataURL("image/jpeg", 0.9));
+              }
+            }
+          }
+        } catch {
+          // If poster crop fails (e.g. CORS or network), refineBg falls back to checkerboard
+          setRefineBgUrl(null);
+        }
+      } else {
+        setRefineBgUrl(null);
+      }
+
       const canvas = editCanvasRef.current;
       // The canvas element mounts with this step — wait a frame for it.
       await new Promise((resolve) => window.setTimeout(resolve, 30));
@@ -644,7 +678,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
     } finally {
       setBusy(null);
     }
-  }, [previewUrl, currentUrl]);
+  }, [previewUrl, currentUrl, verticalPreview, posterUrl, box]);
 
   // Entering the refine step lazily boots the canvas session.
   useEffect(() => {
@@ -741,6 +775,13 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
     };
   })();
 
+  const [snapping, setSnapping] = useState(true);
+  const [activeSnapGuides, setActiveSnapGuides] = useState<{
+    xPercent?: number | null;
+    yPercent?: number | null;
+    label?: string | null;
+  }>({});
+
   // Drag-to-place on the card preview: pointer deltas convert to percent
   // of the preview box, clamped so the logo always stays fully on-card
   // (max left accounts for the current width — the fixed slider's flaw).
@@ -748,8 +789,8 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
   const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; pointerId: number } | null>(null);
 
   const beginOverlayDrag = (e: React.PointerEvent<HTMLImageElement>) => {
-    const box = previewBoxRef.current;
-    if (!box) return;
+    const boxEl = previewBoxRef.current;
+    if (!boxEl) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
@@ -763,22 +804,79 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
 
   const moveOverlayDrag = (e: React.PointerEvent<HTMLImageElement>) => {
     const drag = dragRef.current;
-    const box = previewBoxRef.current;
-    if (!drag || !box || e.pointerId !== drag.pointerId) return;
+    const boxEl = previewBoxRef.current;
+    if (!drag || !boxEl || e.pointerId !== drag.pointerId) return;
     e.preventDefault();
-    const rect = box.getBoundingClientRect();
+    const rect = boxEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    setDisplayX(
-      Math.min(100, Math.max(-25, drag.baseX + ((e.clientX - drag.startX) / rect.width) * 100))
-    );
-    setDisplayY(
-      Math.min(100, Math.max(-25, drag.baseY - ((e.clientY - drag.startY) / rect.height) * 100))
-    );
+
+    let targetX = drag.baseX + ((e.clientX - drag.startX) / rect.width) * 100;
+    let targetY = drag.baseY - ((e.clientY - drag.startY) / rect.height) * 100;
+
+    let snappedGuideX: number | null = null;
+    let snappedGuideY: number | null = null;
+    let snapLabel: string | null = null;
+
+    if (snapping && !e.altKey) {
+      const SNAP_TOLERANCE_X = 2.0;
+      const SNAP_TOLERANCE_Y = 2.0;
+
+      // X snap points (in % left offset of the overlay)
+      const xTargets = [
+        { val: (100 - effPlacement.w) / 2, guide: 50, label: "Center (50%)" },
+        { val: 4, guide: 4, label: "Left 4%" },
+        { val: 6, guide: 6, label: "Left 6%" },
+        { val: 8, guide: 8, label: "Left 8%" },
+        { val: 12, guide: 12, label: "Left 12%" },
+        { val: 100 - effPlacement.w - 4, guide: 96, label: "Right 4%" },
+        { val: 100 - effPlacement.w - 6, guide: 94, label: "Right 6%" },
+        { val: 100 - effPlacement.w - 8, guide: 92, label: "Right 8%" },
+        { val: 100 - effPlacement.w - 12, guide: 88, label: "Right 12%" },
+      ];
+
+      for (const t of xTargets) {
+        if (Math.abs(targetX - t.val) <= SNAP_TOLERANCE_X) {
+          targetX = t.val;
+          snappedGuideX = t.guide;
+          snapLabel = t.label;
+          break;
+        }
+      }
+
+      // Y snap points (in % bottom offset of the overlay)
+      const yTargets = [
+        { val: 5, guide: 5, label: "Bottom 5% (Default)" },
+        { val: 8, guide: 8, label: "Bottom 8%" },
+        { val: 10, guide: 10, label: "Bottom 10%" },
+        { val: 12, guide: 12, label: "Bottom 12%" },
+        { val: 16, guide: 16, label: "Bottom 16%" },
+        { val: 50, guide: 50, label: "Center Y (50%)" },
+      ];
+
+      for (const t of yTargets) {
+        if (Math.abs(targetY - t.val) <= SNAP_TOLERANCE_Y) {
+          targetY = t.val;
+          snappedGuideY = t.guide;
+          snapLabel = snapLabel ? `${snapLabel} · ${t.label}` : t.label;
+          break;
+        }
+      }
+    }
+
+    setActiveSnapGuides({
+      xPercent: snappedGuideX,
+      yPercent: snappedGuideY,
+      label: snapLabel,
+    });
+
+    setDisplayX(Math.min(100, Math.max(-25, targetX)));
+    setDisplayY(Math.min(100, Math.max(-25, targetY)));
   };
 
   const endOverlayDrag = (e: React.PointerEvent<HTMLImageElement>) => {
     if (dragRef.current && e.pointerId === dragRef.current.pointerId) {
       dragRef.current = null;
+      setActiveSnapGuides({});
     }
   };
 
@@ -852,7 +950,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   className="flex items-center gap-1.5 rounded-md border border-architectural-subtle px-3.5 py-2 text-xs font-semibold text-white transition-colors duration-150 ease-out hover:border-[#333333] disabled:opacity-50"
                 >
                   {busy === "apply" ? (
-                    <Loader2 className="h-3.5 w-3.5" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : applyOk && !placementDirty ? (
                     <Check className="h-3.5 w-3.5" />
                   ) : null}
@@ -864,7 +962,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   onClick={() => void handleEditExisting()}
                   className="sr-focusable flex h-9 items-center gap-1.5 rounded-md bg-white px-3.5 font-sans text-xs font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
                 >
-                  {busy === "edit" ? <Loader2 className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                  {busy === "edit" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Pencil className="h-3.5 w-3.5" />}
                   Edit values
                 </button>
                 <button
@@ -924,30 +1022,45 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               type="button"
               disabled={!verticalFile || busy === "detect"}
               onClick={() => void handleDetect()}
-              className="sr-focusable relative flex h-10 w-full items-center justify-center gap-2 overflow-hidden rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
+              className={`sr-focusable relative flex h-10 w-full items-center justify-center gap-2 overflow-hidden rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-all duration-150 ease-out ${
+                !verticalFile
+                  ? "opacity-40 cursor-not-allowed"
+                  : busy === "detect"
+                    ? "cursor-wait"
+                    : "hover:bg-[#E8E8E8]"
+              }`}
             >
               {busy === "detect" && detectProgress != null && (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-0 origin-left bg-black/[0.14]"
+                  className="absolute inset-0 origin-left bg-black/20 transition-transform duration-200 ease-out"
                   style={
                     detectAnalyzing
                       ? undefined
-                      : { transform: `scaleX(${Math.max(0.02, Math.min(1, detectProgress))})` }
+                      : { transform: `scaleX(${Math.max(0.04, Math.min(1, detectProgress))})` }
                   }
                 />
               )}
               {busy === "detect" && detectAnalyzing && (
-                <span aria-hidden="true" className="absolute inset-0 bg-black/[0.14]" />
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-black/15 animate-pulse"
+                />
+              )}
+              {busy === "detect" && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-black/20 to-transparent"
+                />
               )}
               <span className="relative z-10 flex items-center gap-2">
-                {busy === "detect" && <Loader2 className="h-3.5 w-3.5" />}
+                {busy === "detect" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {busy === "detect"
                   ? detectAnalyzing
-                    ? "Detecting title…"
+                    ? "Detecting title band…"
                     : detectProgress != null
-                      ? `Uploading ${Math.round(detectProgress * 100)}%`
-                      : "Detect title band"
+                      ? `Uploading poster ${Math.round(detectProgress * 100)}%`
+                      : "Detecting title band…"
                   : token
                     ? "Detect again"
                     : "Detect title band"}
@@ -1092,7 +1205,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                     onClick={() => void handleSave()}
                     className="sr-focusable flex h-10 flex-1 items-center justify-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
                   >
-                    {busy === "save" && <Loader2 className="h-3.5 w-3.5" />}
+                    {busy === "save" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     Save overlay
                   </button>
                 </div>
@@ -1195,24 +1308,35 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               the overlay can never look blown up. */}
           <div className="max-h-[52vh] min-h-60 overflow-auto rounded-md border border-architectural-subtle bg-black p-4">
             <div className="relative mx-auto w-fit max-w-full">
-              {refineBg === "poster" && posterUrl ? (
+              {/* Checkerboard transparency grid */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded"
+                style={{
+                  backgroundImage: `
+                    linear-gradient(45deg, #242424 25%, transparent 25%),
+                    linear-gradient(-45deg, #242424 25%, transparent 25%),
+                    linear-gradient(45deg, transparent 75%, #242424 75%),
+                    linear-gradient(-45deg, transparent 75%, #242424 75%)
+                  `,
+                  backgroundSize: "16px 16px",
+                  backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0",
+                  backgroundColor: "#141414",
+                }}
+              />
+              {refineBg === "poster" && refineBgUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={posterUrl}
+                  src={refineBgUrl}
                   alt=""
                   aria-hidden="true"
                   draggable={false}
-                  className="pointer-events-none absolute inset-0 h-full w-full object-contain opacity-60"
-                />
-              ) : (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-[#181818]"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-fill opacity-65"
                 />
               )}
             {busy === "refine" && !refineReady ? (
               <div className="relative z-10 flex min-h-60 items-center justify-center gap-2 p-10 font-sans tnum text-[11px] text-text-tertiary">
-                <Loader2 className="h-4 w-4" />
+                <Loader2 className="h-4 w-4 animate-spin" />
                 Preparing canvas…
               </div>
             ) : (
@@ -1252,7 +1376,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               onClick={() => void handleSaveRefined()}
               className="sr-focusable flex h-10 flex-1 items-center justify-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
             >
-              {busy === "save" && <Loader2 className="h-3.5 w-3.5" />}
+              {busy === "save" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Save refined overlay
             </button>
           </div>
@@ -1265,24 +1389,40 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
             {slider("Overlay size", displayScale, 0.4, 1, 0.01, setDisplayScale, (v) => `${Math.round(v * 100)}%`)}
             {slider("Overlay width", effPlacement.w, 10, 100, 0.5, (v) => setDisplayW(v), (v) => `${Math.round(v)}%`)}
           </div>
-          <div className="mt-1 flex items-center justify-between">
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
             <p className="font-sans tnum text-[10px] text-text-tertiary">
               Drag the logo on the card preview to place it ·{" "}
               {`left ${Math.round(effPlacement.x)}% · bottom ${Math.round(effPlacement.y)}%`}
             </p>
-            {(displayX != null || displayY != null || displayW != null) && (
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setDisplayX(null);
-                  setDisplayY(null);
-                  setDisplayW(null);
-                }}
-                className="font-sans tnum text-[10px] text-text-secondary underline-offset-2 hover:text-white hover:underline"
+                onClick={() => setSnapping((s) => !s)}
+                aria-pressed={snapping}
+                title={snapping ? "Magnetic snapping enabled (hold Alt to bypass)" : "Magnetic snapping disabled"}
+                className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ease-out ${
+                  snapping
+                    ? "border border-cyan-500/40 bg-cyan-500/20 text-cyan-300"
+                    : "border border-architectural-subtle text-text-tertiary hover:text-white"
+                }`}
               >
-                Reset position
+                <Magnet className="h-3 w-3" />
+                <span>Snap {snapping ? "On" : "Off"}</span>
               </button>
-            )}
+              {(displayX != null || displayY != null || displayW != null) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDisplayX(null);
+                    setDisplayY(null);
+                    setDisplayW(null);
+                  }}
+                  className="font-sans tnum text-[10px] text-text-secondary underline-offset-2 hover:text-white hover:underline"
+                >
+                  Reset position
+                </button>
+              )}
+            </div>
           </div>
 
           {(currentUrl || posterUrl) && (
@@ -1292,6 +1432,24 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 {posterUrl && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                )}
+                {/* Active snapping guide lines */}
+                {activeSnapGuides.xPercent != null && (
+                  <div
+                    className="pointer-events-none absolute top-0 bottom-0 z-20 border-l border-cyan-400 border-dashed shadow-[0_0_8px_rgba(34,211,238,0.8)]"
+                    style={{ left: `${activeSnapGuides.xPercent}%` }}
+                  />
+                )}
+                {activeSnapGuides.yPercent != null && (
+                  <div
+                    className="pointer-events-none absolute left-0 right-0 z-20 border-t border-cyan-400 border-dashed shadow-[0_0_8px_rgba(34,211,238,0.8)]"
+                    style={{ bottom: `${activeSnapGuides.yPercent}%` }}
+                  />
+                )}
+                {activeSnapGuides.label && (
+                  <div className="pointer-events-none absolute top-2 right-2 z-30 rounded-full bg-cyan-950/80 px-2 py-0.5 font-sans tnum text-[10px] font-medium text-cyan-300 border border-cyan-500/40 backdrop-blur-sm shadow-sm">
+                    {activeSnapGuides.label}
+                  </div>
                 )}
                 {(previewUrl || currentUrl) && (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -1303,7 +1461,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                     onPointerMove={moveOverlayDrag}
                     onPointerUp={endOverlayDrag}
                     onPointerCancel={endOverlayDrag}
-                    className="absolute z-10 origin-bottom cursor-move touch-none drop-"
+                    className="absolute z-10 origin-bottom cursor-move touch-none drop-shadow-lg"
                     style={{
                       left: `${effPlacement.x}%`,
                       bottom: `${effPlacement.y}%`,
@@ -1326,7 +1484,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
               className="flex flex-1 items-center justify-center gap-2 rounded-md border border-architectural-subtle px-4 py-2.5 text-xs font-semibold text-white transition-colors duration-150 ease-out hover:border-[#333333] disabled:opacity-50"
             >
               {busy === "apply" ? (
-                <Loader2 className="h-3.5 w-3.5" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : applyOk && !placementDirty ? (
                 <Check className="h-3.5 w-3.5" />
               ) : null}

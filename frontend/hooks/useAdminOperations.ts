@@ -26,6 +26,7 @@ export interface LocalFileCandidate {
   modified_epoch: number;
   modified_iso: string;
   clean_title: string;
+  detected_year?: number | null;
   companion_subtitle: string | null;
   companion_poster?: string | null;
   all_subtitles_found: string[];
