@@ -660,17 +660,28 @@ export default function HafflixPage() {
           aria-label={tab === "shows" ? "Shows" : "Movies"}
           className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12 pb-20"
         >
-          {/* Crimson brand ambient bloom — scoped strictly to Shows and Movies, unmounts cleanly with tab */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-24 h-[1100px] overflow-hidden">
+          {/* Crimson brand ambient bloom — full bold signature intensity (0.55 top bloom + 0.3 deep drift) */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 -top-24 h-[2200px] overflow-hidden">
             <div
-              className="absolute inset-x-0 top-0 h-[900px] transition-opacity duration-500 ease-out"
+              className="absolute inset-x-0 top-0 h-[1100px] transition-opacity duration-500 ease-out"
               style={{
                 backgroundColor: "#E60023",
-                opacity: 0.28,
+                opacity: 0.55,
                 maskImage:
                   "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
                 WebkitMaskImage:
                   "radial-gradient(120% 90% at 50% 340px, black 0%, rgba(0,0,0,0.35) 45%, transparent 72%)",
+              }}
+            />
+            <div
+              className="absolute inset-x-0 top-0 h-[2200px] transition-opacity duration-500 ease-out"
+              style={{
+                backgroundColor: "#E60023",
+                opacity: 0.3,
+                maskImage:
+                  "linear-gradient(to bottom, black 0px, transparent 2000px)",
+                WebkitMaskImage:
+                  "linear-gradient(to bottom, black 0px, transparent 2000px)",
               }}
             />
           </div>
