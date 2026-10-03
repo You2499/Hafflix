@@ -25,7 +25,7 @@ interface LiveTerminalConsoleProps {
 
 export type CategoryFilter = "ALL" | "VIDEO" | "AUDIO" | "VMAF" | "QC" | "ERRORS";
 
-const MAX_RENDERED_LINES = 300;
+const MAX_RENDERED_LINES = 1000;
 
 export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(function LiveTerminalConsole({
   logs,
@@ -35,40 +35,55 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
   jobTitle,
 }) {
   const terminalRef = useRef<HTMLDivElement | null>(null);
+  const lastScrollTopRef = useRef<number>(0);
   const [autoScroll, setAutoScroll] = useState(true);
   const [filterText, setFilterText] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>("ALL");
   const [hasCopied, setHasCopied] = useState(false);
 
-  // Identity of the newest row drives follow, never the array length:
-  // the store caps at 2000 rows, so length plateaus while rows keep
-  // shifting — keying the effect off length froze follow mid-encode.
-  // The trailing row id advances with every batch that carries data.
+  // Identity of the newest row drives follow
   const lastLog = logs.length > 0 ? logs[logs.length - 1] : undefined;
   const lastLogId = lastLog?.id ?? null;
 
-  // Asynchronous auto-scroll using requestAnimationFrame (eliminates synchronous layout thrashing)
+  // Asynchronous auto-scroll using requestAnimationFrame
   useEffect(() => {
     if (autoScroll && terminalRef.current) {
       const rafId = requestAnimationFrame(() => {
         if (terminalRef.current) {
           terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
+          lastScrollTopRef.current = terminalRef.current.scrollTop;
         }
       });
       return () => cancelAnimationFrame(rafId);
     }
-  }, [autoScroll, lastLogId]);
+  }, [autoScroll, lastLogId, logs.length]);
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.deltaY < 0) {
+      // User scrolled up with wheel/trackpad
+      setAutoScroll(false);
+    }
+  };
 
   const handleScroll = () => {
     if (!terminalRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } = terminalRef.current;
-    const isAtBottom = scrollHeight - scrollTop - clientHeight < 50;
-    setAutoScroll(isAtBottom);
+    const isAtBottom = scrollHeight - scrollTop - clientHeight < 100;
+
+    if (isAtBottom) {
+      setAutoScroll(true);
+    } else if (scrollTop < lastScrollTopRef.current - 10) {
+      // User scrolled upwards
+      setAutoScroll(false);
+    }
+
+    lastScrollTopRef.current = scrollTop;
   };
 
   const scrollToBottom = () => {
     if (terminalRef.current) {
       terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
+      lastScrollTopRef.current = terminalRef.current.scrollTop;
       setAutoScroll(true);
     }
   };
@@ -235,6 +250,7 @@ export const LiveTerminalConsole: React.FC<LiveTerminalConsoleProps> = memo(func
         <div
           ref={terminalRef}
           onScroll={handleScroll}
+          onWheel={handleWheel}
           className="terminal h-[380px] select-text space-y-0.5 overflow-y-auto p-3 text-xs"
         >
           {visibleLogs.length === 0 ? (

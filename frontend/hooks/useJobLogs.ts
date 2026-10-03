@@ -21,7 +21,7 @@ interface UseJobLogsOptions {
   onMetricsUpdate?: (metrics: TelemetryMetrics, stage: string) => void;
 }
 
-const MAX_LOGS_CAPACITY = 2000;
+const MAX_LOGS_CAPACITY = 20000;
 const BATCH_FLUSH_INTERVAL_MS = 100;
 
 export function useJobLogs({
@@ -104,7 +104,7 @@ export function useJobLogs({
 
     // 1. Fetch initial tail (wide enough to include stage completions from
     // hours ago — the ladder monitor derives done-state from history).
-    fetch(`/api/v3/processing/${jobId}/logs?limit=1000`, { cache: "no-store" })
+    fetch(`/api/v3/processing/${jobId}/logs?limit=20000`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : []))
       .then((initialLogs: LogEntry[]) => {
         if (!isMounted) return;

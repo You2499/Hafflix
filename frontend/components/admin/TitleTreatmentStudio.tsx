@@ -135,6 +135,8 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
   const redoRef = useRef<ImageData[]>([]);
   const drawingRef = useRef<{ lastX: number; lastY: number; pointerId: number } | null>(null);
   const ownedBlobRef = useRef<string | null>(null);
+  const overlayImgRef = useRef<HTMLImageElement | null>(null);
+  const lastRefinedUrlRef = useRef<string | null>(null);
 
   const loadCurrent = useCallback(async () => {
     try {
@@ -274,6 +276,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
         if (prev) URL.revokeObjectURL(prev);
         return URL.createObjectURL(blob);
       });
+      setRefineReady(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Preview failed");
     } finally {
@@ -600,6 +603,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
     setBusy("refine");
     setError(null);
     try {
+      lastRefinedUrlRef.current = sourceUrl;
       let objectUrl = previewUrl;
       if (!objectUrl && currentUrl) {
         const fetched = await fetch(currentUrl, { cache: "no-store" });
@@ -691,10 +695,11 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
 
   // Entering the refine step lazily boots the canvas session.
   useEffect(() => {
-    if (step === "refine" && !refineReady && busy !== "refine") {
+    const sourceUrl = previewUrl || currentUrl;
+    if (step === "refine" && (!refineReady || lastRefinedUrlRef.current !== sourceUrl) && busy !== "refine" && sourceUrl) {
       void openRefine();
     }
-  }, [step, refineReady, busy, openRefine]);
+  }, [step, refineReady, busy, openRefine, previewUrl, currentUrl]);
 
   // Explicit display dims = base fit × zoom. Applied imperatively so no
   // stylesheet rule can stretch the canvas past its box. Self-healing:
@@ -853,13 +858,20 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
       }
 
       // Y snap points (in % bottom offset of the overlay)
+      let halfHeightPercent = 0;
+      if (overlayImgRef.current && rect.height > 0) {
+        const imgRect = overlayImgRef.current.getBoundingClientRect();
+        halfHeightPercent = (imgRect.height / (2 * rect.height)) * 100;
+      }
+      const centerYVal = 50 - halfHeightPercent;
+
       const yTargets = [
         { val: 5, guide: 5, label: "Bottom 5% (Default)" },
         { val: 8, guide: 8, label: "Bottom 8%" },
         { val: 10, guide: 10, label: "Bottom 10%" },
         { val: 12, guide: 12, label: "Bottom 12%" },
         { val: 16, guide: 16, label: "Bottom 16%" },
-        { val: 50, guide: 50, label: "Center Y (50%)" },
+        { val: centerYVal, guide: 50, label: "Center Y (50%)" },
       ];
 
       for (const t of yTargets) {
@@ -900,7 +912,12 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
       key={s.id}
       type="button"
       disabled={!s.enabled || busy === "refine"}
-      onClick={() => setStep(s.id)}
+      onClick={() => {
+        if (s.id === "refine" && lastRefinedUrlRef.current !== (previewUrl || currentUrl)) {
+          setRefineReady(false);
+        }
+        setStep(s.id);
+      }}
       aria-current={s.id === step ? "step" : undefined}
       className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-40 ${
         s.id === step ? "bg-white text-black" : "border border-architectural-subtle text-text-secondary hover:text-white"
@@ -1203,7 +1220,10 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                   <button
                     type="button"
                     disabled={!previewUrl && !currentUrl}
-                    onClick={() => setStep("refine")}
+                    onClick={() => {
+                      setRefineReady(false);
+                      setStep("refine");
+                    }}
                     className="flex flex-1 items-center justify-center gap-2 rounded-md border border-architectural-subtle px-4 py-2.5 text-xs font-semibold text-white transition-colors duration-150 ease-out hover:border-[#333333] disabled:opacity-50"
                   >
                     Refine pixels
@@ -1463,6 +1483,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 {(previewUrl || currentUrl) && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
+                    ref={overlayImgRef}
                     src={previewUrl || currentUrl || ""}
                     alt={`${assetTitle} title treatment`}
                     draggable={false}

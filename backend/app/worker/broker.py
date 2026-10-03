@@ -33,7 +33,7 @@ class LogDistributor:
     events to SQLite `job_logs` in WAL mode.
     """
 
-    def __init__(self, memory_ring_limit: int = 2000):
+    def __init__(self, memory_ring_limit: int = 20000):
         self._lock = threading.Lock()
         self._seq = 0
         self._shutdown = False

@@ -189,7 +189,7 @@ def get_job_renditions(job_id: str) -> list[dict[str, Any]]:
 
 
 @router.get("/{job_id}/logs")
-def get_job_logs(job_id: str, limit: int = Query(default=300, le=1000)) -> list[dict[str, Any]]:
+def get_job_logs(job_id: str, limit: int = Query(default=300, le=20000)) -> list[dict[str, Any]]:
     entries = log_broker.get_recent_logs(job_id, limit=limit)
     return [
         {

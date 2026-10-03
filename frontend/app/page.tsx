@@ -513,7 +513,7 @@ export default function HafflixPage() {
   // without a billboard edge to melt.
   // Adaptive page wash: a single tint sampled from the hero art fills the
   // whole interface and eases to black at the bottom.
-  const heroArt = !isSearching
+  const heroArt = !isSearching && tab !== "shows"
     ? (heroAsset?.backdropUrl || heroAsset?.posterUrl || processingHero?.posterUrl || null)
     : null;
   const heroTint = useAdaptiveTint(heroArt);
@@ -537,7 +537,7 @@ export default function HafflixPage() {
   }, [heroCoverId]);
 
   // Keep wash visible once heroTint is known; hue morphs smoothly via CSS duration-1000 without flash
-  const isWashVisible = Boolean(heroTint && (spotReady || heroAsset || processingHero));
+  const isWashVisible = Boolean(heroTint && (heroAsset || processingHero) && tab !== "shows");
 
   return (
     <div className="relative min-h-screen bg-[#0A0A0A] font-sans text-white">
@@ -601,84 +601,7 @@ export default function HafflixPage() {
           never remount them. */}
       <div className="relative"
       >
-      {/* Billboard slot: hero content, else the skeleton — the section
-          never collapses to nothing, so no layout snap at any wait. */}
-      {!isSearching && hasHeroContent ? (
-        <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
-          {heroAsset ? (
-            <Spotlight
-              key={heroAsset.id}
-              asset={heroAsset}
-              onOpenDetails={openDetails}
-              onReady={markSpotReady}
-            />
-          ) : processingHero ? (
-            <Spotlight
-              key={processingHero.id}
-              job={processingHero}
-              onOpenJob={openProgress}
-              onReady={markSpotReady}
-            />
-          ) : null}
-          {/* Skeleton cover over the decoding card — smooth crossfade dissolve, lifts
-              once the card is complete. Never an abrupt hard cut, never an empty black void. */}
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12 z-20 transition-opacity duration-500 ease-out ${
-              spotReady && !switchCover ? "opacity-0" : "opacity-100"
-            }`}
-          >
-            <SpotlightSkeleton />
-          </div>
-        </div>
-      ) : !isSearching ? (
-        <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
-          <SpotlightSkeleton />
-        </div>
-      ) : null}
-
-      {!isSearching && (
-        <div className="relative z-20 pb-20">
-          {(railJobs.length > 0 || catalog.failed.length > 0) && (
-            <PreparationRail
-              jobs={railJobs}
-              failed={catalog.failed}
-              onOpenJob={openProgress}
-              onOpenFailed={openFailure}
-            />
-          )}
-
-          {showContinue && (
-            <ResumeRail
-              items={continueItems.filter((i) => assetsById.has(i.asset_id))}
-              assetsById={assetsById}
-              onOpenDetails={openDetails}
-              onPlay={handlePlay}
-              playingId={measuringId}
-              onRemove={(assetId) => {
-                const item = continueItems.find((i) => i.asset_id === assetId);
-                removeContinue(assetId);
-                if (item) {
-                  setToast({
-                    message: "Removed from continue watching",
-                    action: { label: "Undo", onPress: () => restoreContinue(item) },
-                  });
-                }
-              }}
-              onRestore={restoreContinue}
-            />
-          )}
-
-          <GenreRails
-            rows={catalog.genreRows}
-            isLoading={!railsReady}
-            onOpenDetails={openDetails}
-            onPlay={handlePlay}
-            playingId={measuringId}
-          />
-        </div>
-      )}
-
+      {/* Search mode: displays search results in catalog grid */}
       {isSearching ? (
         <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pt-24 pb-12">
           <span className="sr-only" role="status" aria-live="polite">
@@ -717,8 +640,82 @@ export default function HafflixPage() {
             )}
           </div>
         </main>
+      ) : tab === "shows" ? (
+        /* Shows / Series tab: dedicated TV Shows stage */
+        <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pt-28 pb-20">
+          <EmptyStage
+            kind="shows"
+            onReset={() => handleTabChange("movies")}
+          />
+        </main>
       ) : (
+        /* Home & Movies tabs */
         <>
+          {/* Billboard slot: hero content, else the skeleton during initial load */}
+          {hasHeroContent ? (
+            <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
+              {heroAsset ? (
+                <Spotlight
+                  key={heroAsset.id}
+                  asset={heroAsset}
+                  onOpenDetails={openDetails}
+                  onReady={markSpotReady}
+                />
+              ) : processingHero ? (
+                <Spotlight
+                  key={processingHero.id}
+                  job={processingHero}
+                  onOpenJob={openProgress}
+                  onReady={markSpotReady}
+                />
+              ) : null}
+            </div>
+          ) : isLoading ? (
+            <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
+              <SpotlightSkeleton />
+            </div>
+          ) : null}
+
+          <div className="relative z-20 pb-20">
+            {tab === "home" && (railJobs.length > 0 || catalog.failed.length > 0) && (
+              <PreparationRail
+                jobs={railJobs}
+                failed={catalog.failed}
+                onOpenJob={openProgress}
+                onOpenFailed={openFailure}
+              />
+            )}
+
+            {showContinue && (
+              <ResumeRail
+                items={continueItems.filter((i) => assetsById.has(i.asset_id))}
+                assetsById={assetsById}
+                onOpenDetails={openDetails}
+                onPlay={handlePlay}
+                playingId={measuringId}
+                onRemove={(assetId) => {
+                  const item = continueItems.find((i) => i.asset_id === assetId);
+                  removeContinue(assetId);
+                  if (item) {
+                    setToast({
+                      message: "Removed from continue watching",
+                      action: { label: "Undo", onPress: () => restoreContinue(item) },
+                    });
+                  }
+                }}
+                onRestore={restoreContinue}
+              />
+            )}
+
+            <GenreRails
+              rows={catalog.genreRows}
+              isLoading={!railsReady}
+              onOpenDetails={openDetails}
+              onPlay={handlePlay}
+              playingId={measuringId}
+            />
+          </div>
+
           {error && (
             <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
               {(() => {

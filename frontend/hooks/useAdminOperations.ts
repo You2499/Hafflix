@@ -242,7 +242,8 @@ export function useAdminOperations() {
             if (prev.some((item) => item.id === entry.id)) {
               return prev;
             }
-            return [...prev.slice(-1999), entry];
+            const next = [...prev, entry];
+            return next.length > 20000 ? next.slice(-20000) : next;
           });
         }
       } catch {
@@ -266,7 +267,7 @@ export function useAdminOperations() {
         // Flush queue
         const queued = pausedQueueRef.current;
         pausedQueueRef.current = [];
-        setLogs((prev) => [...prev, ...queued].slice(-2000));
+        setLogs((prev) => [...prev, ...queued].slice(-20000));
       }
       return !paused;
     });

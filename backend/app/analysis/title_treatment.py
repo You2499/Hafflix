@@ -453,17 +453,4 @@ def extract_title(
     rgba = np.dstack(
         [cv2.cvtColor(crop, cv2.COLOR_BGR2RGB), (alpha * 255).astype(np.uint8)]
     )
-    image = Image.fromarray(rgba, mode="RGBA")
-    # Shrink-wrap: trim transparent borders so overlay position sliders
-    # map 1:1 to visible ink. Without this, cut-box padding becomes
-    # permanent transparent margin and "left: 0%" can never touch the edge.
-    # The alpha cutoff sits above feather halo and faint wash (which would
-    # otherwise hold the space), with 2px breathing room for soft edges.
-    alpha_channel = np.array(image)[:, :, 3]
-    ys, xs = np.where(alpha_channel > 24)
-    if len(xs) > 0 and len(ys) > 0:
-        x0, x1 = max(0, xs.min() - 2), min(image.width, xs.max() + 3)
-        y0, y1 = max(0, ys.min() - 2), min(image.height, ys.max() + 3)
-        if x1 > x0 and y1 > y0:
-            image = image.crop((x0, y0, x1, y1))
-    return image
+    return Image.fromarray(rgba, mode="RGBA")

@@ -1,10 +1,10 @@
 "use client";
 
 import React from "react";
-import { Bookmark, Clapperboard, Film, Search, Tags } from "lucide-react";
+import { Bookmark, Clapperboard, Film, Search, Tags, Tv } from "lucide-react";
 import { ActionButton } from "./primitives/ActionButton";
 
-export type EmptyKind = "library" | "watchlist" | "search" | "preparing" | "unenriched";
+export type EmptyKind = "library" | "watchlist" | "search" | "preparing" | "unenriched" | "shows";
 
 interface EmptyStageProps {
   kind: EmptyKind;
@@ -129,6 +129,27 @@ export function EmptyStage({ kind, query, onReset, onViewQueue }: EmptyStageProp
               size="md"
               label="Browse catalog"
               ariaLabel="Browse catalog"
+              onPress={onReset}
+            />
+          ) : undefined
+        }
+      />
+    );
+  }
+
+  if (kind === "shows") {
+    return (
+      <Shell
+        icon={<Tv className={iconClass} strokeWidth={1.5} aria-hidden="true" />}
+        title="Television & Series"
+        body="No TV series in library yet. Feature films are available to stream in Movies, and new episodic series will arrive here automatically."
+        action={
+          onReset ? (
+            <ActionButton
+              variant="primary"
+              size="md"
+              label="Explore Movies"
+              ariaLabel="Switch to Movies catalog"
               onPress={onReset}
             />
           ) : undefined
