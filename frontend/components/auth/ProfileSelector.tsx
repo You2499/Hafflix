@@ -7,12 +7,12 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useQuery, useMutation, useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { CustomPasswordInput } from "@/components/primitives/CustomPasswordInput";
-import { AuthLoadingScreen } from "./AuthLoadingScreen";
 import { ProfileAvatar } from "./ProfileAvatar";
 import { friendlyAuthError } from "./authErrors";
 
 interface ProfileSelectorProps {
   onLogin: (session: { userId: string; username: string; role: string }) => void;
+  isLogout?: boolean;
 }
 
 /**
@@ -27,7 +27,7 @@ const EASE: [number, number, number, number] = [0, 0, 0.2, 1];
 const STAGGER_STEP = 0.07;
 const STAGGER_BASE_DELAY = 0.1;
 
-export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
+export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorProps) {
   const users = useQuery(api.users.list);
   const loginMutation = useMutation(api.users.login);
   const convex = useConvex();
@@ -126,49 +126,66 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
 
   return (
     <motion.main
-      initial={{ opacity: 0 }}
+      initial={isLogout ? { opacity: 0 } : false}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.35, ease: EASE }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#0A0A0A] text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
     >
-      {/* Ambient brand red radial wash: smoothly blooms/eases into view on mount/logout */}
+      {/* Ambient brand red radial wash: smoothly blooms/eases into view on logout;
+          held steady on cold refresh to eliminate any black flash. */}
       <motion.div
         aria-hidden="true"
-        initial={{ opacity: 0 }}
+        initial={isLogout ? { opacity: 0 } : false}
         animate={{ opacity: 1 }}
-        transition={{ duration: 0.6, ease: EASE, delay: 0.05 }}
+        transition={{ duration: 0.6, ease: EASE, delay: isLogout ? 0.05 : 0 }}
         className="pointer-events-none absolute inset-0"
         style={{
           background: `radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, ${washCore} 42%, transparent) 0%, color-mix(in srgb, ${washCore} 15%, transparent) 45%, transparent 72%)`,
         }}
       />
-      {/* Hafflix lockup — identical bar geometry to the main Masthead */}
-      {users !== undefined && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.45, ease: EASE, delay: 0.08 }}
-          className="absolute top-4 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14"
-        >
-          <Image
-            src="/hafflix-logo.png"
-            alt="Hafflix"
-            width={640}
-            height={181}
-            priority
-            className="h-6 w-auto object-contain"
-          />
-        </motion.div>
-      )}
+      {/* Hafflix lockup — matches preveil and main Masthead bar geometry exactly */}
+      <motion.div
+        initial={isLogout ? { opacity: 0 } : false}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.45, ease: EASE, delay: isLogout ? 0.08 : 0 }}
+        className="absolute top-4 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14"
+      >
+        <Image
+          src="/hafflix-logo.png"
+          alt="Hafflix"
+          width={640}
+          height={181}
+          priority
+          className="h-6 w-auto object-contain"
+        />
+      </motion.div>
 
       <div className="w-full max-w-5xl px-6 flex flex-col items-center">
-        {/* Loader hands off to the grid; grid/password overlap. While Convex
-            users resolve, hold the exact instant veil (same pixels as the
-            pre-hydration gate) — never a second, separate loader. */}
+        {/* Profile grid / password view: while Convex resolves users, hold a calm
+            skeleton placeholder without rendering a separate full-screen veil. */}
         <AnimatePresence mode="wait">
           {users === undefined ? (
-            <AuthLoadingScreen key="auth-loading" instant />
+            <motion.div
+              key="grid-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, transition: { duration: 0.16, ease: EASE } }}
+              transition={{ duration: 0.2, ease: EASE }}
+              className="flex flex-col items-center w-full"
+            >
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight text-white mb-6 sm:mb-8">
+                Who&apos;s watching?
+              </h1>
+              <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2 md:gap-2 lg:gap-4">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="flex flex-col items-center gap-2.5 rounded-2xl px-2.5 py-3 lg:px-4 lg:py-4">
+                    <div className="w-24 h-24 sm:w-28 sm:h-28 md:w-28 md:h-28 lg:w-32 lg:h-32 rounded-md bg-[#181818] border border-[#262626]" />
+                    <div className="h-4 w-16 rounded bg-[#222222] mt-1" />
+                  </div>
+                ))}
+              </div>
+            </motion.div>
           ) : (
             <AnimatePresence mode="popLayout" key="views">
               {!selectedUser ? (

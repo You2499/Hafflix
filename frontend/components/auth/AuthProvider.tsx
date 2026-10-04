@@ -32,6 +32,7 @@ const SESSION_KEY = "hafflix:session";
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [isLoggedOut, setIsLoggedOut] = useState(false);
 
   // Hydrate from localStorage on mount
   useEffect(() => {
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (e.key !== SESSION_KEY) return;
       try {
         if (!e.newValue) {
+          setIsLoggedOut(true);
           setSession(null);
           return;
         }
@@ -63,9 +65,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (parsed.userId && parsed.username) {
           setSession(parsed);
         } else {
+          setIsLoggedOut(true);
           setSession(null);
         }
       } catch {
+        setIsLoggedOut(true);
         setSession(null);
       }
     };
@@ -73,7 +77,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const handleLogin = useCallback((data: { userId: string; username: string; role: string }) => {    const newSession: AuthSession = {
+  const handleLogin = useCallback((data: { userId: string; username: string; role: string }) => {
+    setIsLoggedOut(false);
+    const newSession: AuthSession = {
       userId: data.userId,
       username: data.username,
       role: data.role as "admin" | "viewer",
@@ -95,6 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    setIsLoggedOut(true);
     setSession(null);
     localStorage.removeItem(SESSION_KEY);
     // Clean slate: strip tab/dialog params so the next login lands on
@@ -138,7 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext value={{ session, logout, isAdmin }}>
       <AnimatePresence>
         {!session ? (
-          <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
+          <ProfileSelector key="auth-profiles" onLogin={handleLogin} isLogout={isLoggedOut} />
         ) : (
           // Same fade language as tab switches: the app eases in over the
           // departing auth screen instead of cutting.

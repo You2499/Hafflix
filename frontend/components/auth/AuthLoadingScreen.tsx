@@ -48,7 +48,6 @@ export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: bo
   if (bare) return mark;
 
   if (instant) {
-    const mark = "h-9 w-auto object-contain px-8 sm:h-11 md:h-12";
     return (
       <div
         role="status"
@@ -56,11 +55,23 @@ export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: bo
         className="hx-full-height fixed inset-0 z-50 overflow-hidden select-none bg-[#0A0A0A]"
       >
         {/* Brand canvas — profile-selector handoff. Hidden by CSS for
-            returning sessions (see .preveil-* rules). */}
-        <div aria-hidden="true" className="preveil-red absolute inset-0 flex items-center justify-center bg-[#0A0A0A]">
-          <p className="sr-only">Loading Hafflix</p>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/hafflix-logo.png" alt="" width={640} height={181} draggable={false} className={mark} />
+            returning sessions (see .preveil-* rules).
+            Top-left lockup matches ProfileSelector and Masthead geometry
+            exactly, so refresh on the profile screen hands off with zero
+            logo jump, shift or double-render. */}
+        <div aria-hidden="true" className="preveil-red absolute inset-0 bg-[#0A0A0A]">
+          <div className="absolute top-4 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14">
+            <p className="sr-only">Loading Hafflix</p>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/hafflix-logo.png"
+              alt=""
+              width={640}
+              height={181}
+              draggable={false}
+              className="h-6 w-auto object-contain"
+            />
+          </div>
         </div>
         {/* Flat canvas — returning sessions skip every loader. No logo, no
             mock, no motion: the page background color, so hydration lands
