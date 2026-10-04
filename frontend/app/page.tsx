@@ -171,37 +171,56 @@ export default function HafflixPage() {
   // Billboard stability policy (per viewer — every profile gets its own
   // hero, stored in Convex and subscribed realtime so all tabs and devices
   // converge). The hero changes only when (a) nothing is stored yet (first
-  // run, or right after profile login clears it), (b) the stored hero
-  // leaves the library or gets finished, (c) an admin pins another title,
-  // (d) the viewer navigates tabs (explicit re-evaluation), or (e) a new
-  // arrival published after the hero was saved outranks it — new titles
-  // break through on their own, refreshes with no new arrivals keep it.
-  // Adoption waits for every hero input (library + continue + publish
-  // timestamps + stored state) so a slow query can never lock a premature
-  // pick — this is what also fixes cold starts for brand-new profiles.
-  // Per-tab heroes: Home, Shows and Movies freeze independently (same
-  // picker and pool today — per-tab candidate pools plug in here later).
-  const heroState = useQuery(api.spotlight.getState, { userId: viewerId, tab });
+  // run for a fresh profile), (b) the stored hero leaves the library or
+  // gets finished, (c) an admin pins another title, or (d) a new arrival
+  // published after the hero was saved outranks it — new titles break through
+  // on their own, refreshes with no new arrivals keep it.
+  // The billboard slot is pinned to tab "home" so tab switches to Shows or
+  // Movies never invalidate the Home hero query.
+  const heroState = useQuery(api.spotlight.getState, { userId: viewerId, tab: "home" });
   const saveHeroState = useMutation(api.spotlight.saveState);
   const heroSettled =
     railsReady && publishedMovies !== undefined && heroState !== undefined;
   const [heroRepick, setHeroRepick] = useState(0);
   const liveHeroId = catalog.heroPick?.id ?? null;
   const completedSet = useMemo(() => new Set(completedIds), [completedIds]);
-  const lastKnownHeroIdRef = useRef<string | null>(null);
-  const storedHeroId = heroState?.assetId ?? lastKnownHeroIdRef.current ?? liveHeroId;
+
+  // Frame-0 synchronous cache: restores the user's previously settled hero
+  // immediately so page refresh or profile login never guesses prematurely.
+  const cachedHeroId = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.localStorage.getItem(`hafflix:hero:${viewerId}`);
+    } catch {
+      return null;
+    }
+  }, [viewerId]);
+  const lastKnownHeroIdRef = useRef<string | null>(cachedHeroId);
+  useEffect(() => {
+    if (cachedHeroId && !lastKnownHeroIdRef.current) {
+      lastKnownHeroIdRef.current = cachedHeroId;
+    }
+  }, [cachedHeroId]);
+
+  // If heroState is still loading and there is no cached hero from a previous
+  // session, do NOT fall back to liveHeroId before heroSettled is true.
+  // Premature liveHeroId evaluation lacks full signals (e.g. publishedAt) and
+  // produces inaccurate guesses that swap once settled.
+  const storedHeroId =
+    heroState?.assetId ??
+    lastKnownHeroIdRef.current ??
+    (heroSettled ? liveHeroId : null);
+
   useEffect(() => {
     if (heroState?.assetId) {
       lastKnownHeroIdRef.current = heroState.assetId;
+      try {
+        window.localStorage.setItem(`hafflix:hero:${viewerId}`, heroState.assetId);
+      } catch {
+        // Ignore storage errors.
+      }
     }
-  }, [heroState?.assetId]);
-  // Switch cover: while a new hero is decided-but-not-yet-displayed (tab
-  // return, pin/unpin, breakthrough), the skeleton stays OVER the old hero
-  // — you never watch Mayday become Tony. decidedRef tracks the verdict,
-  // the cover lifts only when the displayed card matches it. A backstop
-  // lifts a wedged cover (failed save) so it can never stick.
-  const decidedRef = useRef<string | null>(null);
-  const [coverLift, setCoverLift] = useState(false);
+  }, [heroState?.assetId, viewerId]);
   // Admin pin over Convex realtime (mirror of the backend spotlight.json):
   // viewers react instantly instead of waiting on the library poll. Seeded
   // once from the backend value so a fresh table converges instead of
@@ -255,11 +274,6 @@ export default function HafflixPage() {
     }
     const hadPin = prevPinned.current;
     prevPinned.current = pinned;
-    const decided = next ?? storedHeroId;
-    if (decided !== decidedRef.current) {
-      decidedRef.current = decided;
-      setCoverLift(false);
-    }
     if (next) {
       const reason = pinned && pinned !== storedHeroId ? "pin"
         : hadPin && !pinned ? "unpin"
@@ -269,43 +283,25 @@ export default function HafflixPage() {
       if (typeof window !== "undefined") {
         // eslint-disable-next-line no-console
         console.info(
-          `[spotlight:${reason}] tab=${tab} stored=${storedHeroId} live=${liveHeroId} pinned=${pinned} -> ${next}`,
+          `[spotlight:${reason}] stored=${storedHeroId} live=${liveHeroId} pinned=${pinned} -> ${next}`,
         );
       }
-      saveHeroState({ userId: viewerId, assetId: next, tab }).catch(() => undefined);
+      saveHeroState({ userId: viewerId, assetId: next, tab: "home" }).catch(() => undefined);
+      lastKnownHeroIdRef.current = next;
+      try {
+        window.localStorage.setItem(`hafflix:hero:${viewerId}`, next);
+      } catch {
+        // Ignore storage errors.
+      }
     }
     if (heroRepick > 0) setHeroRepick(0);
-  }, [liveHeroId, storedHeroId, heroRepick, assetsById, heroSettled, library, completedSet, publishedAt, heroState, pinned, viewerId, tab, saveHeroState]);
+  }, [liveHeroId, storedHeroId, heroRepick, assetsById, heroSettled, library, completedSet, publishedAt, heroState, pinned, viewerId, saveHeroState]);
   const frozenHeroId = storedHeroId;
   // No live fallback: painting catalog.heroPick before every hero input
   // settles is what flashed Invite-then-Mayday on every load. Pre-settle
   // renders the skeleton (below) instead — one correct paint, zero swap.
   const heroAsset = frozenHeroId ? (assetsById.get(frozenHeroId) ?? null) : null;
   const displayedId = heroAsset?.id ?? null;
-  const switchCover =
-    heroAsset != null &&
-    decidedRef.current != null &&
-    decidedRef.current !== displayedId &&
-    !coverLift;
-  // No timed backstop: the switch cover lifts ONLY when the displayed card
-  // matches the decision (decidedRef effect below clears coverLift on match
-  // via Spotlight onReady). A stalled cover is correct — boxes persist.
-  useEffect(() => {
-    if (decidedRef.current && decidedRef.current === displayedId) {
-      setCoverLift(true);
-    } else if (!heroAsset) {
-      setCoverLift(true);
-    }
-  }, [displayedId, heroAsset]);
-  // Legacy browser keys from the pre-Convex freeze (hafflix:hero:*) are
-  // unread dead weight — remove once per profile.
-  useEffect(() => {
-    try {
-      window.localStorage.removeItem(`hafflix:hero:${viewerId}`);
-    } catch {
-      // Ignore.
-    }
-  }, [viewerId]);
 
   const handleTabChange = useCallback((next: GuideTab) => {
     setTab(next);
@@ -521,7 +517,6 @@ export default function HafflixPage() {
   const [spotReady, setSpotReady] = useState(false);
   const markSpotReady = useCallback(() => {
     setSpotReady(true);
-    setCoverLift(true);
   }, []);
   const prevHeroCoverIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -719,7 +714,7 @@ export default function HafflixPage() {
       ) : (
         /* Home tab with published titles or loading state */
         <>
-          {/* Billboard slot: hero content when ready, else skeleton while library is loading */}
+          {/* Billboard slot: hero content when ready, else skeleton while library is loading or hero unsettled */}
           {hasHeroContent && heroAsset ? (
             <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
               <Spotlight
@@ -729,7 +724,7 @@ export default function HafflixPage() {
                 onReady={markSpotReady}
               />
             </div>
-          ) : isLoading ? (
+          ) : (isLoading || !heroSettled) ? (
             <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
               <SpotlightSkeleton />
             </div>
