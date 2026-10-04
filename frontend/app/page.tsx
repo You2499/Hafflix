@@ -203,15 +203,53 @@ export default function HafflixPage() {
     return rowAt >= libraryPinAt.current ? (row.assetId ?? null) : lib;
   })();
 
+  // Tab-scoped session cache: restores the hero in 0ms across in-session refreshes/returns
+  // without spamming Convex queries/mutations on free plan limits.
+  const sessionCachedHeroId = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.sessionStorage.getItem(`hafflix:hero:${viewerId}`);
+    } catch {
+      return null;
+    }
+  }, [viewerId]);
+
   // Frozen hero for the active Home view:
   // Once settled and revealed, the spotlight NEVER switches in front of the viewer.
   // All math, scoring, and Convex data fetching happen strictly behind the skeleton CSS loading.
   // Re-evaluation occurs only when navigating tabs, logging in, or returning from the video player.
-  // Zero localStorage usage — Convex database is the authoritative state store.
   const [sessionHeroId, setSessionHeroId] = useState<string | null>(null);
 
+  // Synchronous restoration on mount from sessionStorage if valid in library
   useEffect(() => {
+    if (!sessionHeroId && sessionCachedHeroId && assetsById.has(sessionCachedHeroId) && !completedSet.has(sessionCachedHeroId)) {
+      setSessionHeroId(sessionCachedHeroId);
+    }
+  }, [sessionCachedHeroId, assetsById, completedSet, sessionHeroId]);
+
+  useEffect(() => {
+    // If current held session hero was finished (e.g. returned from video player), clear it
+    if (sessionHeroId && (!assetsById.has(sessionHeroId) || completedSet.has(sessionHeroId))) {
+      setSessionHeroId(null);
+      try {
+        window.sessionStorage.removeItem(`hafflix:hero:${viewerId}`);
+      } catch {
+        // Ignore session storage error
+      }
+      return;
+    }
+
     if (!heroSettled || sessionHeroId !== null) return;
+
+    const fromSession = (() => {
+      if (typeof window === "undefined") return null;
+      try {
+        const id = window.sessionStorage.getItem(`hafflix:hero:${viewerId}`);
+        return id && assetsById.has(id) && !completedSet.has(id) ? id : null;
+      } catch {
+        return null;
+      }
+    })();
 
     const storedId = heroState?.assetId ?? null;
     const storedValid =
@@ -222,6 +260,8 @@ export default function HafflixPage() {
     let targetId: string | null = null;
     if (pinned && assetsById.has(pinned)) {
       targetId = pinned;
+    } else if (fromSession) {
+      targetId = fromSession;
     } else if (storedValid) {
       targetId = storedId;
     } else if (liveHeroId && assetsById.has(liveHeroId)) {
@@ -230,6 +270,12 @@ export default function HafflixPage() {
 
     if (targetId) {
       setSessionHeroId(targetId);
+      try {
+        window.sessionStorage.setItem(`hafflix:hero:${viewerId}`, targetId);
+      } catch {
+        // Ignore session storage error
+      }
+      // Conserve Convex free tier: only call saveState if the ID actually changed in DB
       if (targetId !== heroState?.assetId) {
         saveHeroState({ userId: viewerId, assetId: targetId, tab: "home" }).catch(() => undefined);
       }

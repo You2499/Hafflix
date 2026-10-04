@@ -239,4 +239,20 @@ describe("catalog-selectors", () => {
     expect(remainingLabel(40, 0)).toBe("Resume");
     expect(remainingLabel(100, 1000)).toBe("Resume · 15 min left");
   });
+
+  it("applies day-of-week mood curations to match weekly lifestyle rhythms", () => {
+    const action = asset({ id: "act", genres: ["Action"] });
+    const comedy = asset({ id: "com", genres: ["Comedy"] });
+    const mystery = asset({ id: "mys", genres: ["Mystery"] });
+
+    // Friday (day 5) & Saturday (day 6) boost Action / Weekend Movie Night
+    expect(pickSpotlight([action, comedy], new Set(), "", "all", { nowDay: 5, nowHour: 20 })?.id).toBe("act");
+    expect(pickSpotlight([action, comedy], new Set(), "", "all", { nowDay: 6, nowHour: 20 })?.id).toBe("act");
+
+    // Sunday (day 0) boosts Comedy / Chill Wind-down
+    expect(pickSpotlight([action, comedy], new Set(), "", "all", { nowDay: 0, nowHour: 20 })?.id).toBe("com");
+
+    // Weekdays (e.g. Wednesday, day 3) boost Mystery / Crime Intrigue
+    expect(pickSpotlight([action, mystery], new Set(), "", "all", { nowDay: 3, nowHour: 20 })?.id).toBe("mys");
+  });
 });

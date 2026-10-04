@@ -99,6 +99,8 @@ export interface SpotlightContext {
   urgentResumeIds?: string[];
   /** Local hour 0–23 for the time-of-day fit (default: current hour). */
   nowHour?: number;
+  /** Day of week 0 (Sunday) to 6 (Saturday) for weekly mood curations (default: current local day). */
+  nowDay?: number;
   /** Global recent billboard picks from Convex (rotation signal). */
   recentPicks?: Array<{ assetId: string; pickedAt: number }>;
 }
@@ -136,6 +138,7 @@ export function pickSpotlight(
   const completedSet = new Set(ctx.completedIds ?? []);
   const urgentSet = new Set(ctx.urgentResumeIds ?? []);
   const nowHour = ctx.nowHour ?? new Date().getHours();
+  const nowDay = ctx.nowDay ?? new Date().getDay();
   // Rank-scaled freshness: the shelf is newest-first, so rank 0 is the
   // freshest arrival. Only titles with a known publish timestamp rank —
   // unsynced titles score zero here instead of a noisy default.
@@ -211,6 +214,24 @@ export function pickSpotlight(
         else if (a.runtimeMin <= 105) s += 10;
       } else if (nowHour >= 18 && nowHour < 22 && a.runtimeMin > 150) {
         s += 5;
+      }
+    }
+    // Day-of-week mood curations: aligns the headline vibe with weekly lifestyle rhythms.
+    const genreNames = (a.genres ?? []).map((g) => g.toLowerCase().trim());
+    if (nowDay === 5 || nowDay === 6) {
+      // Friday & Saturday — "Weekend Movie Night" (Action, Sci-Fi, Thriller, Adventure spectacle)
+      if (genreNames.some((g) => g === "action" || g === "adventure" || g === "science fiction" || g === "thriller")) {
+        s += 14;
+      }
+    } else if (nowDay === 0) {
+      // Sunday — "Sunday Reset / Chill" (Comedy, Animation, Family, Drama comfort watches)
+      if (genreNames.some((g) => g === "comedy" || g === "animation" || g === "family" || g === "drama")) {
+        s += 14;
+      }
+    } else {
+      // Monday through Thursday — "Weekday Evenings" (Mystery, Crime, Documentary focus & intrigue)
+      if (genreNames.some((g) => g === "mystery" || g === "crime" || g === "documentary")) {
+        s += 10;
       }
     }
     // Demand: the viewer's own watchlist votes for its headliner.
