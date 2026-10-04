@@ -202,7 +202,15 @@ def preview(asset_id: str, params: TitleParams) -> Response:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
-    return Response(content=buffer.getvalue(), media_type="image/png")
+    return Response(
+        content=buffer.getvalue(),
+        media_type="image/png",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 @router.post("/{asset_id}/title-treatment/save", response_model=SaveResponse)

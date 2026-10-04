@@ -81,7 +81,15 @@ def preview_input_file(filename: str) -> FileResponse:
         ".png": "image/png",
         ".webp": "image/webp",
     }.get(ext, "image/jpeg")
-    return FileResponse(target, media_type=media_type)
+    return FileResponse(
+        target,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 @router.post("/local", status_code=status.HTTP_202_ACCEPTED)

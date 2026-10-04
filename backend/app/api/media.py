@@ -104,15 +104,22 @@ async def serve_media(
         asset_root = (storage.library_root / "assets" / asset_id).resolve()
         candidate_direct = (asset_root / file_path).resolve()
         if candidate_direct.is_file() and candidate_direct.is_relative_to(asset_root):
-            media_type = MIME_TYPES.get(candidate_direct.suffix.lower(), "application/octet-stream")
+            ext = candidate_direct.suffix.lower()
+            media_type = MIME_TYPES.get(ext, "application/octet-stream")
+            headers = {
+                "Access-Control-Allow-Origin": "*",
+                "X-Accel-Buffering": "no",
+            }
+            if ext in {".webp", ".jpg", ".jpeg", ".png"}:
+                headers["Cache-Control"] = "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
+                headers["Pragma"] = "no-cache"
+                headers["Expires"] = "0"
+            else:
+                headers["Cache-Control"] = "public, max-age=3600"
             return FileResponse(
                 path=str(candidate_direct),
                 media_type=media_type,
-                headers={
-                    "Cache-Control": "public, max-age=3600",
-                    "Access-Control-Allow-Origin": "*",
-                    "X-Accel-Buffering": "no",
-                },
+                headers=headers,
             )
     except (FileNotFoundError, OSError):
         pass
@@ -143,14 +150,14 @@ async def serve_media(
     ext = target.suffix.lower()
     media_type = MIME_TYPES.get(ext, "application/octet-stream")
 
-    # Cache control: playlists must NEVER be edge-cached — a stale master
-    # (served up to 60s) points at rotated segments, 404s, and wedges ABR
-    # into retry loops. Segments/sprites stay immutable-year.
-    cache_control = (
-        "no-store"
-        if ext == ".m3u8"
-        else "public, max-age=31536000, immutable"
-    )
+    # Cache control: playlists and images must NEVER be edge-cached or browser-cached
+    # (Cloudflare tunnel URLs change dynamically). Segments/sprites stay immutable-year.
+    if ext == ".m3u8":
+        cache_control = "no-store, no-cache, must-revalidate"
+    elif ext in {".webp", ".jpg", ".jpeg", ".png"}:
+        cache_control = "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
+    else:
+        cache_control = "public, max-age=31536000, immutable"
 
     headers = {
         "Access-Control-Allow-Origin": "*",
@@ -158,6 +165,9 @@ async def serve_media(
         "Cache-Control": cache_control,
         "X-Accel-Buffering": "no",
     }
+    if ext in {".webp", ".jpg", ".jpeg", ".png", ".m3u8"}:
+        headers["Pragma"] = "no-cache"
+        headers["Expires"] = "0"
 
     return FileResponse(
         path=str(target),

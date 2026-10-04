@@ -19,17 +19,9 @@ const nextConfig: NextConfig = {
   // HMR/fonts/API rewrites with cross-origin errors.
   allowedDevOrigins: ["*.devtunnels.ms", "*.inc1.devtunnels.ms"],
   images: {
-    // Trimmed to real breakpoints; qualities locked to 75 until
-    // transfer-size data justifies more. AVIF preferred, WebP fallback.
-    deviceSizes: [640, 768, 1024, 1280, 1536, 1920],
-    imageSizes: [32, 48, 64, 96, 128, 256, 384],
-    qualities: [75],
-    formats: ["image/avif", "image/webp"],
-    minimumCacheTTL: 14400,
-    // Artwork URLs carry cache-busting `?v=<mtime>` fingerprints, which the
-    // default loader rejects. `search` omitted = any query string allowed;
-    // scoped to our own backend-served /media tree plus the brand logo.
-    localPatterns: [{ pathname: "/media/**" }, { pathname: "/hafflix-logo.png" }],
+    // Images have absolutely no Next.js optimization/edge caching — URLs change dynamically
+    // across Cloudflare tunnel runs. Images are served direct from source with no-cache headers.
+    unoptimized: true,
   },
   async rewrites() {
     return {

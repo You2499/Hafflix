@@ -168,59 +168,14 @@ export default function HafflixPage() {
 
   const catalog = useCatalog(library, processing, continueItems, search, sort, spotlightCtx);
 
-  // Billboard stability policy (per viewer — every profile gets its own
-  // hero, stored in Convex and subscribed realtime so all tabs and devices
-  // converge). The hero changes only when (a) nothing is stored yet (first
-  // run for a fresh profile), (b) the stored hero leaves the library or
-  // gets finished, (c) an admin pins another title, or (d) a new arrival
-  // published after the hero was saved outranks it — new titles break through
-  // on their own, refreshes with no new arrivals keep it.
-  // The billboard slot is pinned to tab "home" so tab switches to Shows or
-  // Movies never invalidate the Home hero query.
+  // Convex-backed Spotlight state (Home billboard pinned to tab "home")
   const heroState = useQuery(api.spotlight.getState, { userId: viewerId, tab: "home" });
   const saveHeroState = useMutation(api.spotlight.saveState);
   const heroSettled =
     railsReady && publishedMovies !== undefined && heroState !== undefined;
-  const [heroRepick, setHeroRepick] = useState(0);
   const liveHeroId = catalog.heroPick?.id ?? null;
   const completedSet = useMemo(() => new Set(completedIds), [completedIds]);
 
-  // Frame-0 synchronous cache: restores the user's previously settled hero
-  // immediately so page refresh or profile login never guesses prematurely.
-  const cachedHeroId = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      return window.localStorage.getItem(`hafflix:hero:${viewerId}`);
-    } catch {
-      return null;
-    }
-  }, [viewerId]);
-  const lastKnownHeroIdRef = useRef<string | null>(cachedHeroId);
-  useEffect(() => {
-    if (cachedHeroId && !lastKnownHeroIdRef.current) {
-      lastKnownHeroIdRef.current = cachedHeroId;
-    }
-  }, [cachedHeroId]);
-
-  // If heroState is still loading and there is no cached hero from a previous
-  // session, do NOT fall back to liveHeroId before heroSettled is true.
-  // Premature liveHeroId evaluation lacks full signals (e.g. publishedAt) and
-  // produces inaccurate guesses that swap once settled.
-  const storedHeroId =
-    heroState?.assetId ??
-    lastKnownHeroIdRef.current ??
-    (heroSettled ? liveHeroId : null);
-
-  useEffect(() => {
-    if (heroState?.assetId) {
-      lastKnownHeroIdRef.current = heroState.assetId;
-      try {
-        window.localStorage.setItem(`hafflix:hero:${viewerId}`, heroState.assetId);
-      } catch {
-        // Ignore storage errors.
-      }
-    }
-  }, [heroState?.assetId, viewerId]);
   // Admin pin over Convex realtime (mirror of the backend spotlight.json):
   // viewers react instantly instead of waiting on the library poll. Seeded
   // once from the backend value so a fresh table converges instead of
@@ -237,10 +192,6 @@ export default function HafflixPage() {
     setPinRow({ assetId: libraryPin ?? undefined }).catch(() => undefined);
   }, [pinRow, isLoading, libraryPin, setPinRow]);
   const pinned = (() => {
-    // Last-writer-wins between the realtime row and the backend poll: a
-    // seed-once mirror would shadow later backend edits forever (that was
-    // the stuck-Tony bug — direct backend PUTs never reached the UI).
-    // Whichever source changed most recently wins; ties go realtime.
     const row = pinRow ?? null;
     const lib = libraryPin;
     if (!row) return lib;
@@ -251,61 +202,49 @@ export default function HafflixPage() {
     }
     return rowAt >= libraryPinAt.current ? (row.assetId ?? null) : lib;
   })();
-  const prevPinned = useRef<string | null | undefined>(undefined);
+
+  // Frozen hero for the active Home view:
+  // Once settled and revealed, the spotlight NEVER switches in front of the viewer.
+  // All math, scoring, and Convex data fetching happen strictly behind the skeleton CSS loading.
+  // Re-evaluation occurs only when navigating tabs, logging in, or returning from the video player.
+  // Zero localStorage usage — Convex database is the authoritative state store.
+  const [sessionHeroId, setSessionHeroId] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!liveHeroId || !heroSettled) {
-      if (heroRepick > 0) setHeroRepick(0);
-      return;
+    if (!heroSettled || sessionHeroId !== null) return;
+
+    const storedId = heroState?.assetId ?? null;
+    const storedValid =
+      storedId != null &&
+      assetsById.has(storedId) &&
+      !completedSet.has(storedId);
+
+    let targetId: string | null = null;
+    if (pinned && assetsById.has(pinned)) {
+      targetId = pinned;
+    } else if (storedValid) {
+      targetId = storedId;
+    } else if (liveHeroId && assetsById.has(liveHeroId)) {
+      targetId = liveHeroId;
     }
-    const storedMissing = !storedHeroId || !assetsById.has(storedHeroId);
-    const storedFinished = !!storedHeroId && completedSet.has(storedHeroId);
-    let next: string | null = null;
-    if (pinned && pinned !== storedHeroId) next = pinned;
-    // Unpin event (pin -> nothing): the frozen admin pick is now invalid,
-    // re-pick the live winner immediately — no tab switch required.
-    else if (prevPinned.current && !pinned) next = liveHeroId;
-    else if (storedMissing || storedFinished) next = liveHeroId;
-    else if (heroRepick > 0 && storedHeroId !== liveHeroId) next = liveHeroId;
-    else if (storedHeroId !== liveHeroId) {
-      const livePub = publishedAt[liveHeroId];
-      if (typeof livePub === "number" && livePub > (heroState?.savedAt ?? 0)) {
-        next = liveHeroId;
+
+    if (targetId) {
+      setSessionHeroId(targetId);
+      if (targetId !== heroState?.assetId) {
+        saveHeroState({ userId: viewerId, assetId: targetId, tab: "home" }).catch(() => undefined);
       }
     }
-    const hadPin = prevPinned.current;
-    prevPinned.current = pinned;
-    if (next) {
-      const reason = pinned && pinned !== storedHeroId ? "pin"
-        : hadPin && !pinned ? "unpin"
-        : storedMissing || storedFinished ? "invalid"
-        : heroRepick > 0 ? "tab-switch"
-        : "breakthrough";
-      if (typeof window !== "undefined") {
-        // eslint-disable-next-line no-console
-        console.info(
-          `[spotlight:${reason}] stored=${storedHeroId} live=${liveHeroId} pinned=${pinned} -> ${next}`,
-        );
-      }
-      saveHeroState({ userId: viewerId, assetId: next, tab: "home" }).catch(() => undefined);
-      lastKnownHeroIdRef.current = next;
-      try {
-        window.localStorage.setItem(`hafflix:hero:${viewerId}`, next);
-      } catch {
-        // Ignore storage errors.
-      }
-    }
-    if (heroRepick > 0) setHeroRepick(0);
-  }, [liveHeroId, storedHeroId, heroRepick, assetsById, heroSettled, library, completedSet, publishedAt, heroState, pinned, viewerId, saveHeroState]);
-  const frozenHeroId = storedHeroId;
-  // No live fallback: painting catalog.heroPick before every hero input
-  // settles is what flashed Invite-then-Mayday on every load. Pre-settle
-  // renders the skeleton (below) instead — one correct paint, zero swap.
-  const heroAsset = frozenHeroId ? (assetsById.get(frozenHeroId) ?? null) : null;
+  }, [heroSettled, sessionHeroId, heroState?.assetId, pinned, assetsById, completedSet, liveHeroId, saveHeroState, viewerId]);
+
+  const heroAsset = sessionHeroId ? (assetsById.get(sessionHeroId) ?? null) : null;
   const displayedId = heroAsset?.id ?? null;
 
   const handleTabChange = useCallback((next: GuideTab) => {
     setTab(next);
     writeTabToUrl(next);
+    if (next !== "home") {
+      setSessionHeroId(null);
+    }
     // Dismiss any open dialog: keeps modal state clean across tabs
     setDetailsOpen(false);
     setProgressOpen(false);
@@ -318,7 +257,7 @@ export default function HafflixPage() {
   // Record the displayed billboard pick per viewer (deduped per asset
   // per day server-side). Drives that viewer's own rotation — one
   // profile's hero never affects another's.
-  const displayedHeroId = frozenHeroId ?? null;
+  const displayedHeroId = sessionHeroId;
   useEffect(() => {
     if (!displayedHeroId || isLoading || !railsReady) return;
     recordSpotlightPick({ assetId: displayedHeroId, userId: viewerId }).catch(() => undefined);
@@ -724,7 +663,7 @@ export default function HafflixPage() {
                 onReady={markSpotReady}
               />
             </div>
-          ) : (isLoading || !heroSettled) ? (
+          ) : (isLoading || !heroSettled || !heroAsset) ? (
             <div className="px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
               <SpotlightSkeleton />
             </div>
