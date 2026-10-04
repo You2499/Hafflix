@@ -48,20 +48,16 @@ export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: bo
   if (bare) return mark;
 
   if (instant) {
-    const wash = [
-      "radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, rgb(250, 26, 18) 42%, transparent) 0%, color-mix(in srgb, rgb(250, 26, 18) 15%, transparent) 45%, transparent 72%)",
-      "#0A0A0A",
-    ].join(",");
     const mark = "h-9 w-auto object-contain px-8 sm:h-11 md:h-12";
     return (
       <div
         role="status"
         aria-label="Loading Hafflix"
-        className="hx-full-height fixed inset-0 z-50 overflow-hidden select-none"
+        className="hx-full-height fixed inset-0 z-50 overflow-hidden select-none bg-[#0A0A0A]"
       >
         {/* Brand canvas — profile-selector handoff. Hidden by CSS for
             returning sessions (see .preveil-* rules). */}
-        <div aria-hidden="true" className="preveil-red absolute inset-0 items-center justify-center" style={{ background: wash }}>
+        <div aria-hidden="true" className="preveil-red absolute inset-0 flex items-center justify-center bg-[#0A0A0A]">
           <p className="sr-only">Loading Hafflix</p>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/hafflix-logo.png" alt="" width={640} height={181} draggable={false} className={mark} />
@@ -78,13 +74,7 @@ export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: bo
     <div
       role="status"
       aria-label="Loading Hafflix"
-      className="hx-full-height fixed inset-0 z-50 flex items-center justify-center overflow-hidden select-none"
-      style={{
-        background: [
-          "radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, rgb(250, 26, 18) 42%, transparent) 0%, color-mix(in srgb, rgb(250, 26, 18) 15%, transparent) 45%, transparent 72%)",
-          "#0A0A0A",
-        ].join(","),
-      }}
+      className="hx-full-height fixed inset-0 z-50 flex items-center justify-center overflow-hidden select-none bg-[#0A0A0A]"
     >
       {mark}
     </div>
