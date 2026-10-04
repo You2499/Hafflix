@@ -45,12 +45,6 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
   // is exactly the died-on-arrival bug this replaces.
   const gridAnimated = useRef(false);
 
-  // Whether Convex users were already resolved on mount. A cold mount
-  // (initial load / page refresh) passes through the loading phase, so
-  // the brand lockup earns its intro; a logout return lands on warm cache
-  // and must not replay it.
-  const usersWarmOnMount = useRef(users !== undefined);
-
   // Keyboard navigation: Escape cancels selection
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -129,56 +123,43 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
   // (vivid-pixel average: near-pure red). Sampling crushes it through a
   // 64px thumbnail crop, so the exact red is baked in instead.
   const washCore = "rgb(250, 26, 18)";
-  // Shell mounts opaque (the veil cuts to an identical canvas invisibly);
-  // inner views carry all entrance motion. Never fade the root — its own
-  // wash going transparent is exactly the black flash. The wash itself is
-  // a separate layer that fades in on the header logo's exact timing
-  // (0.3s delay, 0.4s ease cold; instant warm) with the ladder following —
-  // tint, mark and grid arrive as one choreographed entrance, including
-  // on refresh/first load.
-  const washEntrance = usersWarmOnMount.current
-    ? { initial: false as const }
-    : { initial: { opacity: 0 } as const };
+
   return (
     <motion.main
-      initial={false}
+      initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.2, ease: EASE }}
+      transition={{ duration: 0.35, ease: EASE }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#0A0A0A] text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
     >
+      {/* Ambient brand red radial wash: smoothly blooms/eases into view on mount/logout */}
       <motion.div
         aria-hidden="true"
-        {...washEntrance}
+        initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
-        transition={{ duration: 0.4, ease: EASE, delay: usersWarmOnMount.current ? 0 : 0.3 }}
+        transition={{ duration: 0.6, ease: EASE, delay: 0.05 }}
         className="pointer-events-none absolute inset-0"
         style={{
           background: `radial-gradient(150% 110% at 50% 0%, color-mix(in srgb, ${washCore} 42%, transparent) 0%, color-mix(in srgb, ${washCore} 15%, transparent) 45%, transparent 72%)`,
         }}
       />
-      {/* Hafflix lockup — identical bar geometry to the main Masthead.
-          Hidden while loading (the centered mark owns that phase). The intro
-          plays only off the back of the loading phase (initial load /
-          refresh, when users resolve after mount). Logout returns land on
-          warm Convex cache (users already defined) so the mark simply
-          appears — never re-animates. */}
+      {/* Hafflix lockup — identical bar geometry to the main Masthead */}
       {users !== undefined && (
-      <motion.div
-        initial={usersWarmOnMount.current ? false : { opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.4, ease: EASE, delay: usersWarmOnMount.current ? 0 : 0.3 }}
-        className="absolute top-4 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14"
-      >
-        <Image
-          src="/hafflix-logo.png"
-          alt="Hafflix"
-          width={640}
-          height={181}
-          priority
-          className="h-6 w-auto object-contain"
-        />
-      </motion.div>
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.45, ease: EASE, delay: 0.08 }}
+          className="absolute top-4 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14"
+        >
+          <Image
+            src="/hafflix-logo.png"
+            alt="Hafflix"
+            width={640}
+            height={181}
+            priority
+            className="h-6 w-auto object-contain"
+          />
+        </motion.div>
       )}
 
       <div className="w-full max-w-5xl px-6 flex flex-col items-center">
