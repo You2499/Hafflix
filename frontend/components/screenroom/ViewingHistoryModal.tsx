@@ -252,7 +252,6 @@ export function ViewingHistoryModal({
                                 src={(asset.titleTreatmentSourceUrl ?? asset.posterUrl) as string}
                                 alt={asset.title}
                                 sizes="120px"
-                                unoptimized
                                 toneClassName="bg-[#1C1C1C]"
                               />
                             ) : (

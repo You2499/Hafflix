@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 
 from app.config import settings
 from app.db import Asset, CastMember, SessionLocal, utc_now
+from app.storage.filesystem import media_file_url
 from app.tmdb.client import TmdbClient, TmdbError, TmdbNotConfigured, image_url
 
 router = APIRouter(prefix="/api/v3/assets", tags=["tmdb"])
@@ -56,8 +57,8 @@ def tmdb_search(
             try:
                 candidate = int(year_match.group(1))
                 if 1900 <= candidate <= 2100:
-                    effective_year = candidate
-                    clean_query = re.sub(r"\(?\b" + str(candidate) + r"\b\)?", "", clean_query).strip()
+                    pattern = r"\(?\b" + str(candidate) + r"\b\)?"
+                    clean_query = re.sub(pattern, "", clean_query).strip()
             except ValueError:
                 pass
     else:
@@ -148,10 +149,8 @@ def tmdb_import(asset_id: str, selection: ImportSelection) -> dict[str, object]:
         if "details" in wanted:
             asset.title = details.title or asset.title
             if details.release_date and len(details.release_date) >= 4:
-                try:
+                with suppress(ValueError):
                     asset.release_year = int(details.release_date[:4])
-                except ValueError:
-                    pass
             asset.tagline = details.tagline or None
             asset.runtime_min = details.runtime_min
             asset.genres_json = json.dumps(details.genres)
@@ -180,7 +179,7 @@ def tmdb_import(asset_id: str, selection: ImportSelection) -> dict[str, object]:
                         local = client.download_image(
                             member.profile_path, "w185", target_dir / f"{position:02d}.jpg"
                         )
-                        profile_url = f"/media/{asset.id}/tmdb/cast/{local.name}"
+                        profile_url = media_file_url(asset.id, f"tmdb/cast/{local.name}", local)
                     except TmdbError as exc:
                         warnings.append(f"cast image for {member.name}: {exc}")
                 session.add(
@@ -200,7 +199,7 @@ def tmdb_import(asset_id: str, selection: ImportSelection) -> dict[str, object]:
                     local = client.download_image(
                         details.poster_path, "w500", _tmdb_dir(asset.id) / "poster.jpg"
                     )
-                    asset.poster_url = f"/media/{asset.id}/tmdb/{local.name}"
+                    asset.poster_url = media_file_url(asset.id, f"tmdb/{local.name}", local)
                     applied.append("poster")
                 except TmdbError as exc:
                     warnings.append(f"poster: {exc}")
@@ -212,7 +211,7 @@ def tmdb_import(asset_id: str, selection: ImportSelection) -> dict[str, object]:
                     local = client.download_image(
                         details.backdrop_path, "original", _tmdb_dir(asset.id) / "backdrop.jpg"
                     )
-                    asset.backdrop_url = f"/media/{asset.id}/tmdb/{local.name}"
+                    asset.backdrop_url = media_file_url(asset.id, f"tmdb/{local.name}", local)
                     applied.append("backdrop")
                 except TmdbError as exc:
                     warnings.append(f"backdrop: {exc}")

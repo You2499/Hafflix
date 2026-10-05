@@ -125,6 +125,7 @@ export function Masthead({
         >
           <Image
             src="/hafflix-logo.png"
+            unoptimized
             alt="Hafflix"
             width={640}
             height={181}

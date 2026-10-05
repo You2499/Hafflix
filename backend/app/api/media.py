@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import time
+from email.utils import formatdate
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -29,6 +31,41 @@ MIME_TYPES: dict[str, str] = {
 # Mapping: asset_id -> (published_dir_path, expiry_timestamp)
 _PUBLISHED_DIR_CACHE: dict[str, tuple[Path, float]] = {}
 _CACHE_TTL_SECONDS = 60.0
+
+IMAGE_EXTS = {".webp", ".jpg", ".jpeg", ".png"}
+
+# Session-scoped image caching.
+# - `private`: browsers may cache, Cloudflare (shared cache) never stores it.
+# - Browser caches are keyed by origin, so a fresh tunnel hostname always
+#   starts with an empty cache — nothing can leak across tunnel runs.
+# - Versioned URLs (`?v=<mtime>`) change whenever the file is overwritten,
+#   so they are safe to reuse for the lifetime of a tunnel (< 1 day).
+# - Unversioned URLs revalidate every time, but a matching ETag returns a
+#   bodyless 304 instead of re-sending megabytes of artwork.
+_VERSIONED_IMAGE_CACHE = "private, max-age=86400, immutable"
+_REVALIDATE_IMAGE_CACHE = "private, no-cache"
+
+
+def _image_response(
+    path: Path, media_type: str, request: Request, base_headers: dict[str, str]
+) -> Response:
+    stat = path.stat()
+    # Same token Starlette's FileResponse would emit, so both paths agree.
+    etag = '"' + hashlib.md5(f"{stat.st_mtime}-{stat.st_size}".encode()).hexdigest() + '"'
+    headers = {
+        **base_headers,
+        "Cache-Control": _VERSIONED_IMAGE_CACHE
+        if request.query_params.get("v")
+        else _REVALIDATE_IMAGE_CACHE,
+        "ETag": etag,
+        "Last-Modified": formatdate(stat.st_mtime, usegmt=True),
+    }
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match:
+        tokens = {t.strip().removeprefix("W/") for t in if_none_match.split(",")}
+        if "*" in tokens or etag in tokens:
+            return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return FileResponse(path=str(path), media_type=media_type, headers=headers, stat_result=stat)
 
 
 def _resolve_published_dir(asset_id: str, storage: LibraryStorage) -> Path:
@@ -108,15 +145,14 @@ async def serve_media(
             media_type = MIME_TYPES.get(ext, "application/octet-stream")
             headers = {
                 "Access-Control-Allow-Origin": "*",
-                "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length, ETag",
+                "Access-Control-Expose-Headers": (
+                    "Content-Range, Accept-Ranges, Content-Length, ETag"
+                ),
                 "X-Accel-Buffering": "no",
             }
-            if ext in {".webp", ".jpg", ".jpeg", ".png"}:
-                headers["Cache-Control"] = "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
-                headers["Pragma"] = "no-cache"
-                headers["Expires"] = "0"
-            else:
-                headers["Cache-Control"] = "public, max-age=3600"
+            if ext in IMAGE_EXTS:
+                return _image_response(candidate_direct, media_type, request, headers)
+            headers["Cache-Control"] = "public, max-age=3600"
             return FileResponse(
                 path=str(candidate_direct),
                 media_type=media_type,
@@ -151,22 +187,25 @@ async def serve_media(
     ext = target.suffix.lower()
     media_type = MIME_TYPES.get(ext, "application/octet-stream")
 
-    # Cache control: playlists and images must NEVER be edge-cached or browser-cached
-    # (Cloudflare tunnel URLs change dynamically). Segments/sprites stay immutable-year.
+    base_headers = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": (
+            "Content-Range, Accept-Ranges, Content-Length, ETag"
+        ),
+        "X-Accel-Buffering": "no",
+    }
+    if ext in IMAGE_EXTS:
+        return _image_response(target, media_type, request, base_headers)
+
+    # Playlists must never be cached (they change during processing/publish).
+    # Segments/sprites are content-addressed per version: immutable-year.
     if ext == ".m3u8":
         cache_control = "no-store, no-cache, must-revalidate"
-    elif ext in {".webp", ".jpg", ".jpeg", ".png"}:
-        cache_control = "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
     else:
         cache_control = "public, max-age=31536000, immutable"
 
-    headers = {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length, ETag",
-        "Cache-Control": cache_control,
-        "X-Accel-Buffering": "no",
-    }
-    if ext in {".webp", ".jpg", ".jpeg", ".png", ".m3u8"}:
+    headers = {**base_headers, "Cache-Control": cache_control}
+    if ext == ".m3u8":
         headers["Pragma"] = "no-cache"
         headers["Expires"] = "0"
 

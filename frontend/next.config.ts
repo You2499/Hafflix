@@ -20,9 +20,17 @@ const nextConfig: NextConfig = {
   // HMR/fonts/API rewrites with cross-origin errors.
   allowedDevOrigins: ["*.devtunnels.ms", "*.inc1.devtunnels.ms"],
   images: {
-    // Images have absolutely no Next.js optimization/edge caching — URLs change dynamically
-    // across Cloudflare tunnel runs. Images are served direct from source with no-cache headers.
-    unoptimized: true,
+    // Artwork srcs are RELATIVE (/media/...), so the tunnel hostname never
+    // enters the optimizer cache key — rotating Cloudflare tunnels is safe.
+    // The optimizer fetches the original once through the /media rewrite,
+    // resizes to the requested width as WebP, and keeps the result on disk
+    // (<distDir>/cache/images). Content changes bust it via the `?v=<mtime>`
+    // query the backend appends to every mutable artwork URL.
+    localPatterns: [{ pathname: "/media/**" }],
+    formats: ["image/webp"],
+    // Unversioned legacy URLs re-check the backend at most hourly; versioned
+    // URLs inherit the backend's 1-day max-age.
+    minimumCacheTTL: 3600,
   },
   async rewrites() {
     return {

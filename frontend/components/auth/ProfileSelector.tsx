@@ -153,6 +153,7 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
       >
         <Image
           src="/hafflix-logo.png"
+          unoptimized
           alt="Hafflix"
           width={640}
           height={181}

@@ -671,6 +671,7 @@ export default function HafflixPage() {
             <div className="flex min-h-[440px] w-full items-center justify-center px-6 sm:min-h-[560px] lg:min-h-[75vh]">
               <Image
                 src="/hafflix-logo.png"
+                unoptimized
                 alt="Hafflix"
                 width={640}
                 height={181}

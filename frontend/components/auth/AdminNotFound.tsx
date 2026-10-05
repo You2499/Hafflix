@@ -34,6 +34,7 @@ export function AdminNotFound({ reason }: AdminNotFoundProps) {
         <div className="flex items-center gap-2.5">
           <Image
             src="/hafflix-logo.png"
+            unoptimized
             alt="Hafflix"
             width={640}
             height={181}

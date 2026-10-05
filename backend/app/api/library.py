@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-
 from pathlib import Path
 
 from fastapi import APIRouter
@@ -119,7 +118,12 @@ def library() -> list[LibraryAsset]:
                     # Strip the /media/<id>/ prefix to resolve nested files
                     # (e.g. tmdb/poster.jpg) back to disk.
                     prefix = f"/media/{row.id}/"
-                    rel = poster.split("?")[0][len(prefix):] if poster.startswith(prefix) else Path(poster.split("?")[0]).name
+                    clean_poster = poster.split("?")[0]
+                    rel = (
+                        clean_poster[len(prefix):]
+                        if clean_poster.startswith(prefix)
+                        else Path(clean_poster).name
+                    )
                     poster_file = asset_dir / rel
                     if poster_file.is_file():
                         poster = media_file_url(row.id, rel, poster_file)
@@ -148,6 +152,40 @@ def library() -> list[LibraryAsset]:
                     .limit(12)
                 )
             )
+            backdrop = row.backdrop_url
+            if backdrop:
+                prefix = f"/media/{row.id}/"
+                rel = (
+                    backdrop.split("?")[0][len(prefix):]
+                    if backdrop.startswith(prefix)
+                    else Path(backdrop.split("?")[0]).name
+                )
+                backdrop_file = asset_dir / rel
+                if backdrop_file.is_file():
+                    backdrop = media_file_url(row.id, rel, backdrop_file)
+
+            cast_payloads: list[CastPayload] = []
+            for member in cast_rows:
+                p_url = member.profile_url
+                if p_url and "?v=" not in p_url:
+                    prefix = f"/media/{row.id}/"
+                    rel = (
+                        p_url.split("?")[0][len(prefix):]
+                        if p_url.startswith(prefix)
+                        else Path(p_url.split("?")[0]).name
+                    )
+                    cf = asset_dir / rel
+                    if cf.is_file():
+                        p_url = media_file_url(row.id, rel, cf)
+                cast_payloads.append(
+                    CastPayload(
+                        name=member.name,
+                        character=member.character,
+                        profile_url=p_url,
+                        order=member.cast_order,
+                    )
+                )
+
             result.append(
                 LibraryAsset(
                     id=row.id,
@@ -158,23 +196,17 @@ def library() -> list[LibraryAsset]:
                     title_treatment_source_url=treatment_source_url,
                     title_treatment_display=treatment_display,
                     master_manifest_url=row.master_manifest_url or "",
-                    quality=QualityBadges.model_validate(json.loads(row.quality_badges_json or "{}")),
+                    quality=QualityBadges.model_validate(
+                        json.loads(row.quality_badges_json or "{}")
+                    ),
                     release_year=row.release_year,
                     synopsis=row.synopsis,
                     tagline=row.tagline,
                     genres=[str(item) for item in genres if item],
                     runtime_min=row.runtime_min,
                     vote_average=row.vote_average,
-                    backdrop_url=row.backdrop_url,
-                    cast=[
-                        CastPayload(
-                            name=member.name,
-                            character=member.character,
-                            profile_url=member.profile_url,
-                            order=member.cast_order,
-                        )
-                        for member in cast_rows
-                    ],
+                    backdrop_url=backdrop,
+                    cast=cast_payloads,
                     is_spotlight=(row.id == spotlight_id),
                 )
             )

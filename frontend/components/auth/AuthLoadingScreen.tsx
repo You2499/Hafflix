@@ -35,6 +35,7 @@ export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: bo
       >
         <Image
           src="/hafflix-logo.png"
+          unoptimized
           alt=""
           width={640}
           height={181}

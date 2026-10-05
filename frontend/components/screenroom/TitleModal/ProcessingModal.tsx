@@ -104,7 +104,6 @@ export function ProcessingModal({
                   src={posterUrl}
                   alt=""
                   sizes="120px"
-                  unoptimized
                   toneClassName="bg-[#1C1C1C]"
                 />
               ) : (

@@ -42,6 +42,7 @@ export function AdminTopBar() {
           <Link href="/admin?tab=ingest" aria-label="Hafflix admin home" className="flex shrink-0 items-center gap-2.5 rounded-md">
             <Image
               src="/hafflix-logo.png"
+              unoptimized
               alt="Hafflix"
               width={640}
               height={181}
