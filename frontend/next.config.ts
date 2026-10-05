@@ -5,6 +5,7 @@ const backendOrigin = process.env.BACKEND_ORIGIN ?? "http://127.0.0.1:8000";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  compress: false,
   // Never ship browser source maps on the public site (:3001 via
   // Cloudflare): client chunks must not leak source code. Server-side
   // maps under .next*/server stay on disk only and 404 over HTTP.

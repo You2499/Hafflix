@@ -71,19 +71,12 @@ export function useAdaptiveTint(src: string | null): string | null {
       return;
     }
     let cancelled = false;
-    // Same-origin art goes through the optimizer at thumbnail width: same
-    // pixels for averaging at ~1KB. Anything else loads raw. Either way a
-    // failure retries once with the raw file before giving up.
-    const optimized =
-      src.startsWith("/") && !src.startsWith("//")
-        ? `/_next/image?url=${encodeURIComponent(src)}&w=64&q=75`
-        : null;
-    let retriedRaw = false;
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.decoding = "async";
     (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = "low";
     img.onload = () => {
+      if (cancelled) return;
       try {
         const cw = 32;
         const ch = 32;
@@ -157,17 +150,13 @@ export function useAdaptiveTint(src: string | null): string | null {
       }
     };
     img.onerror = () => {
-      // Optimizer miss (unconfigured host, svg, …) — one retry raw.
       // Unreadable art keeps the flat fallback.
-      if (!retriedRaw && img.src !== src) {
-        retriedRaw = true;
-        img.src = src;
-        return;
-      }
     };
-    img.src = optimized ?? src;
+    img.src = src;
     return () => {
       cancelled = true;
+      img.onload = null;
+      img.onerror = null;
     };
   }, [src]);
 

@@ -171,8 +171,6 @@ export default function HafflixPage() {
   // Convex-backed Spotlight state (Home billboard pinned to tab "home")
   const heroState = useQuery(api.spotlight.getState, { userId: viewerId, tab: "home" });
   const saveHeroState = useMutation(api.spotlight.saveState);
-  const heroSettled =
-    railsReady && publishedMovies !== undefined && heroState !== undefined;
   const liveHeroId = catalog.heroPick?.id ?? null;
   const completedSet = useMemo(() => new Set(completedIds), [completedIds]);
 
@@ -203,16 +201,8 @@ export default function HafflixPage() {
     return rowAt >= libraryPinAt.current ? (row.assetId ?? null) : lib;
   })();
 
-  // Tab-scoped session cache: restores the hero in 0ms across in-session refreshes/returns
-  // without spamming Convex queries/mutations on free plan limits.
-  const sessionCachedHeroId = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      return window.sessionStorage.getItem(`hafflix:hero:${viewerId}`);
-    } catch {
-      return null;
-    }
-  }, [viewerId]);
+  const heroSettled =
+    railsReady && publishedMovies !== undefined && heroState !== undefined && pinRow !== undefined;
 
   // Frozen hero for the active Home view:
   // Once settled and revealed, the spotlight NEVER switches in front of the viewer.
@@ -220,12 +210,15 @@ export default function HafflixPage() {
   // Re-evaluation occurs only when navigating tabs, logging in, or returning from the video player.
   const [sessionHeroId, setSessionHeroId] = useState<string | null>(null);
 
-  // Synchronous restoration on mount from sessionStorage if valid in library
+  // Profile switch / login boundary: clean reset behind the skeleton
+  const prevViewerRef = useRef(viewerId);
   useEffect(() => {
-    if (!sessionHeroId && sessionCachedHeroId && assetsById.has(sessionCachedHeroId) && !completedSet.has(sessionCachedHeroId)) {
-      setSessionHeroId(sessionCachedHeroId);
+    if (prevViewerRef.current !== viewerId) {
+      prevViewerRef.current = viewerId;
+      setSessionHeroId(null);
+      setSpotReady(false);
     }
-  }, [sessionCachedHeroId, assetsById, completedSet, sessionHeroId]);
+  }, [viewerId]);
 
   useEffect(() => {
     // If current held session hero was finished (e.g. returned from video player), clear it
@@ -480,7 +473,7 @@ export default function HafflixPage() {
 
   const isSearching = search.trim().length > 0;
   // Spotlight is strictly for published titles in the library — never promote a processing job to hero when library is empty
-  const hasHeroContent = library.length > 0 && heroAsset != null;
+  const hasHeroContent = heroSettled && library.length > 0 && heroAsset != null;
   const showContinue = continueItems.some((i) => assetsById.has(i.asset_id)) && !isSearching;
 
   // Preparation rail jobs: show active processing jobs

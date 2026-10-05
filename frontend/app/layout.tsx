@@ -29,20 +29,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       suppressHydrationWarning
     >
       <body className="min-h-screen bg-[#0A0A0A] font-sans text-white antialiased selection:bg-[#E60023]/30 selection:text-white">
-        <link
-          rel="preload"
-          href="/fonts/NetflixSans-Regular.otf"
-          as="font"
-          type="font/otf"
-          crossOrigin="anonymous"
-        />
-        <link
-          rel="preload"
-          href="/fonts/NetflixSans-Bold.otf"
-          as="font"
-          type="font/otf"
-          crossOrigin="anonymous"
-        />
         {/* Synchronous session sniff: runs during HTML parse, before first
             paint, so the pre-hydration veil paints the right canvas —
             returning sessions go neutral (main refresh never flashes red),

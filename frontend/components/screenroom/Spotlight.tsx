@@ -72,26 +72,18 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
       setTreatmentFailed(false);
       setTreatmentLoaded(false);
       setTreatmentTimedOut(false);
-      if (treatmentImgRef.current?.complete) {
-        if (treatmentImgRef.current.naturalWidth > 0) {
-          setTreatmentLoaded(true);
-        } else {
-          setTreatmentFailed(true);
-        }
+      if (treatmentImgRef.current?.complete && treatmentImgRef.current.naturalWidth > 0) {
+        setTreatmentLoaded(true);
       }
     }
   }, [treatmentUrl]);
 
-  // Synchronous cache check when ref attaches
+  // Synchronous cache check when ref attaches (cache-hot decode)
   const treatmentRef = useCallback((el: HTMLImageElement | null) => {
     treatmentImgRef.current = el;
-    if (el?.complete) {
-      if (el.naturalWidth > 0) {
-        setTreatmentLoaded(true);
-        setTreatmentFailed(false);
-      } else {
-        setTreatmentFailed(true);
-      }
+    if (el?.complete && el.naturalWidth > 0) {
+      setTreatmentLoaded(true);
+      setTreatmentFailed(false);
     }
   }, []);
 
@@ -225,7 +217,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
                 only once hero + logo have both decoded so they arrive together */}
             {treatmentUrl && !treatmentFailed ? (
               <div className="relative mb-3.5 sm:mb-4 h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] max-w-[220px] sm:max-w-[360px] md:max-w-[440px] lg:max-w-[480px] flex items-end drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]">
-                {!treatmentLoaded && treatmentTimedOut && (
+                {!treatmentLoaded && (treatmentTimedOut || treatmentFailed) && (
                   <h1 className="line-clamp-2 max-w-[620px] font-display text-2xl sm:text-4xl md:text-5xl lg:text-display-xl font-semibold leading-[1.08] tracking-[-1.2px] text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.9)]">
                     {title}
                   </h1>
@@ -239,7 +231,9 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
                   decoding="async"
                   onLoad={handleTreatmentLoad}
                   onError={handleTreatmentError}
-                  className="max-h-[56px] sm:max-h-[96px] md:max-h-[128px] lg:max-h-[160px] w-auto max-w-full object-contain object-left"
+                  className={`max-h-[56px] sm:max-h-[96px] md:max-h-[128px] lg:max-h-[160px] w-auto max-w-full object-contain object-left transition-opacity duration-300 ${
+                    treatmentLoaded ? "opacity-100" : "opacity-0"
+                  }`}
                 />
               </div>
             ) : (

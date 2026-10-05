@@ -108,6 +108,7 @@ async def serve_media(
             media_type = MIME_TYPES.get(ext, "application/octet-stream")
             headers = {
                 "Access-Control-Allow-Origin": "*",
+                "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length, ETag",
                 "X-Accel-Buffering": "no",
             }
             if ext in {".webp", ".jpg", ".jpeg", ".png"}:
