@@ -1,10 +1,9 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, Fragment, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { usePathname } from "next/navigation";
 import { ProfileSelector } from "./ProfileSelector";
-import { AuthLoadingScreen } from "./AuthLoadingScreen";
 
 export interface AuthSession {
   userId: string;
@@ -13,15 +12,17 @@ export interface AuthSession {
   loginAt: number;
 }
 
-interface AuthContextValue {
+export interface AuthContextValue {
   session: AuthSession | null;
   logout: () => void;
+  updateSession: (patch: Partial<AuthSession>) => void;
   isAdmin: boolean;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   session: null,
   logout: () => {},
+  updateSession: () => {},
   isAdmin: false,
 });
 
@@ -30,28 +31,31 @@ export const useAuth = () => useContext(AuthContext);
 const SESSION_KEY = "hafflix:session";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<AuthSession | null>(null);
-  const [hydrated, setHydrated] = useState(false);
-  const [isLoggedOut, setIsLoggedOut] = useState(false);
-
-  // Hydrate from localStorage on mount
-  useEffect(() => {
+  // Synchronously initialize session from localStorage so refresh never blinks or shows loading screen
+  const [session, setSession] = useState<AuthSession | null>(() => {
+    if (typeof window === "undefined") return null;
     try {
       const stored = localStorage.getItem(SESSION_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as AuthSession;
         if (parsed.userId && parsed.username) {
-          setSession(parsed);
+          return parsed;
         }
       }
     } catch {
       // Invalid session data
     }
+    return null;
+  });
+
+  const [hydrated, setHydrated] = useState(false);
+  const [isLoggedOut, setIsLoggedOut] = useState(false);
+
+  useEffect(() => {
     setHydrated(true);
   }, []);
 
-  // Cross-tab session sync: a new tab opened as admin unlocks /admin there,
-  // while viewer tabs stay locked. Logout in any tab locks /admin everywhere.
+  // Cross-tab session sync
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== SESSION_KEY) return;
@@ -86,11 +90,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginAt: Date.now(),
     };
     setSession(newSession);
-    localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
-    // Fresh sessions start pinned at top: the auth overlay unmounts while
-    // rails + hero are still settling underneath, and the browser would
-    // otherwise hold whatever scroll offset it had and visibly snap once
-    // layout lands. Instant (never smooth — no animation to watch).
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
+    } catch {
+      // Ignore
+    }
     requestAnimationFrame(() => {
       try {
         window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
@@ -103,52 +107,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     setIsLoggedOut(true);
     setSession(null);
-    localStorage.removeItem(SESSION_KEY);
-    // Clean slate: strip tab/dialog params so the next login lands on
-    // Home, never a deep-linked tab or title from the last session.
+    try {
+      localStorage.removeItem(SESSION_KEY);
+    } catch {
+      // Ignore
+    }
     try {
       const url = new URL(window.location.href);
       url.search = "";
       window.history.replaceState(null, "", url.toString());
     } catch {
-      // Non-browser or odd URL — next login reads defaults anyway.
+      // Ignore
     }
   }, []);
 
-  const isAdmin = session?.role === "admin";
+  const updateSession = useCallback((patch: Partial<AuthSession>) => {
+    setSession((prev) => {
+      if (!prev) return null;
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
 
+  const isAdmin = session?.role === "admin";
   const pathname = usePathname();
   const isAdminRoute = pathname?.startsWith("/admin");
 
-  // Pre-hydration: the house loading screen in its instant (SSR-painting)
-  // form — same canvas as the profile selector, so refresh hands off
-  // invisibly on both the main page and the profile screen.
+  // Pre-hydration check: if already authenticated, keep a clean neutral dark canvas;
+  // otherwise render the Auth portal directly so refresh never flashes any loading screen.
   if (!hydrated) {
-    return <AuthLoadingScreen instant />;
+    if (session) {
+      return <div className="fixed inset-0 bg-[#0A0A0A]" />;
+    }
+    return (
+      <AuthContext value={{ session: null, logout, updateSession, isAdmin: false }}>
+        <ProfileSelector onLogin={handleLogin} />
+      </AuthContext>
+    );
   }
 
   // Admin routes can be accessed directly without viewer profile selection
   if (isAdminRoute) {
     return (
-      <AuthContext value={{ session, logout, isAdmin }}>
+      <AuthContext value={{ session, logout, updateSession, isAdmin }}>
         {children}
       </AuthContext>
     );
   }
 
-  // Auth <-> app handoff: overlapped crossfade, not a sequential wait.
-  // The auth screen is fixed-position, so the app mounts (and starts
-  // fetching) underneath while auth fades out above it — no dead beat,
-  // ~250ms earlier data fetch, zero layout interplay. Reduced-motion
-  // policy lives in the root MotionProvider.
   return (
-    <AuthContext value={{ session, logout, isAdmin }}>
-      <AnimatePresence initial={false}>
+    <AuthContext value={{ session, logout, updateSession, isAdmin }}>
+      <AnimatePresence initial={false} mode="wait">
         {!session ? (
           <ProfileSelector key="auth-profiles" onLogin={handleLogin} isLogout={isLoggedOut} />
         ) : (
-          // Same fade language as tab switches: the app eases in over the
-          // departing auth screen instead of cutting.
           <motion.div
             key="auth-app"
             initial={{ opacity: 0 }}

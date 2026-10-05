@@ -68,6 +68,61 @@ export const listTopActive = query({
 });
 
 /**
+ * List all active profiles in alphabetical order for the directory & search switcher.
+ */
+export const listAllActive = query({
+  args: {},
+  handler: async (ctx) => {
+    const allUsers = await ctx.db.query("users").collect();
+    return allUsers
+      .filter((u) => u.active)
+      .map((u) => ({
+        _id: u._id,
+        username: u.username,
+        role: u.role,
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt,
+        lastActiveAt: u.lastActiveAt,
+        activityCount: u.activityCount,
+      }))
+      .sort((a, b) => a.username.localeCompare(b.username));
+  },
+});
+
+/**
+ * Check if a username is available during profile sign-up.
+ */
+export const checkUsernameAvailable = query({
+  args: {
+    username: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const trimmed = args.username.trim().toLowerCase();
+    if (!trimmed || trimmed.length < 3) {
+      return { available: false, reason: "Must be at least 3 characters" };
+    }
+    if (trimmed.length > 20) {
+      return { available: false, reason: "Cannot exceed 20 characters" };
+    }
+    if (!/^[a-zA-Z0-9_\-\. ]+$/.test(args.username.trim())) {
+      return {
+        available: false,
+        reason: "Allowed characters: letters, numbers, spaces, and hyphens",
+      };
+    }
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_username", (q) => q.eq("username", trimmed))
+      .first();
+
+    return {
+      available: !existing,
+      reason: existing ? "Username already taken" : undefined,
+    };
+  },
+});
+
+/**
  * Create a new user (Admin provisioned).
  * Passwords are encrypted using PBKDF2-HMAC-SHA256 with 256-bit cryptographic salt and 100,000 iterations.
  */
@@ -221,6 +276,89 @@ export const changePassword = mutation({
     });
 
     return { success: true };
+  },
+});
+
+/**
+ * Self-service account update (User Settings Screen).
+ * Allows modifying username and/or password directly without requiring current password.
+ */
+export const updateAccount = mutation({
+  args: {
+    currentUsername: v.string(),
+    newUsername: v.optional(v.string()),
+    newPassword: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const trimmedCurrent = args.currentUsername.trim().toLowerCase();
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_username", (q) => q.eq("username", trimmedCurrent))
+      .first();
+
+    if (!user) {
+      throw new Error("User account not found");
+    }
+
+    if (!user.active) {
+      throw new Error("This account is currently disabled");
+    }
+
+    const now = Date.now();
+    const patch: Record<string, any> = {
+      updatedAt: now,
+      lastActiveAt: now,
+    };
+
+    let updatedUsername = user.username;
+
+    // 1. Validate and update username if provided and changed
+    if (args.newUsername) {
+      const cleanNew = args.newUsername.trim().toLowerCase();
+      if (cleanNew !== user.username.toLowerCase()) {
+        if (cleanNew.length < 3) {
+          throw new Error("Username must be at least 3 characters long");
+        }
+        if (cleanNew.length > 20) {
+          throw new Error("Username cannot exceed 20 characters");
+        }
+        if (!/^[a-zA-Z0-9_]+$/.test(cleanNew)) {
+          throw new Error("Username may only contain letters, numbers, and underscores");
+        }
+
+        const existing = await ctx.db
+          .query("users")
+          .withIndex("by_username", (q) => q.eq("username", cleanNew))
+          .first();
+
+        if (existing && existing._id !== user._id) {
+          throw new Error(`Username "${cleanNew}" is already taken`);
+        }
+
+        patch.username = cleanNew;
+        updatedUsername = cleanNew;
+      }
+    }
+
+    // 2. Validate and update password if provided
+    if (args.newPassword) {
+      if (args.newPassword.length < 8) {
+        throw new Error("New password must be at least 8 characters long");
+      }
+      const { hash, salt, iterations } = await hashPassword(args.newPassword);
+      patch.passwordHash = hash;
+      patch.salt = salt;
+      patch.iterations = iterations;
+    }
+
+    await ctx.db.patch(user._id, patch);
+
+    return {
+      success: true,
+      username: updatedUsername,
+      role: user.role,
+      userId: String(user._id),
+    };
   },
 });
 

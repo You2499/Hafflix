@@ -29,7 +29,7 @@ export const CustomTextInput = forwardRef<HTMLInputElement, CustomTextInputProps
           className={`relative flex items-center rounded-[10px] bg-[#141414] border transition-all duration-150 ${
             error
               ? "border-[#E60023] ring-1 ring-[#E60023]/40 shadow-[0_0_12px_rgba(230,0,35,0.15)]"
-              : "border-[#262626] hover:border-[#383838] focus-within:border-[#E60023] focus-within:ring-1 focus-within:ring-[#E60023]/50 focus-within:shadow-[0_0_16px_rgba(230,0,35,0.12)]"
+              : "border-[#262626] focus-within:border-[#E60023] focus-within:ring-1 focus-within:ring-[#E60023]/50 focus-within:shadow-[0_0_16px_rgba(230,0,35,0.12)]"
           }`}
         >
           {leftIcon && (

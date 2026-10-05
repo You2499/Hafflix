@@ -251,6 +251,20 @@ html[data-had-session="1"] .preveil-app {
   will-change: opacity;
 }
 
+@keyframes hxBackdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-backdrop-in {
+  animation: hxBackdropFadeIn 350ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: opacity;
+}
+
 /* Screenroom focus + hit-area + announcer utilities
    Hafflix focus language: no outlines, no rings, no white borders anywhere.
    Keyboard focus mirrors hover (border/background lift) so focus never
@@ -519,3 +533,46 @@ video::cue,
     0 2px 4px rgba(0, 0, 0, 0.95),
     0 0 8px rgba(0, 0, 0, 0.85) !important;
 }
+
+/* Continuous Cinematic Poster Marquee Tracks (Hardware Accelerated) */
+@keyframes marquee-track-left {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+@keyframes marquee-track-right {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-marquee-left {
+  animation: marquee-track-left 75s linear infinite;
+  will-change: transform;
+}
+
+.animate-marquee-right {
+  animation: marquee-track-right 85s linear infinite;
+  will-change: transform;
+}
+
+.animate-marquee-left-fast {
+  animation: marquee-track-left 65s linear infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee-left,
+  .animate-marquee-right,
+  .animate-marquee-left-fast {
+    animation-play-state: paused !important;
+  }
+}
+

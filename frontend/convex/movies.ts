@@ -86,3 +86,24 @@ export const upsertMovie = mutation({
     }
   },
 });
+
+/**
+ * Delete a movie by its assetId (for pruning deleted test assets).
+ */
+export const deleteByAssetId = mutation({
+  args: {
+    assetId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const movie = await ctx.db
+      .query("movies")
+      .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+      .first();
+    if (movie) {
+      await ctx.db.delete(movie._id);
+      return { deleted: true };
+    }
+    return { deleted: false };
+  },
+});
+
