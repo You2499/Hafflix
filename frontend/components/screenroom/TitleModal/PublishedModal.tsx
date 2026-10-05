@@ -10,7 +10,6 @@ import type { LibraryAsset } from "@/types/v3";
 import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
 import { viewerDuration } from "@/lib/catalog-selectors";
-import { useDecodedImgRef } from "@/lib/img-ready";
 import { hrefForWatch } from "@/lib/watch-handoff";
 import { Skel } from "@/components/primitives/Skeleton";
 import { DialogShell } from "../primitives/DialogShell";
@@ -29,14 +28,16 @@ interface PublishedModalProps {
 }
 
 /**
- * Pure Single-Surface Title Details Modal with Progressive Section Skeleton Loading:
- * - NO blank/black flash: mounts immediately with the exact Spotlight blurred wireframe language (.hx-skel).
+ * Pure Single-Surface Title Details Modal with Spotlight-Style Skeleton Loading:
+ * - EXACT same design language as Spotlight: simple normal blurred boxes (.hx-skel),
+ *   no radial ambient glow, no text for title when treatment exists.
+ * - Title treatment and hero image are in 100% sync (reveal together only when both are ready).
  * - Progressive section-wise resolution:
- *     Section 1 (Hero & Actions): Reveals as soon as backdrop + title logo decode.
+ *     Section 1 (Hero & Actions): Reveals in sync once backdrop + title logo decode.
  *     Section 2 (Device Qualification): Resolves qualification chip strip.
  *     Section 3 (Synopsis): Reveals title overview.
- *     Section 4 (Featured Cast): Preloads all actor avatars independently; holds its own
- *       skeleton until all images decode (or 2.5s safety timeout), preventing image pop-in stutter.
+ *     Section 4 (Featured Cast): Preloads actor avatars independently; holds its own
+ *       skeleton until all images decode (or 2.5s safety timeout).
  * - Always-interactive circular Close button pinned at top-right z-40.
  * - Exact structural wireframe dimensions for zero layout shift (CLS = 0).
  */
@@ -60,7 +61,6 @@ export function PublishedModal({
 
   const [optimisticSaved, setOptimisticSaved] = useState<boolean | null>(null);
   const [treatmentLoaded, setTreatmentLoaded] = useState(false);
-  const [treatmentFailed, setTreatmentFailed] = useState(false);
   const [heroSettled, setHeroSettled] = useState(false);
   const [castSettled, setCastSettled] = useState(false);
 
@@ -69,18 +69,36 @@ export function PublishedModal({
   // Reset state when title changes
   useEffect(() => {
     setOptimisticSaved(null);
-    setTreatmentLoaded(false);
-    setTreatmentFailed(false);
     setHeroSettled(false);
     setCastSettled(false);
   }, [asset?.id]);
 
-  // Treatment stall fallback: if logo doesn't decode within 3.5s, fall back to title text
+  // Preload and decode title treatment logo in lockstep with hero artwork
   useEffect(() => {
-    if (!asset?.titleTreatmentUrl || treatmentLoaded || treatmentFailed) return;
-    const timer = window.setTimeout(() => setTreatmentFailed(true), 3500);
-    return () => window.clearTimeout(timer);
-  }, [asset?.id, asset?.titleTreatmentUrl, treatmentLoaded, treatmentFailed]);
+    if (!asset?.titleTreatmentUrl) {
+      setTreatmentLoaded(true);
+      return;
+    }
+    setTreatmentLoaded(false);
+
+    let cancelled = false;
+    const img = new window.Image();
+    const onDone = () => {
+      if (!cancelled) setTreatmentLoaded(true);
+    };
+
+    img.onload = onDone;
+    img.onerror = onDone;
+    img.src = asset.titleTreatmentUrl;
+
+    if (img.complete && img.naturalWidth > 0) {
+      onDone();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [asset?.id, asset?.titleTreatmentUrl]);
 
   // Backdrop stall fallback: if hero artwork doesn't decode within 4s, settle hero
   useEffect(() => {
@@ -89,12 +107,6 @@ export function PublishedModal({
     return () => window.clearTimeout(timer);
   }, [asset?.id, heroSettled]);
 
-  // Cache-hot treatment can decode before onLoad attaches — resolve on mount.
-  const treatmentRef = useDecodedImgRef(
-    () => setTreatmentLoaded(true),
-    () => setTreatmentFailed(true)
-  );
-
   const cast = useMemo(
     () => (asset?.cast ?? []).filter((m) => m && m.name).slice(0, 12),
     [asset?.cast]
@@ -102,7 +114,6 @@ export function PublishedModal({
 
   // Progressive Section 4 (Cast) Preload Guard:
   // Preloads all actor avatar images in memory before revealing the cast section.
-  // If avatars take time, the rest of the modal is already interactive while cast stays in skeleton.
   useEffect(() => {
     if (!isOpen || !asset) {
       setCastSettled(false);
@@ -195,9 +206,9 @@ export function PublishedModal({
     .filter(Boolean)
     .join(" · ");
 
-  // Section 1 readiness: Hero artwork + Title logo resolved
+  // Section 1 readiness: Hero artwork + Title logo resolved in lockstep
   const heroReady = Boolean(
-    asset && heroSettled && (!asset.titleTreatmentUrl || treatmentFailed || treatmentLoaded)
+    asset && heroSettled && (!asset.titleTreatmentUrl || treatmentLoaded)
   );
 
   return (
@@ -213,23 +224,16 @@ export function PublishedModal({
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
 
-        {/* Layer 2: Hero Header (Backdrop Artwork with Skeleton Wireframe) */}
+        {/* Layer 2: Hero Header (Backdrop Artwork with Simple Skeleton Wireframe — No Radial Glow) */}
         <div className="relative h-[240px] sm:h-[300px] md:h-[360px] w-full shrink-0 overflow-hidden bg-[#141414]">
           {/* Skeleton Hero Backdrop: visible while !heroReady */}
           <div
             aria-hidden="true"
-            className={`absolute inset-0 transition-opacity duration-300 ease-out ${
+            className={`absolute inset-0 transition-opacity duration-300 ease-out bg-[#141414] ${
               heroReady ? "opacity-0 pointer-events-none" : "opacity-100"
             }`}
           >
-            <Skel className="absolute inset-0 bg-[#1A1A1A]" />
-            <div
-              className="pointer-events-none absolute inset-0"
-              style={{
-                background:
-                  "radial-gradient(110% 70% at 50% 0%, rgba(226, 226, 228, 0.16) 0%, transparent 70%)",
-              }}
-            />
+            {/* Subtle linear darkening veil toward the bottom */}
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-48 sm:h-52 md:h-60 bg-gradient-to-t from-[#141414] via-[#141414]/70 to-transparent" />
           </div>
 
@@ -257,21 +261,16 @@ export function PublishedModal({
           <div className="space-y-2.5 sm:space-y-3">
             {heroReady && asset ? (
               <>
-                {/* Real Title Treatment Logo or Text */}
-                {asset.titleTreatmentUrl && !treatmentFailed ? (
+                {/* Title Treatment Logo (or fallback H2 heading ONLY if asset has no logo URL) */}
+                {asset.titleTreatmentUrl ? (
                   <div className="max-h-[56px] sm:max-h-[72px] md:max-h-[84px] max-w-[280px] sm:max-w-[360px] md:max-w-[420px] flex items-end drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      ref={treatmentRef}
                       src={asset.titleTreatmentUrl}
                       alt={asset.title}
                       draggable={false}
                       decoding="async"
-                      onLoad={() => setTreatmentLoaded(true)}
-                      onError={() => setTreatmentFailed(true)}
-                      className={`max-h-[56px] sm:max-h-[72px] md:max-h-[84px] w-auto max-w-full object-contain object-left transition-opacity duration-150 ease-out ${
-                        heroSettled && treatmentLoaded ? "opacity-100" : "opacity-0"
-                      }`}
+                      className="max-h-[56px] sm:max-h-[72px] md:max-h-[84px] w-auto max-w-full object-contain object-left"
                     />
                     <h2 id="hx-details-title" className="sr-only">
                       {asset.title}
@@ -320,7 +319,7 @@ export function PublishedModal({
                 <h2 id="hx-details-title" className="sr-only">
                   {asset ? asset.title : "Loading title details"}
                 </h2>
-                {/* Skeleton Title Logo Placeholder */}
+                {/* Skeleton Title Logo Placeholder (exact Spotlight blurred box — no text) */}
                 <div className="h-[44px] sm:h-[56px] md:h-[64px] flex items-end">
                   <Skel className="h-10 sm:h-12 md:h-14 w-3/5 max-w-[340px] rounded-lg bg-[#222222]" />
                 </div>

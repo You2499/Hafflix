@@ -71,16 +71,6 @@ export function HeroArt({
         </div>
       )}
 
-      {/* Neutral diffused top light (atmosphere only — veil keeps text contrast) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            "radial-gradient(110% 70% at 50% 0%, rgba(226, 226, 228, 0.16) 0%, transparent 70%)",
-        }}
-      />
-
       {/* Subtle linear darkening veil toward the bottom */}
       <div
         aria-hidden="true"
