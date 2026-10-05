@@ -381,7 +381,7 @@ def align_package_tree(package_dir: Path) -> AlignmentReport:
         return report
 
     for playlist, (_, total) in measured.items():
-        if total <= target + _FRAME_EPSILON:
+        if total <= target + 0.005:
             continue
         try:
             raw_lines = playlist.read_text(encoding="utf-8").splitlines()
@@ -422,15 +422,15 @@ def align_package_tree(package_dir: Path) -> AlignmentReport:
             durations_tail.append(duration if duration is not None else 0.0)
         keep = len(entries)
         running = sum(durations_tail)
-        while keep > 1 and running - durations_tail[keep - 1] >= target - _FRAME_EPSILON:
+        while keep > 1 and running - durations_tail[keep - 1] >= target:
             running -= durations_tail[keep - 1]
             keep -= 1
         partial_extinf: dict[int, float] = {}
-        if keep >= len(entries) and running <= target + _FRAME_EPSILON:
+        if keep >= len(entries) and running <= target + 0.005:
             continue
         # 6s granularity can't fix a smaller gap: partial-trim the tail
         # segment to land within a frame of target.
-        if running > target + _FRAME_EPSILON and keep >= 1:
+        if running > target + 0.005 and keep >= 1:
             tail_uri = entries[keep - 1][1].strip()
             tail_seg = playlist.parent / tail_uri
             budget = target - (running - durations_tail[keep - 1])
@@ -564,42 +564,62 @@ def _box_at(data: bytes, offset: int) -> tuple[bytes, int, int] | None:
 
 
 def _trun_sample_sizes(traf: bytes) -> list[int] | None:
-    """Per-sample byte sizes from a traf's trun (None when absent)."""
+    """Per-sample byte sizes from a traf's trun or tfhd (None when absent)."""
     for ttype, toff, tsize in _iter_boxes(traf, 0, len(traf)):
         if ttype != b"trun":
             continue
         payload = traf[toff : toff + tsize]
-        if len(payload) < 12:
+        if len(payload) < 8:
             return None
         flags = int.from_bytes(payload[1:4], "big")
-        if not flags & 0x200:
-            return None
         count = int.from_bytes(payload[4:8], "big")
-        cursor = 8
-        if flags & 0x01:
-            cursor += 4
-        if flags & 0x04:
-            cursor += 4
-        # Per-entry layout (data-offset/first-flags are header fields, NOT
-        # per entry): duration?, size?, flags?, cto? — in that order.
-        entry = 0
-        size_off = -1
-        if flags & 0x100:
-            entry += 4
         if flags & 0x200:
-            size_off = entry
-            entry += 4
-        if flags & 0x400:
-            entry += 4
-        if flags & 0x800:
-            entry += 4
-        sizes: list[int] = []
-        for _ in range(count):
-            if size_off < 0 or len(payload) < cursor + entry:
-                return None
-            sizes.append(int.from_bytes(payload[cursor + size_off : cursor + size_off + 4], "big"))
-            cursor += entry
-        return sizes
+            cursor = 8
+            if flags & 0x01:
+                cursor += 4
+            if flags & 0x04:
+                cursor += 4
+            # Per-entry layout (data-offset/first-flags are header fields, NOT
+            # per entry): duration?, size?, flags?, cto? — in that order.
+            entry = 0
+            size_off = -1
+            if flags & 0x100:
+                entry += 4
+            if flags & 0x200:
+                size_off = entry
+                entry += 4
+            if flags & 0x400:
+                entry += 4
+            if flags & 0x800:
+                entry += 4
+            sizes: list[int] = []
+            for _ in range(count):
+                if size_off < 0 or len(payload) < cursor + entry:
+                    return None
+                sizes.append(
+                    int.from_bytes(payload[cursor + size_off : cursor + size_off + 4], "big")
+                )
+                cursor += entry
+            return sizes
+        # Fall back to tfhd default_sample_size when trun omits explicit sample sizes
+        for t2, o2, s2 in _iter_boxes(traf, 0, len(traf)):
+            if t2 != b"tfhd":
+                continue
+            tfhd_payload = traf[o2 : o2 + s2]
+            if len(tfhd_payload) < 8:
+                continue
+            tfhd_flags = int.from_bytes(tfhd_payload[1:4], "big")
+            c2 = 8  # version(1) + flags(3) + track_id(4)
+            if tfhd_flags & 0x01:
+                c2 += 8
+            if tfhd_flags & 0x02:
+                c2 += 4
+            if tfhd_flags & 0x08:
+                c2 += 4
+            if tfhd_flags & 0x10 and len(tfhd_payload) >= c2 + 4:
+                def_sz = int.from_bytes(tfhd_payload[c2 : c2 + 4], "big")
+                if def_sz > 0:
+                    return [def_sz] * count
     return None
 
 

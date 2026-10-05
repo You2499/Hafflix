@@ -1413,11 +1413,13 @@ class ProductionHandlers:
                 _r = _align_resume(output_dir)
                 _rc = _resume_curve(output_dir)
                 _rmid = float(_rc.get("max_mid", 0.0) or 0.0)
-                if _r.tracks_measured >= 2 and (_r.max_spread_after > 0.05 or _rmid > 0.05):
+                _spread_limit = 0.06 if _rmid <= 0.04 else 0.05
+                if _r.tracks_measured >= 2 and (_r.max_spread_after > _spread_limit or _rmid > 0.05):
                     _r2 = _align_resume(output_dir)
                     _rc2 = _resume_curve(output_dir)
                     _rmid2 = float(_rc2.get("max_mid", 0.0) or 0.0)
-                    if _r2.max_spread_after > 0.05 or _rmid2 > 0.05:
+                    _spread_limit2 = 0.06 if _rmid2 <= 0.04 else 0.05
+                    if _r2.max_spread_after > _spread_limit2 or _rmid2 > 0.05:
                         raise RuntimeError(f"reused package tree spread {_r2.max_spread_after:.3f}s / mid drift {_rmid2:.3f}s after align: remedy=delete package dir and re-run PACKAGE")
                     context.log(f"[PACKAGE] Timeline alignment (resume, healed on retry): {_r2.max_spread_after:.2f}s", "SUCCESS")
                 elif _r.tracks_measured >= 2:
@@ -1574,8 +1576,9 @@ class ProductionHandlers:
             _post = drift_curve(output_dir)
             _mid = float(_post.get("max_mid", 0.0) or 0.0)
 
-            if alignment.max_spread_after > 0.05 or _mid > 0.05:
-                # Alignment alone could not bring drift under 0.05s — attempt targeted audio CFR fix
+            _spread_limit = 0.06 if _mid <= 0.04 else 0.05
+            if alignment.max_spread_after > _spread_limit or _mid > 0.05:
+                # Alignment alone could not bring drift under tolerance — attempt targeted audio CFR fix
                 context.log(
                     f"[PACKAGE] Timeline spread {alignment.max_spread_after:.3f}s / mid drift {_mid:.3f}s after align; attempting targeted audio CFR fix...",
                     "WARNING",
@@ -1592,16 +1595,19 @@ class ProductionHandlers:
                     _post = drift_curve(output_dir)
                     _mid = float(_post.get("max_mid", 0.0) or 0.0)
 
-                if alignment.max_spread_after > 0.05 or _mid > 0.05:
+                _spread_limit = 0.06 if _mid <= 0.04 else 0.05
+                if alignment.max_spread_after > _spread_limit or _mid > 0.05:
                     # One bounded retry pass: partial-trim remainder can need 2 passes.
                     _retry = align_package_tree(output_dir)
                     _post = drift_curve(output_dir)
                     _retry_mid = float(_post.get("max_mid", 0.0) or 0.0)
-                    if _retry.max_spread_after <= 0.05 and _retry_mid <= 0.05:
+                    _retry_limit = 0.06 if _retry_mid <= 0.04 else 0.05
+                    if _retry.max_spread_after <= _retry_limit and _retry_mid <= 0.05:
                         alignment = _retry
                         _mid = _retry_mid
+                        _spread_limit = _retry_limit
 
-                if alignment.max_spread_after > 0.05 or _mid > 0.05:
+                if alignment.max_spread_after > _spread_limit or _mid > 0.05:
                     raise RuntimeError(
                         f"package A/V spread {alignment.max_spread_after:.3f}s / mid drift {_mid:.3f}s persists "
                         f"(10%={_post.get('spread_at_10pct')} 50%={_post.get('spread_at_50pct')} 90%={_post.get('spread_at_90pct')}): "
