@@ -36,10 +36,20 @@ def list_processing_jobs(
 
         rows = session.execute(query).all()
         now = utc_now()
+        job_ids = [job.id for job, _ in rows]
+        stage_map: dict[str, list[JobStage]] = {jid: [] for jid in job_ids}
+        if job_ids:
+            all_stages = session.execute(
+                select(JobStage).where(JobStage.job_id.in_(job_ids))
+            ).scalars().all()
+            for s in all_stages:
+                stage_map.setdefault(s.job_id, []).append(s)
+
         cards = []
         healed = False
         for job, asset in rows:
-            # Frozen at completion for terminal states (see job_elapsed_seconds).
+            job.stages = stage_map.get(job.id, [])
+            # Active execution elapsed; frozen at completion for terminal states.
             elapsed = job_elapsed_seconds(job, now)
 
             # Custom poster upload is an explicit user choice and always takes priority
@@ -123,7 +133,7 @@ def list_processing_jobs(
                     status=JobStatus(job.status),
                     current_stage=ProcessingStage(job.current_stage) if job.current_stage in ProcessingStage._value2member_map_ else ProcessingStage.INGEST,
                     progress_percent=job.progress_percent,
-                    eta_seconds=job.eta_seconds,
+                    eta_seconds=job.eta_seconds if job.status == "RUNNING" else None,
                     elapsed_seconds=elapsed,
                     created_at=job.created_at,
                     playable=(asset.state == "READY"),

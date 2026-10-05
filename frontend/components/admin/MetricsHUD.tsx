@@ -63,12 +63,14 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
   }, [speedFloat, isCustomSpeedStr]);
   const displaySpeedFloat = isCustomSpeedStr ? speedFloat : smoothSpeed;
 
-  const effectiveElapsed = elapsedSeconds ?? metrics?.elapsed_seconds ?? null;
-  const rawEta = (metrics?.eta_seconds != null && metrics.eta_seconds > 0)
-    ? metrics.eta_seconds
-    : (etaSeconds && etaSeconds > 0)
-    ? etaSeconds
-    : (metrics?.eta_seconds ?? null);
+  const effectiveElapsed = elapsedSeconds ?? (isRunning ? metrics?.elapsed_seconds : null) ?? null;
+  const rawEta = isRunning
+    ? ((metrics?.eta_seconds != null && metrics.eta_seconds > 0)
+        ? metrics.eta_seconds
+        : (etaSeconds && etaSeconds > 0)
+        ? etaSeconds
+        : (metrics?.eta_seconds ?? null))
+    : null;
 
   // Damped ETA: raw ETA divides by tiny progress early on and whipsaws.
   // EWMA + per-update clamp (±30%) keeps it monotonic-ish and readable.

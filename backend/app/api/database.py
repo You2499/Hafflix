@@ -391,9 +391,19 @@ def get_database_jobs() -> list[dict[str, Any]]:
             .order_by(ProcessingJob.created_at.desc())
         ).all()
         now = utc_now()
+        job_ids = [job.id for job, _ in rows]
+        stage_map: dict[str, list[JobStage]] = {jid: [] for jid in job_ids}
+        if job_ids:
+            all_stages = session.execute(
+                select(JobStage).where(JobStage.job_id.in_(job_ids))
+            ).scalars().all()
+            for s in all_stages:
+                stage_map.setdefault(s.job_id, []).append(s)
+
         result = []
         for job, asset in rows:
-            # Frozen at completion for terminal states (see job_elapsed_seconds).
+            job.stages = stage_map.get(job.id, [])
+            # Active execution elapsed; frozen at completion for terminal states.
             elapsed = job_elapsed_seconds(job, now)
             result.append(
                 {

@@ -34,18 +34,50 @@ TERMINAL_JOB_STATUSES = frozenset({"COMPLETED", "FAILED", "CANCELLED"})
 
 
 def job_elapsed_seconds(job: Any, now: datetime | None = None) -> int | None:
-    """Wall-clock seconds a job took (or has taken so far).
+    """Active execution seconds a job took (or has taken so far).
 
-    Terminal states freeze at completion (updated_at), so finished jobs
-    stop ticking on admin screens. Active jobs measure to now. Returns
-    None when creation time is unknown.
+    If stage records or pre-computed stage_elapsed_seconds are available,
+    those active execution durations are summed so pauses/failures in between
+    stages are excluded.
+    Terminal states freeze at completion, so finished jobs stop ticking on
+    admin screens. Returns None when creation time is unknown.
     """
+    stage_dur = getattr(job, "stage_elapsed_seconds", None)
+    if stage_dur is not None and stage_dur > 0:
+        return int(stage_dur)
+
     created = getattr(job, "created_at", None)
     if created is None:
         return None
     if created.tzinfo is None:
         created = created.replace(tzinfo=UTC)
     moment = now or utc_now()
+
+    # Sum active stage execution times if available
+    stages = getattr(job, "stages", None)
+    if stages:
+        total = 0
+        has_stage_times = False
+        is_terminal = getattr(job, "status", None) in TERMINAL_JOB_STATUSES
+        for s in stages:
+            s_start = getattr(s, "started_at", None)
+            s_finish = getattr(s, "finished_at", None)
+            s_status = getattr(s, "status", None)
+            if s_start is not None:
+                if s_start.tzinfo is None:
+                    s_start = s_start.replace(tzinfo=UTC)
+                if s_finish is not None:
+                    if s_finish.tzinfo is None:
+                        s_finish = s_finish.replace(tzinfo=UTC)
+                    total += max(0, int((s_finish - s_start).total_seconds()))
+                    has_stage_times = True
+                elif s_status == "RUNNING" and not is_terminal:
+                    total += max(0, int((moment - s_start).total_seconds()))
+                    has_stage_times = True
+        if has_stage_times:
+            return total
+
+    # Fallback: wall-clock with terminal freeze
     if getattr(job, "status", None) in TERMINAL_JOB_STATUSES:
         end = getattr(job, "updated_at", None)
         if end is not None:

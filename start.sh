@@ -521,21 +521,28 @@ fi
 # Ready
 # ---------------------------------------------------------------------------
 
-printf '\n=======================================================\n'
-printf '  Cinema v3 is now ready!\n'
-printf '  Local DEV:       http://%s:%s\n' \
-  "$FRONTEND_HOST" "$FRONTEND_PORT"
-printf '  Public Frontend: http://%s:%s\n' \
-  "$FRONTEND_HOST" "$PUBLIC_FRONTEND_PORT"
+printf '\n\033[38;2;229;9;20m'
+cat << 'EOF'
+  ██╗  ██╗ █████╗ ███████╗███████╗██╗     ██╗██╗  ██╗
+  ██║  ██║██╔══██╗██╔════╝██╔════╝██║     ██║╚██╗██╔╝
+  ███████║███████║█████╗  █████╗  ██║     ██║ ╚███╔╝ 
+  ██╔══██║██╔══██║██╔══╝  ██╔══╝  ██║     ██║ ██╔██╗ 
+  ██║  ██║██║  ██║██║     ██║     ███████╗██║██╔╝ ██╗
+  ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝     ╚══════╝╚═╝╚═╝  ╚═╝
+EOF
+printf '\033[0m'
+printf '\033[1;37m   C I N E M A   S T U D I O   M A S T E R I N G   P L A T F O R M\033[0m\n'
+printf '\033[38;2;115;115;115m   ─────────────────────────────────────────────────────────────\033[0m\n'
+printf '   \033[38;2;56;189;248m◈ Cinema Local Player:\033[0m   http://%s:%s\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
+printf '   \033[38;2;51;209;122m🚀 Public Cinema PWA:\033[0m     http://%s:%s\n' "$FRONTEND_HOST" "$PUBLIC_FRONTEND_PORT"
 if [[ -n "$cf_url" ]]; then
-  printf '  Cloudflare Link: %s\n' "$cf_url"
+  printf '   \033[38;2;0;209;255m🌐 Cloudflare Edge Link:\033[0m  %s\n' "$cf_url"
 fi
-printf '  Admin / Ingest:  http://%s:%s/admin\n' \
-  "$FRONTEND_HOST" "$FRONTEND_PORT"
-printf '  Backend Docs:    http://%s:%s/docs\n' \
-  "$BACKEND_HOST" "$BACKEND_PORT"
-printf '  Streaming Logs:  tail -f %s/*.log\n' "$LOG_DIR"
-printf '=======================================================\n\n'
+printf '   \033[38;2;245;158;11m⚙ Studio Admin / Ingest:\033[0m http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
+printf '   \033[38;2;167;139;250m📡 REST API & OpenAPI:\033[0m   http://%s:%s/docs\n' "$BACKEND_HOST" "$BACKEND_PORT"
+printf '   \033[38;2;255;255;255m📊 Studio TUI Dashboard:\033[0m Attached (detach: q, stop: s)\n'
+printf '   \033[38;2;115;115;115m📜 Realtime Stream Logs:\033[0m tail -f %s/*.log\n' "$LOG_DIR"
+printf '\033[38;2;115;115;115m   ─────────────────────────────────────────────────────────────\033[0m\n\n'
 
 # ---------------------------------------------------------------------------
 # Process supervisor + terminal dashboard
@@ -636,28 +643,22 @@ if [[ "$NO_DASHBOARD" -eq 1 || "${HAFFLIX_NO_DASHBOARD:-0}" = "1" ]]; then
   dashboard_enabled=0
 elif ! [[ -t 0 && -t 1 ]]; then
   dashboard_enabled=0
-elif ! "$BACKEND_PYTHON" -c "import textual" >/dev/null 2>&1; then
-  printf 'start.sh: Textual unavailable, skipping terminal dashboard.\n' >&2
+elif ! command -v node >/dev/null 2>&1; then
+  printf 'start.sh: Node.js (v22+) unavailable, skipping terminal dashboard.\n' >&2
   dashboard_enabled=0
 fi
 
 if [[ "$dashboard_enabled" -eq 1 ]]; then
-  printf '\nLaunching terminal dashboard (q detaches, s stops all, Ctrl+C quits)...\n'
+  printf '\n\033[38;2;251;28;20m▶ Launching Hafflix Studio Command Center\033[0m (q detaches, s stops all, Ctrl+C quits)...\n'
 
   supervise_forever background >>"$LOG_DIR/supervisor.log" 2>&1 &
   monitor_pid=$!
 
-  # Foreground on purpose: a backgrounded TUI never receives keypresses
-  # (stdin stays with the shell), which is why no command registered.
   dashboard_status=0
-  (
-    cd "$BACKEND_DIR"
-
-    exec "$BACKEND_PYTHON" -m app.tui \
-      --db "$BACKEND_DIR/cinema/cinema.db" \
-      --backend-url "http://${BACKEND_HOST}:${BACKEND_PORT}" \
-      --log-dir "$LOG_DIR"
-  ) || dashboard_status=$?
+  "$ROOT_DIR/dashboard.sh" \
+    --db "$BACKEND_DIR/cinema/cinema.db" \
+    --backend-url "http://${BACKEND_HOST}:${BACKEND_PORT}" \
+    --log-dir "$LOG_DIR" || dashboard_status=$?
 
   if [[ "$dashboard_status" -eq 42 ]]; then
     kill "$monitor_pid" 2>/dev/null || true
@@ -669,10 +670,10 @@ if [[ "$dashboard_enabled" -eq 1 ]]; then
 
   if [[ "$dashboard_status" -eq 0 ]]; then
     trap - EXIT INT TERM
-    printf '\nDashboard detached. Stack and supervisor still running:\n'
-    printf '  Reattach:        ./dashboard.sh\n'
-    printf '  Stop everything: ./stop.sh\n'
-    printf '  Admin:           http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
+    printf '\n\033[38;2;51;209;122m✔ Studio Dashboard detached.\033[0m Stack and supervisor still running:\n'
+    printf '  ◈ Reattach TUI:   ./dashboard.sh\n'
+    printf '  ■ Stop Stack:     ./stop.sh\n'
+    printf '  ⚙ Studio Admin:   http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
     exit 0
   fi
 

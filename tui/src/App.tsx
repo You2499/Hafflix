@@ -1,0 +1,474 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Box, Text, useWindowSize, useInput, useApp, useStdin } from 'ink';
+import { TopBar } from './components/TopBar.js';
+import { MetricsHUD } from './components/MetricsHUD.js';
+import { StageStepper } from './components/StageStepper.js';
+import { JobsTable } from './components/JobsTable.js';
+import { DualConsole } from './components/DualConsole.js';
+import { PublicAccessBanner } from './components/PublicAccessBanner.js';
+import { RenditionLadderView } from './components/RenditionLadderView.js';
+import { ConfirmModal } from './components/ConfirmModal.js';
+import { HelpModal } from './components/HelpModal.js';
+import { Footer } from './components/Footer.js';
+
+import type {
+  ProcessingJob,
+  JobStage,
+  VideoRendition,
+  JobLog,
+  NetworkLogEntry,
+  PublicAccessInfo,
+  SystemHealth,
+  TelemetryMetrics,
+} from './data/types.js';
+
+import {
+  fetchJobs,
+  fetchJobStages,
+  fetchRenditions,
+  fetchRecentLogs,
+  fetchCounts,
+} from './data/db.js';
+import { LogWatcher, detectPublicAccess } from './data/logs.js';
+import { extractLatestMetrics } from './data/metrics.js';
+import {
+  checkBackendHealth,
+  retryJob,
+  copyToClipboard,
+  openInBrowser,
+  checkWorkerRunning,
+} from './data/api.js';
+
+interface AppProps {
+  dbPath: string;
+  backendUrl: string;
+  logDir: string;
+  onExit: (code: number) => void;
+}
+
+interface DashboardState {
+  jobs: ProcessingJob[];
+  stages: JobStage[];
+  renditions: VideoRendition[];
+  workerLogs: JobLog[];
+  networkLogs: NetworkLogEntry[];
+  metrics: TelemetryMetrics;
+  health: SystemHealth;
+  publicInfo: PublicAccessInfo;
+}
+
+export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) => {
+  const { exit } = useApp();
+  const { isRawModeSupported } = useStdin();
+  const { columns, rows } = useWindowSize();
+
+  const safeRows = rows || (process.stdout?.rows ?? 30);
+  const safeColumns = columns || (process.stdout?.columns ?? 120);
+
+  // Navigation & Modal State
+  const [activeTab, setActiveTab] = useState<number>(1);
+  const [selectedJobIndex, setSelectedJobIndex] = useState<number>(0);
+  const [confirmStopOpen, setConfirmStopOpen] = useState<boolean>(false);
+  const [helpOpen, setHelpOpen] = useState<boolean>(false);
+  const [isPaused, setIsPaused] = useState<boolean>(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
+  const [activeConsolePane, setActiveConsolePane] = useState<'worker' | 'network'>('worker');
+
+  // Single unified atomic data state to guarantee exactly ONE render per poll tick
+  const [data, setData] = useState<DashboardState>({
+    jobs: [],
+    stages: [],
+    renditions: [],
+    workerLogs: [],
+    networkLogs: [],
+    metrics: {},
+    health: {
+      backendOk: false,
+      backendLatencyMs: null,
+      workerActive: false,
+      dbOk: false,
+      totalJobs: 0,
+      runningJobs: 0,
+      completedJobs: 0,
+      failedJobs: 0,
+      totalTitles: 0,
+    },
+    publicInfo: {
+      cloudflareUrl: null,
+      cloudflareLocation: 'EDGE',
+      cloudflareProtocol: 'HTTP/2',
+      cloudflareStatus: 'OFFLINE',
+      ipv6Url: null,
+      ipv6Address: null,
+      localDevUrl: 'http://127.0.0.1:3000',
+      adminUrl: 'http://127.0.0.1:3000/admin',
+      backendDocsUrl: 'http://127.0.0.1:8000/docs',
+    },
+  });
+
+  const logWatcherRef = useRef<LogWatcher>(new LogWatcher());
+  const selectedIndexRef = useRef<number>(0);
+  selectedIndexRef.current = selectedJobIndex;
+
+  const isPausedRef = useRef<boolean>(false);
+  isPausedRef.current = isPaused;
+
+  const dataRef = useRef<DashboardState>(data);
+  dataRef.current = data;
+
+  // Selected job for detail views
+  const selectedJob = useMemo(() => {
+    if (data.jobs.length === 0) return null;
+    return data.jobs[selectedJobIndex] || data.jobs[0];
+  }, [data.jobs, selectedJobIndex]);
+
+  // Primary active running job (for top ticker)
+  const activeRunningJob = useMemo(() => {
+    return data.jobs.find((j) => j.status === 'RUNNING') || data.jobs[0] || null;
+  }, [data.jobs]);
+
+  // Unified single-pass polling loop
+  const pollData = async () => {
+    try {
+      const freshJobs = fetchJobs(dbPath);
+      const counts = fetchCounts(dbPath);
+
+      // Auto-select running job on initial start
+      if (freshJobs.length > 0 && selectedIndexRef.current === 0) {
+        const runningIdx = freshJobs.findIndex((j) => j.status === 'RUNNING');
+        if (runningIdx !== -1 && runningIdx !== selectedIndexRef.current) {
+          setSelectedJobIndex(runningIdx);
+          selectedIndexRef.current = runningIdx;
+        }
+      }
+
+      const targetIdx = selectedIndexRef.current;
+      const targetJob = freshJobs[targetIdx] || freshJobs[0] || null;
+
+      let freshStages: JobStage[] = [];
+      let freshRenditions: VideoRendition[] = [];
+      let freshLogs: JobLog[] = dataRef.current.workerLogs;
+      let freshMetrics: TelemetryMetrics = dataRef.current.metrics;
+
+      if (targetJob) {
+        freshStages = fetchJobStages(dbPath, targetJob.id);
+        freshRenditions = fetchRenditions(dbPath, targetJob.asset_version_id);
+        if (!isPausedRef.current) {
+          freshLogs = fetchRecentLogs(dbPath, targetJob.id, 80);
+          freshMetrics = extractLatestMetrics(freshLogs);
+        }
+      }
+
+      let updatedNetLogs = dataRef.current.networkLogs;
+      if (!isPausedRef.current) {
+        const newNet = logWatcherRef.current.tailNetworkLogs(logDir, 40);
+        if (newNet.length > 0) {
+          updatedNetLogs = [...updatedNetLogs.slice(-100), ...newNet];
+        }
+      }
+
+      const freshPublic = detectPublicAccess(logDir);
+      const [backendHealth, isWorkerUp] = await Promise.all([
+        checkBackendHealth(backendUrl),
+        Promise.resolve(checkWorkerRunning()),
+      ]);
+
+      const freshHealth: SystemHealth = {
+        backendOk: backendHealth.ok,
+        backendLatencyMs: backendHealth.latencyMs,
+        workerActive: isWorkerUp,
+        dbOk: true,
+        totalJobs: counts.totalJobs,
+        runningJobs: counts.runningJobs,
+        completedJobs: counts.completedJobs,
+        failedJobs: counts.failedJobs,
+        totalTitles: counts.totalTitles,
+      };
+
+      // ATOMIC UPDATE: Single state update per interval tick -> ZERO intermediate renders
+      setData({
+        jobs: freshJobs,
+        stages: freshStages,
+        renditions: freshRenditions,
+        workerLogs: freshLogs,
+        networkLogs: updatedNetLogs,
+        metrics: freshMetrics,
+        health: freshHealth,
+        publicInfo: freshPublic,
+      });
+    } catch {
+      // Safe fallback
+    }
+  };
+
+  useEffect(() => {
+    pollData();
+    const interval = setInterval(pollData, 1500);
+    return () => clearInterval(interval);
+  }, [dbPath, backendUrl, logDir]);
+
+  // Toast feedback timers
+  useEffect(() => {
+    if (statusMessage) {
+      const timer = setTimeout(() => setStatusMessage(null), 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [statusMessage]);
+
+  useEffect(() => {
+    if (copiedFeedback) {
+      const timer = setTimeout(() => setCopiedFeedback(false), 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [copiedFeedback]);
+
+  // Keyboard navigation & controls
+  useInput((input, key) => {
+    // 1. Modals priority
+    if (confirmStopOpen) {
+      if (input === 'y' || input === 'Y') {
+        setConfirmStopOpen(false);
+        onExit(42);
+        exit();
+        return;
+      }
+      if (input === 'n' || input === 'N' || key.escape) {
+        setConfirmStopOpen(false);
+        return;
+      }
+      return;
+    }
+
+    if (helpOpen) {
+      if (key.escape || input === 'h' || input === '?' || input === 'q') {
+        setHelpOpen(false);
+        return;
+      }
+      return;
+    }
+
+    // 2. Global Shortcuts
+    if (input === 'q') {
+      onExit(0);
+      exit();
+      return;
+    }
+
+    if (input === 's') {
+      setConfirmStopOpen(true);
+      return;
+    }
+
+    if (input === 'h' || input === '?') {
+      setHelpOpen(true);
+      return;
+    }
+
+    if (input === 'c') {
+      if (data.publicInfo.cloudflareUrl) {
+        copyToClipboard(data.publicInfo.cloudflareUrl);
+        setCopiedFeedback(true);
+        setStatusMessage('✔ Public Cloudflare link copied to clipboard');
+      } else {
+        setStatusMessage('Tunnel URL not ready yet');
+      }
+      return;
+    }
+
+    if (input === 'o') {
+      openInBrowser(data.publicInfo.adminUrl);
+      setStatusMessage(`✔ Opened ${data.publicInfo.adminUrl} in browser`);
+      return;
+    }
+
+    if (input === 'm') {
+      openInBrowser(data.publicInfo.localDevUrl);
+      setStatusMessage(`✔ Opened ${data.publicInfo.localDevUrl} in browser`);
+      return;
+    }
+
+    if (input === 'p') {
+      setIsPaused((prev) => !prev);
+      setStatusMessage(!isPaused ? '⏸ Logs paused' : '▶ Logs resumed');
+      return;
+    }
+
+    if (input === 'r') {
+      if (selectedJob && (selectedJob.status === 'FAILED' || selectedJob.status === 'CANCELLED')) {
+        retryJob(backendUrl, selectedJob.id).then(({ ok, message }) => {
+          setStatusMessage(ok ? `✔ ${message}` : `▲ ${message}`);
+        });
+      } else {
+        setStatusMessage('Can only retry failed or cancelled jobs');
+      }
+      return;
+    }
+
+    // 3. Tab Switching
+    if (input === '1') { setActiveTab(1); return; }
+    if (input === '2') { setActiveTab(2); return; }
+    if (input === '3') { setActiveTab(3); return; }
+    if (input === '4') { setActiveTab(4); return; }
+    if (input === '5') { setActiveTab(5); return; }
+
+    if (key.tab) {
+      setActiveTab((prev) => (prev % 5) + 1);
+      return;
+    }
+
+    // 4. Job Navigation
+    if (key.downArrow || input === 'j') {
+      if (data.jobs.length > 0) {
+        setSelectedJobIndex((prev) => Math.min(data.jobs.length - 1, prev + 1));
+      }
+      return;
+    }
+
+    if (key.upArrow || input === 'k') {
+      if (data.jobs.length > 0) {
+        setSelectedJobIndex((prev) => Math.max(0, prev - 1));
+      }
+      return;
+    }
+
+    if (key.leftArrow || key.rightArrow) {
+      setActiveConsolePane((prev) => (prev === 'worker' ? 'network' : 'worker'));
+      return;
+    }
+  }, { isActive: Boolean(isRawModeSupported) });
+
+  // ---------------------------------------------------------------------------
+  // STRICT MATHEMATICAL HEIGHT BUDGET CALCULATION
+  // TopBar = 5 lines (outer border 2, 3 content rows)
+  // Footer = 3 lines (outer border 2, 1 content row)
+  // Overhead = 8 lines
+  // ---------------------------------------------------------------------------
+  const topBarHeight = 5;
+  const footerHeight = 3;
+  const availableContentHeight = Math.max(6, safeRows - topBarHeight - footerHeight - 1);
+
+  // Overview Tab Line Budgeting
+  const showPublicBannerInOverview = safeRows >= 38;
+  const bannerLines = showPublicBannerInOverview ? 5 : 0;
+  const metricsHudHeight = 3; // 1 row HUD + 2 border lines
+  const remainingForJobsAndConsole = Math.max(4, availableContentHeight - metricsHudHeight - bannerLines);
+
+  const isSmallTerminal = safeRows < 28;
+  const maxJobsVisible = isSmallTerminal ? 1 : Math.max(1, Math.min(3, Math.floor(remainingForJobsAndConsole / 4)));
+  const jobsTableHeight = 4 + maxJobsVisible; // 2 border lines + 1 title line + 1 header line + maxJobs
+  const maxConsoleLines = Math.max(3, remainingForJobsAndConsole - jobsTableHeight - 3);
+
+  return (
+    <Box flexDirection="column" width={safeColumns}>
+      {/* 1. Top Bar (strictly 5 lines) */}
+      <TopBar
+        columns={safeColumns}
+        activeJob={activeRunningJob}
+        health={data.health}
+        publicInfo={data.publicInfo}
+        activeTab={activeTab}
+      />
+
+      {/* 2. Main Content Area */}
+      {confirmStopOpen ? (
+        <Box width={safeColumns} height={availableContentHeight} alignItems="center" justifyContent="center">
+          <ConfirmModal columns={safeColumns} />
+        </Box>
+      ) : helpOpen ? (
+        <Box width={safeColumns} height={availableContentHeight} alignItems="center" justifyContent="center">
+          <HelpModal columns={safeColumns} />
+        </Box>
+      ) : (
+        <Box flexDirection="column" width={safeColumns}>
+          {activeTab === 1 && (
+            // VIEW 1: Overview HUD + Compact Queue + Console
+            <Box flexDirection="column" width={safeColumns}>
+              <MetricsHUD columns={safeColumns} job={selectedJob} metrics={data.metrics} />
+              <JobsTable
+                columns={safeColumns}
+                jobs={data.jobs}
+                selectedIndex={selectedJobIndex}
+                maxRows={maxJobsVisible}
+              />
+              <DualConsole
+                columns={safeColumns}
+                rows={safeRows}
+                workerLogs={data.workerLogs}
+                networkLogs={data.networkLogs}
+                isPaused={isPaused}
+                activePane={activeConsolePane}
+                maxLines={maxConsoleLines}
+              />
+              {showPublicBannerInOverview && (
+                <PublicAccessBanner
+                  columns={safeColumns}
+                  publicInfo={data.publicInfo}
+                  copiedFeedback={copiedFeedback}
+                />
+              )}
+            </Box>
+          )}
+
+          {activeTab === 2 && (
+            // VIEW 2: 21-Stage Pipeline Stepper
+            <Box flexDirection="column" width={safeColumns}>
+              <StageStepper columns={safeColumns} job={selectedJob} stages={data.stages} />
+              {safeRows >= 38 && (
+                <MetricsHUD columns={safeColumns} job={selectedJob} metrics={data.metrics} />
+              )}
+            </Box>
+          )}
+
+          {activeTab === 3 && (
+            // VIEW 3: Adaptive Bitrate Ladder
+            <Box flexDirection="column" width={safeColumns}>
+              <RenditionLadderView columns={safeColumns} job={selectedJob} renditions={data.renditions} />
+              {safeRows >= 32 && (
+                <MetricsHUD columns={safeColumns} job={selectedJob} metrics={data.metrics} />
+              )}
+            </Box>
+          )}
+
+          {activeTab === 4 && (
+            // VIEW 4: Fullscreen Dual Console
+            <Box flexDirection="column" width={safeColumns}>
+              <DualConsole
+                columns={safeColumns}
+                rows={safeRows}
+                workerLogs={data.workerLogs}
+                networkLogs={data.networkLogs}
+                isPaused={isPaused}
+                activePane={activeConsolePane}
+                maxLines={Math.max(4, availableContentHeight - 3)}
+              />
+            </Box>
+          )}
+
+          {activeTab === 5 && (
+            // VIEW 5: Public Network & Cloudflare Edge Tunnel Stream
+            <Box flexDirection="column" width={safeColumns}>
+              <PublicAccessBanner
+                columns={safeColumns}
+                publicInfo={data.publicInfo}
+                copiedFeedback={copiedFeedback}
+              />
+              <DualConsole
+                columns={safeColumns}
+                rows={safeRows}
+                workerLogs={data.workerLogs}
+                networkLogs={data.networkLogs}
+                isPaused={isPaused}
+                activePane="network"
+                maxLines={Math.max(3, availableContentHeight - 8)}
+              />
+            </Box>
+          )}
+        </Box>
+      )}
+
+      {/* 3. Footer Command Bar (strictly 3 lines) */}
+      <Footer columns={safeColumns} statusMessage={statusMessage} />
+    </Box>
+  );
+};

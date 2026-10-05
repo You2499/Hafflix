@@ -303,16 +303,20 @@ def format_job_elapsed(job: object, now: datetime | None = None) -> str:
         if isinstance(job, dict)
         else getattr(job, "get", None) or (lambda key, default=None: getattr(job, key, default))
     )
-    start = _parse_stamp(get("created_at"))
-    if start is None:
-        return "--"
-    moment = now or datetime.now(UTC)
-    status = get("status")
-    if status in ("COMPLETED", "FAILED", "CANCELLED"):
-        end = _parse_stamp(get("updated_at"))
-        if end is not None:
-            moment = end
-    total = max(0, int((moment - start).total_seconds()))
+    elapsed_val = get("elapsed_seconds")
+    if elapsed_val is not None:
+        total = max(0, int(elapsed_val))
+    else:
+        start = _parse_stamp(get("created_at"))
+        if start is None:
+            return "--"
+        moment = now or datetime.now(UTC)
+        status = get("status")
+        if status in ("COMPLETED", "FAILED", "CANCELLED"):
+            end = _parse_stamp(get("updated_at"))
+            if end is not None:
+                moment = end
+        total = max(0, int((moment - start).total_seconds()))
     hours, rest = divmod(total, 3600)
     minutes, seconds = divmod(rest, 60)
     if hours:
