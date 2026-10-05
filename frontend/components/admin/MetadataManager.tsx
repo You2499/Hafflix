@@ -291,7 +291,7 @@ export function MetadataManager() {
           <button
             type="button"
             onClick={() => void loadAssets()}
-            className="sr-focusable flex h-9 items-center gap-1.5 self-start rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
+            className="sr-focusable flex h-9 items-center gap-1.5 self-start rounded-[8px] border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Refresh</span>
@@ -300,7 +300,7 @@ export function MetadataManager() {
             type="button"
             disabled={!selectedAsset}
             onClick={() => setTmdbOpen(true)}
-            className="sr-focusable flex h-9 items-center gap-1.5 self-start rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
+            className="sr-focusable flex h-9 items-center gap-1.5 self-start rounded-[8px] border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
           >
             <Clapperboard className="h-3.5 w-3.5" />
             <span>Import from TMDB</span>
@@ -313,17 +313,17 @@ export function MetadataManager() {
           <p className="sr-only">Loading…</p>
           <div aria-hidden="true" className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
             <div className="space-y-4 lg:col-span-5">
-              <div className="h-10 rounded-md bg-[#222222]" />
-              <div className="aspect-video rounded-xl border border-[#222222] bg-[#181818]" />
+              <div className="h-10 rounded-[8px] bg-[#222222]" />
+              <div className="aspect-video rounded-[14px] border border-[#222222] bg-[#181818]" />
             </div>
             <div className="space-y-4 lg:col-span-7">
-              <div className="h-[120px] rounded-xl border border-[#222222] bg-[#181818]" />
-              <div className="h-[220px] rounded-xl border border-[#222222] bg-[#181818]" />
+              <div className="h-[120px] rounded-[14px] border border-[#222222] bg-[#181818]" />
+              <div className="h-[220px] rounded-[14px] border border-[#222222] bg-[#181818]" />
             </div>
           </div>
         </div>
       ) : assets.length === 0 ? (
-        <div className="rounded-xl border border-[#222222] bg-[#181818] p-12 text-center font-sans text-sm text-[#888888]">
+        <div className="rounded-[14px] border border-[#222222] bg-[#181818] p-12 text-center font-sans text-sm text-[#888888]">
           No titles yet. Ingest a file in Admin to get started.
         </div>
       ) : (
@@ -361,9 +361,14 @@ export function MetadataManager() {
                     className="h-full w-full object-cover object-center"
                   />
                 ) : (
-                  <div className="flex h-full w-full flex-col items-center justify-center text-[#555555] gap-2">
-                    <Film className="h-8 w-8 opacity-40" />
-                    <span className="font-sans tnum text-[11px] text-[#777777]">No Cover Art</span>
+                  <div className="flex h-full w-full flex-col items-center justify-center p-4">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/hafflix-logo.png"
+                      alt=""
+                      draggable={false}
+                      className="max-h-7 max-w-full object-contain opacity-60"
+                    />
                   </div>
                 )}
 
@@ -373,7 +378,7 @@ export function MetadataManager() {
                     {cardBadges.map((badge) => (
                       <span
                         key={badge}
-                        className="rounded bg-black/75 backdrop-blur-md px-1.5 py-0.5 font-sans tnum text-[9px] font-bold tracking-wider text-white border border-white/10 shadow-sm"
+                        className="rounded-[4px] bg-black/75 backdrop-blur-md px-1.5 py-0.5 font-sans tnum text-[9px] font-bold tracking-wider text-white border border-white/10 shadow-sm"
                       >
                         {badge}
                       </span>
@@ -381,7 +386,7 @@ export function MetadataManager() {
                   </div>
                   {selectedAsset?.state && (
                     <span
-                      className={`rounded px-1.5 py-0.5 font-sans text-[9px] font-semibold tracking-wider uppercase backdrop-blur-md ${
+                      className={`rounded-[4px] px-1.5 py-0.5 font-sans text-[9px] font-semibold tracking-wider uppercase backdrop-blur-md ${
                         selectedAsset.state === "READY"
                           ? "bg-[#33D17A]/15 text-[#33D17A] border border-[#33D17A]/30"
                           : selectedAsset.state === "PROCESSING"
@@ -437,7 +442,7 @@ export function MetadataManager() {
             </div>
 
             {/* Folder Containment Architecture Notice */}
-            <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3 text-[11px] text-[#A8A8A8] space-y-1 leading-relaxed">
+            <div className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3 text-[11px] text-[#A8A8A8] space-y-1 leading-relaxed">
               <div className="font-sans tnum text-white text-[11px] font-semibold flex items-center gap-1.5">
                 <Check className="h-3.5 w-3.5 text-status-completed" />
                 Files
@@ -453,7 +458,7 @@ export function MetadataManager() {
             {/* Status Alert Banner (with smooth 4.5s persistence and dismiss button) */}
             {statusMessage && (
               <div
-                className={`flex items-center justify-between rounded-md border p-3.5 text-xs transition-colors duration-150 ${
+                className={`flex items-center justify-between rounded-[8px] border p-3.5 text-xs transition-colors duration-150 ${
                   statusMessage.type === "success"
                     ? "border-[#33D17A]/35 bg-[#33D17A]/10 text-white"
                     : "border-[#FF4D4D]/40 bg-[#FF4D4D]/10 text-white"
@@ -470,7 +475,7 @@ export function MetadataManager() {
                 <button
                   type="button"
                   onClick={() => setStatusMessage(null)}
-                  className="sr-focusable rounded p-1 text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
+                  className="sr-focusable rounded-[6px] p-1 text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
                   aria-label="Dismiss message"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -479,7 +484,7 @@ export function MetadataManager() {
             )}
 
             {/* Cover Card */}
-            <div className="rounded-xl border border-architectural-subtle bg-surface p-5 space-y-4">
+            <div className="rounded-[14px] border border-architectural-subtle bg-surface p-5 space-y-4">
               <div className="flex items-center gap-2">
                 <ImageIcon className="h-4 w-4 text-[#888888]" />
                 <h3 className="font-sans text-[15px] font-semibold text-white">Cover</h3>
@@ -488,7 +493,7 @@ export function MetadataManager() {
               {/* Upload Drop Zone */}
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className="group flex flex-col items-center justify-center rounded-md border border-dashed border-architectural-subtle bg-[#000000] p-6 text-center cursor-pointer transition-colors hover:border-[#333333] hover:bg-[#000000]"
+                className="group flex flex-col items-center justify-center rounded-[10px] border border-dashed border-architectural-subtle bg-[#000000] p-6 text-center cursor-pointer transition-colors hover:border-[#333333] hover:bg-[#000000]"
               >
                 <input
                   ref={fileInputRef}
@@ -527,7 +532,7 @@ export function MetadataManager() {
                     setPreviewImage(e.target.value || null);
                   }}
                   placeholder="/media/.../thumbnails/poster.webp or https://..."
-                  className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
+                  className="sr-focusable h-10 w-full rounded-[8px] border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
                 />
               </div>
             </div>
@@ -545,7 +550,7 @@ export function MetadataManager() {
             )}
 
             {/* Core Metadata Form */}
-            <form onSubmit={handleSave} className="rounded-xl border border-architectural-subtle bg-surface p-5 space-y-4">
+            <form onSubmit={handleSave} className="rounded-[14px] border border-architectural-subtle bg-surface p-5 space-y-4">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-[#888888]" />
                 <h3 className="font-sans text-[15px] font-semibold text-white">Details</h3>
@@ -561,7 +566,7 @@ export function MetadataManager() {
                     onChange={(e) => setFormTitle(e.target.value)}
                     required
                     placeholder="e.g. Dune"
-                    className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
+                    className="sr-focusable h-10 w-full rounded-[8px] border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
                   />
                 </div>
 
@@ -574,7 +579,7 @@ export function MetadataManager() {
                     placeholder="2026"
                     min="1900"
                     max="2100"
-                    className="sr-focusable h-10 w-full rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
+                    className="sr-focusable h-10 w-full rounded-[8px] border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
                   />
                 </div>
               </div>
@@ -587,7 +592,7 @@ export function MetadataManager() {
                   value={formSynopsis}
                   onChange={(e) => setFormSynopsis(e.target.value)}
                   placeholder="A quiet drama about…"
-                  className="sr-focusable w-full rounded-md border border-[#333333] bg-[#000000] p-3 font-sans text-[13px] leading-relaxed text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
+                  className="sr-focusable w-full rounded-[8px] border border-[#333333] bg-[#000000] p-3 font-sans text-[13px] leading-relaxed text-white placeholder:text-[#666666] outline-none focus:border-[#3A3A3A]"
                 />
               </div>
 
@@ -596,7 +601,7 @@ export function MetadataManager() {
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className={`flex items-center gap-2 rounded px-6 py-2.5 text-xs font-semibold transition-colors duration-150 outline-none ${
+                  className={`flex items-center gap-2 rounded-[8px] px-6 py-2.5 text-xs font-semibold transition-colors duration-150 outline-none ${
                     justSaved
                       ? "bg-white text-black"
                       : "bg-white text-black hover:bg-[#E8E8E8]"

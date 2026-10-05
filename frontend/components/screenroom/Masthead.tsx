@@ -145,7 +145,7 @@ export function Masthead({
                 type="button"
                 onClick={() => onTabChange(tab.id)}
                 aria-current={active ? "page" : undefined}
-                className={`rounded-full px-4 py-1.5 font-sans text-sm transition-colors duration-150 outline-none ${
+                className={`rounded-[8px] px-3.5 py-1.5 font-sans text-sm transition-colors duration-150 outline-none ${
                   active
                     ? "bg-white/10 font-semibold text-white"
                     : "font-medium text-[#A3A3A3] hover:bg-white/[0.06] hover:text-white"
@@ -210,7 +210,7 @@ export function Masthead({
                 }
               }}
               placeholder="Search titles..."
-              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-base text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
+              className="h-10 w-full rounded-[10px] border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-sm text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
             />
             {searchQuery ? (
               <button
@@ -220,7 +220,7 @@ export function Masthead({
                   onSearchChange("");
                   searchInputRef.current?.focus();
                 }}
-                className="absolute right-3 flex h-5 w-5 items-center justify-center rounded-full text-[#8E8E8E] outline-none hover:text-white"
+                className="absolute right-3 flex h-5 w-5 items-center justify-center rounded-[6px] text-[#8E8E8E] outline-none hover:text-white"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -240,7 +240,7 @@ export function Masthead({
             onClick={() => setMobileSearchOpen((open) => !open)}
             aria-label="Search titles"
             aria-expanded={mobileSearchOpen}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:border-[#444] hover:bg-[#1C1C1C] hover:text-white focus-visible:border-[#444] focus-visible:bg-[#1C1C1C] focus-visible:text-white sm:hidden"
+            className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-[#2E2E2E] bg-[#141414] text-[#A3A3A3] transition-all duration-150 outline-none hover:border-[#444] hover:bg-[#1C1C1C] hover:text-white focus-visible:border-[#444] focus-visible:bg-[#1C1C1C] focus-visible:text-white sm:hidden"
           >
             <Search className="h-4 w-4" />
           </button>
@@ -253,7 +253,6 @@ export function Masthead({
               aria-label={username ? `Account menu for ${username}` : "Account menu"}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              title={username || "Account"}
               className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full font-sans text-sm font-bold transition-all duration-150 outline-none hover:brightness-110 focus-visible:brightness-110"
               style={{ background: avatarPalette.gradient, color: avatarPalette.text }}
             >
@@ -272,54 +271,52 @@ export function Masthead({
                 <div
                   role="menu"
                   aria-label="Account"
-                  className="absolute right-0 top-[calc(100%+10px)] z-50 w-64 overflow-hidden rounded-[16px] border border-[#262626] bg-[#141414] shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
+                  className="absolute right-0 top-[calc(100%+8px)] z-50 w-64 overflow-hidden rounded-[14px] border border-[#2C2C2C] bg-[#141414] p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.95)] space-y-0.5"
                 >
                   {/* Profile head */}
-                  <div className="flex items-center gap-3 px-4 py-4">
+                  <div className="flex items-center gap-3 px-3.5 py-3 border-b border-[#242424] mb-1">
                     <div
                       aria-hidden="true"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full font-sans text-sm font-bold"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-sans text-xs font-bold"
                       style={{ background: avatarPalette.gradient, color: avatarPalette.text }}
                     >
                       {avatarInitial}
                     </div>
                     <div className="min-w-0">
-                      <p className="truncate font-sans text-sm font-semibold capitalize text-white">
+                      <p className="truncate font-sans text-[13px] font-semibold capitalize text-white">
                         {username || "Profile"}
                       </p>
                       {tenure && (
-                        <p className="mt-0.5 font-sans text-xs text-[#8E8E8E]">{tenure}</p>
+                        <p className="mt-0.5 font-sans text-[11px] text-[#8E8E8E]">{tenure}</p>
                       )}
                     </div>
                   </div>
 
                   {/* Menu actions */}
-                  <div className="px-2 pb-2 pt-1">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onOpenSettings?.();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left font-sans text-[13px] font-medium text-[#D4D4D4] transition-colors duration-150 ease-out outline-none hover:bg-white/5 hover:text-white"
-                    >
-                      <Settings className="h-4 w-4 text-[#8E8E8E]" aria-hidden="true" />
-                      Settings
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        logout();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left font-sans text-[13px] font-medium text-[#A3A3A3] transition-colors duration-150 ease-out outline-none hover:bg-[#E60023]/10 hover:text-[#FF5C5C]"
-                    >
-                      <LogOut className="h-4 w-4" aria-hidden="true" />
-                      Log out
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenSettings?.();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-[8px] px-3.5 py-2.5 text-left font-sans text-[13px] font-medium text-[#D4D4D4] transition-colors duration-150 ease-out outline-none hover:bg-[#1C1C1C] hover:text-white"
+                  >
+                    <Settings className="h-4 w-4 text-[#8E8E8E]" aria-hidden="true" />
+                    Settings
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      logout();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-[8px] px-3.5 py-2.5 text-left font-sans text-[13px] font-medium text-[#A3A3A3] transition-colors duration-150 ease-out outline-none hover:bg-[#E60023]/10 hover:text-[#FF5C5C]"
+                  >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    Log out
+                  </button>
                 </div>
               </>
             )}
@@ -336,7 +333,7 @@ export function Masthead({
               type="button"
               onClick={() => onTabChange(tab.id)}
               aria-current={active ? "page" : undefined}
-              className={`rounded-full px-4 py-1.5 font-sans text-sm transition-colors duration-150 outline-none ${
+              className={`rounded-[8px] px-3.5 py-1.5 font-sans text-sm transition-colors duration-150 outline-none ${
                 active
                   ? "bg-white/10 font-semibold text-white"
                   : "font-medium text-[#A3A3A3] hover:bg-white/[0.06] hover:text-white"
@@ -369,7 +366,7 @@ export function Masthead({
               }}
               placeholder="Search titles..."
               autoFocus
-              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-base text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
+              className="h-10 w-full rounded-[10px] border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-sm text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
             />
             <button
               type="button"
@@ -378,7 +375,7 @@ export function Masthead({
                 if (searchQuery) onSearchChange("");
                 else setMobileSearchOpen(false);
               }}
-              className="absolute right-3 flex h-5 w-5 items-center justify-center rounded-full text-[#8E8E8E] outline-none hover:text-white"
+              className="absolute right-3 flex h-5 w-5 items-center justify-center rounded-[6px] text-[#8E8E8E] outline-none hover:text-white"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>

@@ -48,11 +48,11 @@ export function ConfirmationModal({
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 font-sans"
     >
-      <div className="w-full max-w-[440px] space-y-4 rounded-2xl border border-[#333333] bg-[#181818] p-6">
+      <div className="w-full max-w-[440px] space-y-4 rounded-[16px] border border-[#333333] bg-[#181818] p-6">
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-3">
             <div
-              className={`rounded-md p-2.5 ${
+              className={`rounded-[10px] p-2.5 ${
                 variant === "danger"
                   ? "bg-[#FF4D4D]/10 text-[#FF4D4D]"
                   : "bg-[#F59E0B]/10 text-[#F59E0B]"
@@ -73,7 +73,7 @@ export function ConfirmationModal({
             disabled={isLoading}
             onClick={onCancel}
             aria-label="Close"
-            className="sr-focusable rounded p-1 text-[#888888] transition-colors duration-150 ease-out hover:text-white"
+            className="sr-focusable rounded-[8px] p-1 text-[#888888] transition-colors duration-150 ease-out hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -84,7 +84,7 @@ export function ConfirmationModal({
         </p>
 
         {details && (
-          <div className="terminal break-all rounded-md border border-[#222222] bg-[#000000] p-3 text-[11px] text-[#888888]">
+          <div className="terminal break-all rounded-[10px] border border-[#222222] bg-[#000000] p-3 text-[11px] text-[#888888]">
             {details}
           </div>
         )}
@@ -94,7 +94,7 @@ export function ConfirmationModal({
             type="button"
             disabled={isLoading}
             onClick={onCancel}
-            className="sr-focusable h-10 rounded-md border border-[#333333] bg-[#222222] px-4 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:border-[#333333] hover:bg-[#2A2A2A] disabled:opacity-40"
+            className="sr-focusable h-10 rounded-[8px] border border-[#333333] bg-[#222222] px-4 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:border-[#333333] hover:bg-[#2A2A2A] disabled:opacity-40"
           >
             {cancelLabel}
           </button>
@@ -102,7 +102,7 @@ export function ConfirmationModal({
             type="button"
             disabled={isLoading}
             onClick={onConfirm}
-            className="sr-focusable h-10 rounded-md bg-[#FF4D4D] px-4 font-sans text-[13px] font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#D43D3D] disabled:opacity-40"
+            className="sr-focusable h-10 rounded-[8px] bg-[#FF4D4D] px-4 font-sans text-[13px] font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#D43D3D] disabled:opacity-40"
           >
             {isLoading ? "Working…" : confirmLabel}
           </button>

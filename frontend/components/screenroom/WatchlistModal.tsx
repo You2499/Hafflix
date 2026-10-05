@@ -66,7 +66,7 @@ export function WatchlistModal({
       {/* Header — layered title block, no divider lines (PublishedModal language) */}
       <div className="flex items-center justify-between px-6 py-5 sm:px-8">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E60023]/15 text-[#E60023] ring-1 ring-[#E60023]/30">
+          <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-[#E60023]/15 text-[#E60023] ring-1 ring-[#E60023]/30">
             <Bookmark className="h-5 w-5 fill-current" />
           </div>
           <div>
@@ -82,7 +82,7 @@ export function WatchlistModal({
           type="button"
           onClick={onClose}
           aria-label="Close watchlist"
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-white/5 text-[#A3A3A3] hover:bg-white/10 hover:text-white transition-colors"
+          className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-white/5 text-[#A3A3A3] hover:bg-white/10 hover:text-white transition-colors"
         >
           <X className="h-4 w-4" />
         </button>
@@ -133,13 +133,15 @@ export function WatchlistModal({
               const isRemoving = removingId === item.assetId;
               // Original treatment-source poster (title baked in) first,
               // pipeline/TMDB poster only as fallback.
-              const artSrc = asset.titleTreatmentSourceUrl ?? asset.posterUrl;
+              const artSrc =
+                asset.titleTreatmentSourceUrl ??
+                (asset.id ? `/media/${asset.id}/title-treatment-source.webp` : asset.posterUrl);
 
               return (
                 <div
                   key={item.assetId}
                   onClick={() => handleCardClick(asset)}
-                  className={`group relative aspect-[2/3] w-full cursor-pointer overflow-hidden rounded-[16px] bg-transparent ring-1 ring-white/[0.06] transition-all duration-200 hover:-translate-y-1 hover:ring-white/25 hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ${
+                  className={`group relative aspect-[2/3] w-full cursor-pointer overflow-hidden rounded-[10px] bg-transparent ring-1 ring-white/[0.06] transition-all duration-200 hover:-translate-y-1 hover:ring-white/25 hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] ${
                     isRemoving ? "opacity-30 pointer-events-none" : ""
                   }`}
                 >
@@ -151,8 +153,14 @@ export function WatchlistModal({
                       sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-[#1A1A1A] text-[#525252]">
-                      <Film className="h-10 w-10 stroke-1" />
+                    <div className="flex h-full w-full items-center justify-center bg-[#1A1A1A] p-4 text-[#525252]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/hafflix-logo.png"
+                        alt=""
+                        draggable={false}
+                        className="max-h-8 max-w-full object-contain opacity-75"
+                      />
                     </div>
                   )}
 
@@ -162,7 +170,7 @@ export function WatchlistModal({
                       type="button"
                       onClick={(e) => handleRemove(e, item.assetId)}
                       aria-label={`Remove ${asset.title} from watchlist`}
-                      className="flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-[#A3A3A3] backdrop-blur-md transition-colors outline-none hover:bg-[#E60023] hover:text-white"
+                      className="flex h-7 w-7 items-center justify-center rounded-[6px] bg-black/70 text-[#A3A3A3] backdrop-blur-md transition-colors outline-none hover:bg-[#E60023] hover:text-white"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

@@ -276,12 +276,12 @@ export function PublishedModal({
   return (
     <DialogShell open={isOpen} labelledBy="hx-details-title" width="lg" onClose={onClose}>
       <div className="relative flex max-h-[90vh] flex-col overflow-hidden overflow-y-auto scrollbar-none">
-        {/* Always-accessible circular Close Button pinned Top-Right at z-40 */}
+        {/* Always-accessible Close Button pinned Top-Right at z-40 */}
         <button
           type="button"
           onClick={onClose}
           aria-label={asset ? `Close details for ${asset.title}` : "Close title details"}
-          className="sr-focusable absolute right-4 sm:right-5 top-4 sm:top-5 z-40 flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white shadow-xl transition-all duration-150 ease-out hover:bg-white hover:text-black active:bg-white/80"
+          className="sr-focusable absolute right-4 sm:right-5 top-4 sm:top-5 z-40 flex h-10 w-10 items-center justify-center rounded-[8px] border border-white/20 bg-black/60 text-white shadow-xl transition-all duration-150 ease-out hover:bg-white hover:text-black active:bg-white/80"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -365,7 +365,7 @@ export function PublishedModal({
                       {asset.genres.map((genre) => (
                         <span
                           key={genre}
-                          className="rounded-full bg-[#1C1C1C]/90 px-3 py-1 font-sans text-xs font-medium text-[#D4D4D4] shadow-md backdrop-blur-sm transition-colors"
+                          className="rounded-[6px] border border-[#2A2A2A] bg-[#1A1A1A] px-2.5 py-0.5 font-sans text-xs font-medium text-[#CCCCCC] shadow-sm transition-colors"
                         >
                           {genre}
                         </span>
@@ -494,7 +494,7 @@ export function PublishedModal({
                   {cast.map((member) => (
                     <div
                       key={`${member.name}-${member.order}`}
-                      className="flex flex-col items-center text-center p-3 rounded-[16px] bg-[#181818]/90 transition-colors duration-150 hover:bg-[#1C1C1C]"
+                      className="flex flex-col items-center text-center p-3 rounded-[10px] border border-[#242424] bg-[#161616] transition-colors duration-150 hover:border-[#333333] hover:bg-[#1C1C1C]"
                     >
                       {member.profileUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -534,7 +534,7 @@ export function PublishedModal({
                 {Array.from({ length: Math.min(cast.length || 6, 6) }).map((_, i) => (
                   <div
                     key={i}
-                    className="flex flex-col items-center text-center p-3 rounded-[16px] bg-[#181818]/90"
+                    className="flex flex-col items-center text-center p-3 rounded-[10px] border border-[#242424] bg-[#161616]"
                   >
                     <Skel className="h-14 w-14 rounded-full bg-[#222222] mb-2" />
                     <Skel className="h-3.5 w-20 rounded bg-[#1C1C1C]" />

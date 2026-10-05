@@ -34,6 +34,8 @@ from app.db import (
     utc_now,
 )
 from app.domain.models import JobStatus
+from app.api.library import _treatment_source
+from app.storage.filesystem import media_file_url
 
 router = APIRouter(prefix="/api/v3/database", tags=["database"])
 
@@ -534,6 +536,13 @@ def get_database_assets() -> list[dict[str, Any]]:
             staging_area_bytes = _dir_size_bytes(library_root / "staging" / a.id)
             total_size += extras_bytes + staging_area_bytes
 
+            treatment_source_path = _treatment_source(asset_dir)
+            treatment_source_url = (
+                media_file_url(a.id, treatment_source_path.name, treatment_source_path)
+                if treatment_source_path is not None
+                else None
+            )
+
             # Granular renditions breakdown
             video_renditions_list: list[dict[str, Any]] = []
             audio_renditions_list: list[dict[str, Any]] = []
@@ -657,6 +666,7 @@ def get_database_assets() -> list[dict[str, Any]]:
                 "release_year": a.release_year,
                 "poster_url": a.poster_url,
                 "backdrop_url": a.backdrop_url,
+                "title_treatment_source_url": treatment_source_url,
                 "quality_badges": quality_parsed,
                 "primary_aspect_ratio": primary_aspect,
                 "size_insight": None,

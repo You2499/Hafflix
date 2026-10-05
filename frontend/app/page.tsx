@@ -812,8 +812,7 @@ export default function HafflixPage() {
         posterUrl={
           selectedJob
             ? (assetsById.get(selectedJob.assetId)?.titleTreatmentSourceUrl ??
-              assetsById.get(selectedJob.assetId)?.posterUrl ??
-              selectedJob.posterUrl ?? null)
+              (selectedJob.assetId ? `/media/${selectedJob.assetId}/title-treatment-source.webp` : (selectedJob.posterUrl ?? null)))
             : null
         }
         isOpen={progressOpen}

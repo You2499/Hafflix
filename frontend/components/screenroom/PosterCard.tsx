@@ -79,8 +79,14 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
             className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center bg-[#141414]"
             aria-hidden="true"
           >
-            <Film className="h-8 w-8 text-[#333333]" strokeWidth={1.25} />
-            <span className="line-clamp-2 font-sans text-heading-md font-semibold leading-tight text-white">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/hafflix-logo.png"
+              alt=""
+              draggable={false}
+              className="max-h-7 max-w-full object-contain opacity-75"
+            />
+            <span className="line-clamp-2 font-sans text-xs font-semibold leading-tight text-white/80">
               {asset.title}
             </span>
           </div>

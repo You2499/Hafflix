@@ -114,7 +114,7 @@ export function ViewingHistoryModal({
       {/* Header — layered title block, no divider lines (PublishedModal language) */}
       <div className="flex items-center justify-between px-6 py-5 sm:px-8">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E60023]/15 text-[#E60023] ring-1 ring-[#E60023]/30">
+          <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-[#E60023]/15 text-[#E60023] ring-1 ring-[#E60023]/30">
             <History className="h-5 w-5" />
           </div>
           <div>
@@ -136,7 +136,7 @@ export function ViewingHistoryModal({
                 <button
                   type="button"
                   onClick={() => setConfirmClear(true)}
-                  className="rounded-md border border-[#333333] px-3 py-1.5 font-sans text-xs font-medium text-[#A3A3A3] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
+                  className="rounded-[6px] border border-[#333333] px-3 py-1.5 font-sans text-xs font-medium text-[#A3A3A3] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
                 >
                   Clear History
                 </button>
@@ -146,14 +146,14 @@ export function ViewingHistoryModal({
                     type="button"
                     onClick={handleClearAll}
                     disabled={clearing}
-                    className="rounded-md bg-[#E60023] px-3 py-1.5 font-sans text-xs font-semibold text-white transition-colors hover:bg-[#CC001F] disabled:opacity-50"
+                    className="rounded-[6px] bg-[#E60023] px-3 py-1.5 font-sans text-xs font-semibold text-white transition-colors hover:bg-[#CC001F] disabled:opacity-50"
                   >
                     {clearing ? "Clearing…" : "Confirm"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
-                    className="rounded-md border border-[#333333] px-3 py-1.5 font-sans text-xs font-medium text-[#888888] hover:text-white"
+                    className="rounded-[6px] border border-[#333333] px-3 py-1.5 font-sans text-xs font-medium text-[#888888] hover:text-white"
                   >
                     Cancel
                   </button>
@@ -166,7 +166,7 @@ export function ViewingHistoryModal({
             type="button"
             onClick={onClose}
             aria-label="Close history"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/5 text-[#A3A3A3] hover:bg-white/10 hover:text-white transition-colors"
+            className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#2C2C2C] bg-[#1A1A1A] text-[#A3A3A3] hover:border-[#383838] hover:bg-[#222222] hover:text-white transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
@@ -185,7 +185,7 @@ export function ViewingHistoryModal({
         ) : historyItems.length === 0 ? (
           /* Empty State */
           <div className="m-auto flex w-full min-h-[40vh] flex-col items-center justify-center text-center py-12 select-none">
-            <div className="flex h-16 w-16 items-center justify-center rounded-[16px] bg-[#141414] ring-1 ring-inset ring-white/[0.06] text-[#8E8E8E] shadow-lg mb-4">
+            <div className="flex h-16 w-16 items-center justify-center rounded-[12px] bg-[#161616] border border-[#242424] text-[#8E8E8E] shadow-lg mb-4">
               <History className="h-8 w-8 stroke-1 text-[#8E8E8E]" />
             </div>
             <h3 className="font-sans text-[22px] font-semibold tracking-[-0.3px] text-white">
@@ -235,6 +235,10 @@ export function ViewingHistoryModal({
                       minute: "2-digit",
                     });
 
+                    const artSrc =
+                      asset.titleTreatmentSourceUrl ??
+                      (asset.id ? `/media/${asset.id}/title-treatment-source.webp` : asset.posterUrl);
+
                     return (
                       <div
                         key={item._id}
@@ -242,26 +246,32 @@ export function ViewingHistoryModal({
                           onClose();
                           onOpenDetails(asset);
                         }}
-                        className="group flex items-center justify-between gap-4 rounded-[16px] border border-white/[0.04] bg-[#1C1C1C] p-3.5 transition-all duration-200 ease-out hover:-translate-y-1 hover:border-white/10 hover:bg-[#222222] hover:shadow-[0_16px_36px_rgba(0,0,0,0.85)] transform-gpu cursor-pointer"
+                        className="group flex items-center justify-between gap-4 rounded-[10px] border border-[#242424] bg-[#161616] p-3.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-[#333333] hover:bg-[#1C1C1C] hover:shadow-[0_12px_28px_rgba(0,0,0,0.7)] transform-gpu cursor-pointer"
                       >
                         {/* Thumbnail — original treatment-source poster (skeleton-backed) */}
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="relative aspect-video h-14 sm:h-16 shrink-0 overflow-hidden rounded-[8px] bg-transparent">
-                            {(asset.titleTreatmentSourceUrl ?? asset.posterUrl) ? (
+                          <div className="relative aspect-video h-14 sm:h-16 shrink-0 overflow-hidden rounded-[8px] bg-[#141414] border border-[#262626]">
+                            {artSrc ? (
                               <SkeletonImage
-                                src={(asset.titleTreatmentSourceUrl ?? asset.posterUrl) as string}
+                                src={artSrc}
                                 alt={asset.title}
                                 sizes="120px"
                                 toneClassName="bg-[#1C1C1C]"
                               />
                             ) : (
-                              <div className="flex h-full w-full items-center justify-center text-[#555]">
-                                <Film className="h-5 w-5" />
+                              <div className="flex h-full w-full items-center justify-center p-2">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src="/hafflix-logo.png"
+                                  alt=""
+                                  draggable={false}
+                                  className="max-h-5 max-w-full object-contain opacity-75"
+                                />
                               </div>
                             )}
 
                             {/* Completed Status Checkmark Overlay */}
-                            <div className="absolute bottom-1 right-1 flex items-center justify-center rounded bg-black/80 px-1 py-0.5 backdrop-blur-sm">
+                            <div className="absolute bottom-1 right-1 flex items-center justify-center rounded-[4px] bg-black/80 px-1 py-0.5 backdrop-blur-sm">
                               <Check className="h-3 w-3 text-emerald-400 stroke-[2.5]" />
                             </div>
                           </div>
@@ -287,7 +297,7 @@ export function ViewingHistoryModal({
                           <button
                             type="button"
                             onClick={(e) => handlePlayAgain(e, asset)}
-                            className="sr-focusable flex h-8 items-center gap-1.5 rounded-md bg-white px-3 font-sans text-xs font-semibold text-black transition-colors hover:bg-[#E8E8E8]"
+                            className="sr-focusable flex h-8 items-center gap-1.5 rounded-[6px] bg-white px-3 font-sans text-xs font-semibold text-black transition-colors hover:bg-[#E8E8E8]"
                           >
                             <Play className="h-3 w-3 fill-black" />
                             <span className="hidden sm:inline">Rewatch</span>
@@ -296,7 +306,7 @@ export function ViewingHistoryModal({
                           <button
                             type="button"
                             onClick={(e) => handleRemoveItem(e, item.assetId)}
-                            className="sr-focusable flex h-8 w-8 items-center justify-center rounded-md border border-[#2E2E2E] text-[#737373] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
+                            className="sr-focusable flex h-8 w-8 items-center justify-center rounded-[6px] border border-[#2E2E2E] text-[#737373] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
                             aria-label="Remove from history"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

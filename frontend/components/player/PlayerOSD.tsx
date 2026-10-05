@@ -454,7 +454,7 @@ export function PlayerOSD({
       >
         <Link
           href="/"
-          className="sr-focusable inline-flex items-center gap-1.5 rounded-full bg-[#141414] border border-[#333333] px-3.5 py-1.5 font-sans text-xs font-medium text-white/90 transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
+          className="sr-focusable inline-flex items-center gap-1.5 rounded-[8px] bg-[#141414] border border-[#333333] px-3.5 py-1.5 font-sans text-xs font-medium text-white/90 transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
         >
           <ChevronLeft className="h-4 w-4" />
           <span>Back to browse</span>
@@ -479,7 +479,7 @@ export function PlayerOSD({
 
       {/* Stalled / Buffering Indicator (NO spinning wheel) */}
       {isStalled && (
-        <div className="pointer-events-none absolute top-7 left-1/2 z-40 -translate-x-1/2 flex items-center gap-2 rounded-full border border-[#333333] bg-[#141414] px-3.5 py-1.5 text-xs font-sans text-white/90 shadow-xl">
+        <div className="pointer-events-none absolute top-7 left-1/2 z-40 -translate-x-1/2 flex items-center gap-2 rounded-[8px] border border-[#333333] bg-[#141414] px-3.5 py-1.5 text-xs font-sans text-white/90 shadow-xl">
           <span className="h-2 w-2 rounded-full bg-[#E60023]" />
           <span>Buffering stream...</span>
         </div>

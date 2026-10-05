@@ -36,9 +36,14 @@ export function TitleArtwork({ src, title, layout, eager, dimmed, reveal, onLoad
         className={`${layout === "hero" ? "absolute inset-0" : `relative ${aspect} w-full overflow-hidden`} flex items-center justify-center bg-[#141414]`}
         aria-hidden="true"
       >
-        <div className="flex flex-col items-center gap-2 p-3 text-center">
-          <Film className="h-6 w-6 text-[#333333]" strokeWidth={1.5} />
-          <span className="line-clamp-2 font-sans text-sm font-semibold text-white/80">{title}</span>
+        <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/hafflix-logo.png"
+            alt=""
+            draggable={false}
+            className="max-h-7 max-w-full object-contain opacity-75"
+          />
         </div>
       </div>
     );

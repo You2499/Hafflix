@@ -131,6 +131,7 @@ DOCS_HTML = f"""<!DOCTYPE html>
       height: 64px;
       display: flex;
       align-items: center;
+      justify-content: space-between;
       padding: 0 24px;
       box-sizing: border-box;
     }}
@@ -151,6 +152,44 @@ DOCS_HTML = f"""<!DOCTYPE html>
       display: flex;
       align-items: center;
       gap: 10px;
+    }}
+
+    .header-right {{
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }}
+
+    .back-link {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      background: #1A1A1A;
+      color: #FFFFFF;
+      border: 1px solid #333333;
+      border-radius: 8px;
+      text-decoration: none;
+      font-family: var(--font-inter);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      transition: all 150ms ease-out;
+      cursor: pointer;
+    }}
+
+    .back-link:hover {{
+      background: #262626;
+      border-color: #555555;
+      color: #FFFFFF;
+    }}
+
+    .back-link svg {{
+      transition: transform 150ms ease-out;
+    }}
+
+    .back-link:hover svg {{
+      transform: translateX(-2px);
     }}
 
     .brand-link {{
@@ -308,6 +347,15 @@ DOCS_HTML = f"""<!DOCTYPE html>
           <span class="brand-badge">API</span>
         </a>
       </div>
+      <div class="header-right">
+        <a id="back-to-frontend" href="http://localhost:3000" class="back-link" aria-label="Back to frontend">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+          <span>BACK</span>
+        </a>
+      </div>
     </div>
   </header>
 
@@ -373,6 +421,16 @@ DOCS_HTML = f"""<!DOCTYPE html>
           ul.scrollTop = 0;
         }}
       }};
+
+      const backBtn = document.getElementById("back-to-frontend");
+      if (backBtn) {{
+        const port = window.location.port;
+        if (port === "8000") {{
+          backBtn.href = window.location.protocol + "//" + window.location.hostname + ":3000/";
+        }} else {{
+          backBtn.href = "/";
+        }}
+      }}
 
       purge();
       const obs = new MutationObserver(purge);

@@ -41,7 +41,7 @@ interface ActionButtonProps {
 }
 
 function classes(variant: ActionVariant, size: ActionSize, pressed: boolean | undefined, fullWidth: boolean): string {
-  const base = "sr-focusable inline-flex items-center justify-center gap-2 rounded-md transition-colors duration-150 ease-out";
+  const base = "sr-focusable inline-flex items-center justify-center gap-2 rounded-[8px] transition-colors duration-150 ease-out";
   // Type scales down one notch below sm so hero/modal CTAs stay composed
   // on phones; desktop geometry is untouched. Heights stay tappable.
   const sizing =
@@ -60,7 +60,7 @@ function classes(variant: ActionVariant, size: ActionSize, pressed: boolean | un
     case "destructive":
       return `${base} ${sizing}${width} bg-[#FF4D4D] text-white hover:bg-[#D43D3D] active:bg-[#B20710] disabled:opacity-40`;
     case "chip":
-      return `sr-focusable inline-flex h-8 items-center rounded-full border px-3 font-sans text-[13px] font-semibold transition-colors duration-150 ease-out${width} ${
+      return `sr-focusable inline-flex h-8 items-center rounded-[8px] border px-3 font-sans text-[13px] font-semibold transition-colors duration-150 ease-out${width} ${
         pressed
           ? "border-transparent bg-white text-black"
           : "border-[#222222] bg-transparent text-white/70 hover:border-[#333333] hover:text-white"

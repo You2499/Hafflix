@@ -132,7 +132,7 @@ export function DialogShell({
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       onKeyDown={handleKeyDown}
-      className={`published-modal-dialog open:animate-sr-dialog m-auto w-full text-white ${widthClass} rounded-[32px] border border-[#262626] bg-[#141414] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden outline-none focus:outline-none focus-visible:outline-none ${
+      className={`published-modal-dialog open:animate-sr-dialog m-auto w-full text-white ${widthClass} rounded-[18px] border border-[#262626] bg-[#141414] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden outline-none focus:outline-none focus-visible:outline-none ${
         className ?? ""
       }`}
     >

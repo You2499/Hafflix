@@ -164,7 +164,7 @@ export function UsersManager() {
             setCreateError(null);
             setCreateSuccess(null);
           }}
-          className="sr-focusable flex h-8 items-center gap-1.5 rounded-md bg-[#E60023] px-3 font-sans text-xs font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#CC001F]"
+          className="sr-focusable flex h-8 items-center gap-1.5 rounded-[8px] bg-[#E60023] px-3 font-sans text-xs font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#CC001F]"
         >
           <UserPlus className="h-3.5 w-3.5" />
           <span>Create User</span>
@@ -172,7 +172,7 @@ export function UsersManager() {
       </div>
 
       {createSuccess && (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 font-sans text-xs text-emerald-400">
+        <div className="flex items-center gap-2 rounded-[8px] border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 font-sans text-xs text-emerald-400">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{createSuccess}</span>
         </div>
@@ -182,18 +182,18 @@ export function UsersManager() {
       {users === undefined ? (
         <SkeletonTable rows={4} label="Loading users" />
       ) : users.length === 0 ? (
-        <div className="rounded-xl border border-[#222222] bg-[#181818] p-12 text-center font-sans text-sm text-[#888888]">
+        <div className="rounded-[14px] border border-[#222222] bg-[#161616] p-12 text-center font-sans text-sm text-[#888888]">
           <p className="mb-3">No viewer accounts created yet.</p>
           <button
             type="button"
             onClick={() => setShowCreateModal(true)}
-            className="rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-black hover:bg-[#E8E8E8] transition-colors"
+            className="rounded-[8px] bg-white px-3 py-1.5 text-xs font-semibold text-black hover:bg-[#E8E8E8] transition-colors"
           >
             Create first account
           </button>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[#222222] bg-[#181818]">
+        <div className="overflow-x-auto rounded-[14px] border border-[#222222] bg-[#161616]">
           <table className="w-full min-w-[700px] text-left font-sans text-[13px]">
             <thead>
               <tr className="h-9 border-b border-[#222222] font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
@@ -218,8 +218,8 @@ export function UsersManager() {
                         <p className="truncate font-sans text-[13px] font-medium text-white capitalize">
                           {u.username}
                         </p>
-                        <p className="tnum font-mono text-[10px] text-[#666666]">
-                          {u._id.slice(0, 10)}…
+                        <p className="tnum font-mono text-[10px] text-[#888888] select-all whitespace-nowrap">
+                          <span className="font-sans font-medium text-[#666666]">User ID: </span>{u._id}
                         </p>
                       </div>
                     </div>
@@ -228,12 +228,12 @@ export function UsersManager() {
                   {/* Role Badge */}
                   <td className="px-4">
                     {u.role === "admin" ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-medium text-red-400">
+                      <span className="inline-flex items-center gap-1 rounded-[6px] border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-medium text-red-400">
                         <Shield className="h-3 w-3" />
                         Admin
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#333333] bg-[#222222] px-2.5 py-0.5 text-[11px] font-medium text-[#A8A8A8]">
+                      <span className="inline-flex items-center gap-1 rounded-[6px] border border-[#333333] bg-[#222222] px-2.5 py-0.5 text-[11px] font-medium text-[#A8A8A8]">
                         <User className="h-3 w-3" />
                         Viewer
                       </span>
@@ -243,12 +243,12 @@ export function UsersManager() {
                   {/* Status Badge */}
                   <td className="px-4">
                     {u.active ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
+                      <span className="inline-flex items-center gap-1 rounded-[6px] border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                         Active
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-400">
+                      <span className="inline-flex items-center gap-1 rounded-[6px] border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-400">
                         <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
                         Disabled
                       </span>
@@ -272,7 +272,7 @@ export function UsersManager() {
                           setResetError(null);
                           setResetSuccess(null);
                         }}
-                        className="sr-focusable flex h-7 items-center gap-1 rounded border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs font-medium text-[#CCCCCC] transition-colors hover:border-[#555] hover:bg-[#2A2A2A] hover:text-white"
+                        className="sr-focusable flex h-7 items-center gap-1 rounded-[6px] border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs font-medium text-[#CCCCCC] transition-colors hover:border-[#555] hover:bg-[#2A2A2A] hover:text-white"
                       >
                         <KeyRound className="h-3 w-3" />
                         <span>Reset</span>
@@ -282,7 +282,7 @@ export function UsersManager() {
                       <button
                         type="button"
                         onClick={() => handleToggleActive(u._id)}
-                        className={`sr-focusable flex h-7 items-center gap-1 rounded border px-2.5 font-sans text-xs font-medium transition-colors ${
+                        className={`sr-focusable flex h-7 items-center gap-1 rounded-[6px] border px-2.5 font-sans text-xs font-medium transition-colors ${
                           u.active
                             ? "border-[#333333] text-[#888888] hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-amber-300"
                             : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
@@ -305,7 +305,7 @@ export function UsersManager() {
                       <button
                         type="button"
                         onClick={() => setUserToDelete({ id: u._id, username: u.username })}
-                        className="sr-focusable flex h-7 w-7 items-center justify-center rounded border border-[#333333] text-[#888888] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
+                        className="sr-focusable flex h-7 w-7 items-center justify-center rounded-[6px] border border-[#333333] text-[#888888] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
                         aria-label={`Delete user ${u.username}`}
                       >
                         <Trash2 className="h-3 w-3" />
@@ -322,10 +322,10 @@ export function UsersManager() {
       {/* Create User Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-          <div className="relative w-full max-w-md rounded-xl border border-[#262626] bg-[#141414] p-6 shadow-2xl">
+          <div className="relative w-full max-w-md rounded-[16px] border border-[#262626] bg-[#141414] p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#222222] pb-4 mb-4">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E60023]/15 text-[#E60023]">
+                <div className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-[#E60023]/15 text-[#E60023]">
                   <UserPlus className="h-4 w-4" />
                 </div>
                 <div>
@@ -336,7 +336,7 @@ export function UsersManager() {
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="rounded-lg p-1 text-[#888888] hover:bg-white/5 hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#2C2C2C] bg-[#1A1A1A] text-[#888888] hover:border-[#383838] hover:bg-[#222222] hover:text-white transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -344,7 +344,7 @@ export function UsersManager() {
 
             <form onSubmit={handleCreateUser} className="space-y-4">
               {createError && (
-                <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-400">
+                <div className="flex items-center gap-2 rounded-[8px] border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-400">
                   <ShieldAlert className="h-4 w-4 shrink-0" />
                   <span>{createError}</span>
                 </div>
@@ -368,7 +368,7 @@ export function UsersManager() {
                   <button
                     type="button"
                     onClick={() => setRole("viewer")}
-                    className={`flex items-center justify-center gap-2 rounded-lg border py-2 text-xs font-medium transition-all ${
+                    className={`flex items-center justify-center gap-2 rounded-[8px] border py-2 text-xs font-medium transition-all ${
                       role === "viewer"
                         ? "border-[#E60023] bg-[#E60023]/15 text-white"
                         : "border-[#2E2E2E] bg-[#1A1A1A] text-[#8E8E8E] hover:text-white"
@@ -380,7 +380,7 @@ export function UsersManager() {
                   <button
                     type="button"
                     onClick={() => setRole("admin")}
-                    className={`flex items-center justify-center gap-2 rounded-lg border py-2 text-xs font-medium transition-all ${
+                    className={`flex items-center justify-center gap-2 rounded-[8px] border py-2 text-xs font-medium transition-all ${
                       role === "admin"
                         ? "border-[#E60023] bg-[#E60023]/15 text-white"
                         : "border-[#2E2E2E] bg-[#1A1A1A] text-[#8E8E8E] hover:text-white"
@@ -415,14 +415,14 @@ export function UsersManager() {
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="rounded-md border border-[#333333] px-3 py-1.5 text-xs font-medium text-[#888888] hover:text-white"
+                  className="rounded-[8px] border border-[#333333] px-3.5 py-1.5 text-xs font-medium text-[#888888] hover:text-white"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={createLoading}
-                  className="rounded-md bg-[#E60023] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#CC001F] disabled:opacity-50"
+                  className="rounded-[8px] bg-[#E60023] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#CC001F] disabled:opacity-50"
                 >
                   {createLoading ? "Creating…" : "Create User"}
                 </button>
@@ -435,7 +435,7 @@ export function UsersManager() {
       {/* Reset Password Modal */}
       {userToReset && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-          <div className="relative w-full max-w-sm rounded-xl border border-[#262626] bg-[#141414] p-6 shadow-2xl">
+          <div className="relative w-full max-w-sm rounded-[16px] border border-[#262626] bg-[#141414] p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#222222] pb-4 mb-4">
               <h3 className="text-sm font-semibold text-white">
                 Reset Password: <span className="text-[#E60023] capitalize">{userToReset.username}</span>
@@ -443,7 +443,7 @@ export function UsersManager() {
               <button
                 type="button"
                 onClick={() => setUserToReset(null)}
-                className="rounded-lg p-1 text-[#888888] hover:bg-white/5 hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#2C2C2C] bg-[#1A1A1A] text-[#888888] hover:border-[#383838] hover:bg-[#222222] hover:text-white transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -451,14 +451,14 @@ export function UsersManager() {
 
             <form onSubmit={handleResetPassword} className="space-y-4">
               {resetSuccess && (
-                <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-400">
+                <div className="flex items-center gap-2 rounded-[8px] border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-400">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>{resetSuccess}</span>
                 </div>
               )}
 
               {resetError && (
-                <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-400">
+                <div className="flex items-center gap-2 rounded-[8px] border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-400">
                   <ShieldAlert className="h-4 w-4 shrink-0" />
                   <span>{resetError}</span>
                 </div>
@@ -480,14 +480,14 @@ export function UsersManager() {
                 <button
                   type="button"
                   onClick={() => setUserToReset(null)}
-                  className="rounded-md border border-[#333333] px-3 py-1.5 text-xs font-medium text-[#888888] hover:text-white"
+                  className="rounded-[8px] border border-[#333333] px-3.5 py-1.5 text-xs font-medium text-[#888888] hover:text-white"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={resetLoading}
-                  className="rounded-md bg-[#E60023] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#CC001F] disabled:opacity-50"
+                  className="rounded-[8px] bg-[#E60023] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#CC001F] disabled:opacity-50"
                 >
                   {resetLoading ? "Saving…" : "Save Password"}
                 </button>

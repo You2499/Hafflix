@@ -60,7 +60,14 @@ export function AuthLoadingScreen({ bare = false, instant = false }: { bare?: bo
             Top-left lockup matches ProfileSelector and Masthead geometry
             exactly, so refresh on the profile screen hands off with zero
             logo jump, shift or double-render. */}
-        <div aria-hidden="true" className="preveil-red absolute inset-0 bg-[#0A0A0A]">
+        <div
+          aria-hidden="true"
+          className="preveil-red absolute inset-0 bg-[#0A0A0A]"
+          style={{
+            background:
+              "radial-gradient(150% 110% at 50% 0%, rgba(250, 26, 18, 0.42) 0%, rgba(250, 26, 18, 0.15) 45%, transparent 72%)",
+          }}
+        >
           <div className="absolute top-4 left-0 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14">
             <p className="sr-only">Loading Hafflix</p>
             {/* eslint-disable-next-line @next/next/no-img-element */}

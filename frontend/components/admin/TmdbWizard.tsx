@@ -207,7 +207,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
     <dialog
       ref={dialogRef}
       aria-labelledby="hx-tmdb-title"
-      className="open:animate-sr-dialog m-auto w-full max-w-[720px] rounded-2xl border border-[#222222] bg-[#181818] text-white backdrop:bg-black/70"
+      className="open:animate-sr-dialog m-auto w-full max-w-[720px] rounded-[16px] border border-[#222222] bg-[#181818] text-white backdrop:bg-black/70"
     >
       <div className="flex max-h-[86vh] flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-[#222222] px-5 py-4">
@@ -221,7 +221,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
             type="button"
             onClick={onClose}
             aria-label="Close TMDB import"
-            className="sr-focusable flex h-8 w-8 items-center justify-center rounded-full text-[#A8A8A8] transition-colors duration-150 ease-out hover:bg-[#222222] hover:text-white"
+            className="sr-focusable flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#2C2C2C] bg-[#1A1A1A] text-[#A8A8A8] transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -229,7 +229,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
 
         <div className="space-y-4 overflow-y-auto p-5">
           {error && (
-            <p className="rounded-md border border-[#FF4D4D]/40 bg-[#FF4D4D]/10 px-3 py-2 font-sans text-xs text-white">{error}</p>
+            <p className="rounded-[8px] border border-[#FF4D4D]/40 bg-[#FF4D4D]/10 px-3 py-2 font-sans text-xs text-white">{error}</p>
           )}
 
           <div className="flex gap-2">
@@ -242,7 +242,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
               }}
               placeholder="Movie title"
               aria-label="Movie title to search"
-              className="h-10 flex-1 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666]"
+              className="h-10 flex-1 rounded-[8px] border border-[#333333] bg-[#000000] px-3 font-sans text-[13px] text-white placeholder:text-[#666666]"
             />
             <input
               type="text"
@@ -251,13 +251,13 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
               onChange={(e) => setYear(e.target.value.replace(/\D/g, "").slice(0, 4))}
               placeholder="Year"
               aria-label="Release year"
-              className="h-10 w-20 rounded-md border border-[#333333] bg-[#000000] px-3 font-sans tnum text-[13px] text-white placeholder:text-[#666666]"
+              className="h-10 w-20 rounded-[8px] border border-[#333333] bg-[#000000] px-3 font-sans tnum text-[13px] text-white placeholder:text-[#666666]"
             />
             <button
               type="button"
               disabled={busy === "search" || !query.trim()}
               onClick={() => void handleSearch()}
-              className="sr-focusable flex h-10 items-center gap-2 rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
+              className="sr-focusable flex h-10 items-center gap-2 rounded-[8px] bg-white px-4 font-sans text-[13px] font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8] disabled:opacity-40"
             >
               {busy === "search" && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               Find
@@ -273,7 +273,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
                   role="radio"
                   aria-checked={selectedId === hit.tmdb_id}
                   onClick={() => void handlePreview(hit.tmdb_id)}
-                  className={`sr-focusable flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors duration-150 ease-out ${
+                  className={`sr-focusable flex w-full items-center gap-3 rounded-[10px] border p-3 text-left transition-colors duration-150 ease-out ${
                     selectedId === hit.tmdb_id
                       ? "border-white bg-white/5"
                       : "border-[#222222] bg-[#0F0F0F] hover:border-[#333333]"
@@ -281,10 +281,16 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
                 >
                   {hit.poster_preview_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={hit.poster_preview_url} alt="" className="h-20 w-[53px] shrink-0 rounded-md object-cover" loading="lazy" />
+                    <img src={hit.poster_preview_url} alt="" className="h-20 w-[53px] shrink-0 rounded-[6px] object-cover" loading="lazy" />
                   ) : (
-                    <div className="flex h-20 w-[53px] shrink-0 items-center justify-center rounded-md bg-[#222222] font-sans tnum text-[10px] text-white/45">
-                      No art
+                    <div className="flex h-20 w-[53px] shrink-0 items-center justify-center rounded-[6px] bg-[#222222] p-1.5" aria-hidden="true">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/hafflix-logo.png"
+                        alt=""
+                        draggable={false}
+                        className="max-h-5 max-w-full object-contain opacity-60"
+                      />
                     </div>
                   )}
                   <span className="min-w-0 flex-1">
@@ -308,7 +314,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
           )}
 
           {preview && selectedId != null && (
-            <p className="rounded-md border border-[#222222] bg-[#0F0F0F] px-3 py-2 font-sans text-xs text-[#A8A8A8]">
+            <p className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] px-3 py-2 font-sans text-xs text-[#A8A8A8]">
               Choose sections, then import.
             </p>
           )}
@@ -319,7 +325,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
       <dialog
         ref={previewDialogRef}
         aria-labelledby="hx-tmdb-preview-title"
-        className="open:animate-sr-dialog m-auto w-full max-w-[640px] rounded-2xl border border-[#222222] bg-[#181818] text-white backdrop:bg-black/70"
+        className="open:animate-sr-dialog m-auto w-full max-w-[640px] rounded-[16px] border border-[#222222] bg-[#181818] text-white backdrop:bg-black/70"
       >
         <div className="max-h-[84vh] space-y-3 overflow-y-auto p-5">
           <div className="flex items-center justify-between">
@@ -330,7 +336,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
               type="button"
               onClick={() => setPreviewOpen(false)}
               aria-label="Back to results"
-              className="sr-focusable flex h-8 w-8 items-center justify-center rounded-full text-[#A8A8A8] transition-colors duration-150 ease-out hover:bg-[#222222] hover:text-white"
+              className="sr-focusable flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#2C2C2C] bg-[#1A1A1A] text-[#A8A8A8] transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -386,7 +392,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
                 type="button"
                 disabled={busy === "import" || selectedId == null}
                 onClick={() => void handleImport()}
-                className={`sr-focusable relative flex h-10 w-full items-center justify-center gap-2 overflow-hidden rounded-md bg-white px-4 font-sans text-[13px] font-semibold text-black transition-all duration-150 ease-out ${
+                className={`sr-focusable relative flex h-10 w-full items-center justify-center gap-2 overflow-hidden rounded-[8px] bg-white px-4 font-sans text-[13px] font-semibold text-black transition-all duration-150 ease-out ${
                   selectedId == null
                     ? "opacity-40 cursor-not-allowed"
                     : busy === "import"
@@ -412,7 +418,7 @@ export function TmdbWizard({ assetId, assetTitle, assetYear, isOpen, onClose, on
                 </span>
               </button>
               {result && (
-                <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3 text-xs">
+                <div className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3 text-xs">
                   <p className="font-sans font-semibold text-[#33D17A]">
                     Applied: {result.applied.length > 0 ? result.applied.join(", ") : "nothing"}
                   </p>

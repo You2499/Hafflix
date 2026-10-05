@@ -20,7 +20,7 @@ export const CustomPasswordInput = forwardRef<HTMLInputElement, CustomPasswordIn
             tabIndex={-1}
             onClick={() => setVisible((prev) => !prev)}
             aria-label={visible ? "Hide password" : "Show password"}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#737373] hover:text-white hover:bg-white/5 active:bg-white/10 transition-colors focus:outline-none"
+            className="flex h-8 w-8 items-center justify-center rounded-[6px] text-[#737373] hover:text-white hover:bg-white/5 active:bg-white/10 transition-colors focus:outline-none"
           >
             {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>

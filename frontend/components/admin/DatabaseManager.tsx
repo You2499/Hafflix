@@ -78,14 +78,84 @@ function StatusPill({ status }: { status: string }) {
                   ? "Queued"
                   : status;
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-sans text-[11px] font-semibold uppercase ${cls}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-[4px] px-2 py-0.5 font-sans text-[11px] font-semibold uppercase ${cls}`}>
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {label}
     </span>
   );
 }
 
-/** Segmented visual storage distribution bar for a single title */
+/** Skeleton loading component specifically tailored for Titles Storage & Renditions cards */
+function TitlesStorageSkeleton({ count = 3 }: { count?: number }) {
+  return (
+    <div className="space-y-3" role="status" aria-label="Loading titles storage">
+      {Array.from({ length: count }).map((_, i) => (
+        <div
+          key={i}
+          className="rounded-[14px] border border-[#222222] bg-[#161616] p-4 sm:p-5 animate-pulse"
+        >
+          {/* Top Row: Poster, Title metadata, and Storage summary */}
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3.5">
+              {/* 2:3 vertical poster skeleton */}
+              <div className="w-14 shrink-0 aspect-[2/3] rounded-[8px] border border-[#2A2A2A] bg-[#1E1E1E]" />
+
+              {/* Title Info Skeleton */}
+              <div className="min-w-0 space-y-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-4 w-40 sm:w-56 rounded-[4px] bg-[#2A2A2A]" />
+                  <div className="h-4 w-14 rounded-[4px] bg-[#222222]" />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="h-3 w-10 rounded-[3px] bg-[#242424]" />
+                  <div className="h-3 w-14 rounded-[3px] bg-[#242424]" />
+                  <div className="h-3 w-36 rounded-[3px] bg-[#222222]" />
+                </div>
+                <div className="h-2.5 w-48 rounded-[3px] bg-[#1F1F1F]" />
+              </div>
+            </div>
+
+            {/* Right side summary skeleton */}
+            <div className="flex items-center justify-between gap-6 sm:justify-end">
+              <div className="space-y-1.5 sm:text-right">
+                <div className="h-6 w-24 rounded-[4px] bg-[#2A2A2A] sm:ml-auto" />
+                <div className="h-3 w-28 rounded-[3px] bg-[#202020] sm:ml-auto" />
+              </div>
+              <div className="h-9 w-9 rounded-[8px] border border-[#333333] bg-[#1F1F1F]" />
+            </div>
+          </div>
+
+          {/* Bottom Section: Proportional Track Bar & Metric Chips */}
+          <div className="mt-4 border-t border-[#1C1C1C] pt-4 space-y-3">
+            {/* Visual Proportional Track Bar Skeleton */}
+            <div className="h-3 w-full rounded-[6px] border border-[#262626] bg-[#1A1A1A]" />
+
+            {/* 6-column Metric Chips Grid Skeleton */}
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+              {Array.from({ length: 6 }).map((_, chipIdx) => (
+                <div
+                  key={chipIdx}
+                  className="flex flex-col justify-between rounded-[8px] border border-[#242424] bg-[#141414] p-2.5 space-y-2"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <div className="h-2 w-2 rounded-full bg-[#2A2A2A]" />
+                    <div className="h-2.5 w-14 rounded-[3px] bg-[#242424]" />
+                  </div>
+                  <div className="flex items-baseline justify-between gap-1 pt-1">
+                    <div className="h-3.5 w-12 rounded-[3px] bg-[#2A2A2A]" />
+                    <div className="h-2.5 w-6 rounded-[3px] bg-[#202020]" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Segmented visual storage distribution bar and structured metric cards for a single title */
 function TitleStorageBar({
   breakdown,
   renditions = [],
@@ -111,46 +181,65 @@ function TitleStorageBar({
   );
 
   const segments = [
-    { label: "4K UHD", bytes: fourKBytes, color: "bg-[#10B981]" },
-    { label: "1080p FHD", bytes: tenEightyBytes, color: "bg-[#3B82F6]" },
-    { label: "720p HD", bytes: sevenTwentyBytes, color: "bg-[#06B6D4]" },
-    { label: "Other Video", bytes: otherVideoBytes, color: "bg-[#0EA5E9]" },
-    { label: "Audio", bytes: breakdown.audio_bytes, color: "bg-[#F59E0B]" },
+    { label: "4K UHD", bytes: fourKBytes, color: "bg-[#10B981]", border: "border-[#10B981]/30", dot: "bg-[#10B981]" },
+    { label: "1080p FHD", bytes: tenEightyBytes, color: "bg-[#3B82F6]", border: "border-[#3B82F6]/30", dot: "bg-[#3B82F6]" },
+    { label: "720p HD", bytes: sevenTwentyBytes, color: "bg-[#06B6D4]", border: "border-[#06B6D4]/30", dot: "bg-[#06B6D4]" },
+    { label: "Other Video", bytes: otherVideoBytes, color: "bg-[#0EA5E9]", border: "border-[#0EA5E9]/30", dot: "bg-[#0EA5E9]" },
+    { label: "Audio", bytes: breakdown.audio_bytes, color: "bg-[#F59E0B]", border: "border-[#F59E0B]/30", dot: "bg-[#F59E0B]" },
     {
       label: "Scrub & Subs",
       bytes: breakdown.trickplay_bytes + breakdown.subtitles_bytes,
       color: "bg-[#8B5CF6]",
+      border: "border-[#8B5CF6]/30",
+      dot: "bg-[#8B5CF6]",
     },
-    { label: "Extras", bytes: breakdown.extras_bytes, color: "bg-[#EC4899]" },
-    { label: "Staging", bytes: breakdown.staging_bytes, color: "bg-[#F97316]" },
+    { label: "Extras", bytes: breakdown.extras_bytes, color: "bg-[#EC4899]", border: "border-[#EC4899]/30", dot: "bg-[#EC4899]" },
+    { label: "Staging", bytes: breakdown.staging_bytes, color: "bg-[#F97316]", border: "border-[#F97316]/30", dot: "bg-[#F97316]" },
   ].filter((s) => s.bytes > 0);
 
   return (
-    <div className="w-full space-y-1.5">
-      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#1A1A1A]">
+    <div className="w-full space-y-3">
+      {/* Visual Proportional Track Bar */}
+      <div className="flex h-3 w-full overflow-hidden rounded-[6px] border border-[#262626] bg-[#141414] p-0.5">
         {segments.map((seg) => {
-          const pct = Math.max(0.5, (seg.bytes / total) * 100);
+          const pct = Math.max(0.6, (seg.bytes / total) * 100);
           return (
             <div
               key={seg.label}
-              className={`h-full ${seg.color} transition-all duration-300`}
+              className={`h-full ${seg.color} transition-all duration-300 first:rounded-l-[4px] last:rounded-r-[4px]`}
               style={{ width: `${pct}%` }}
               title={`${seg.label}: ${formatBytes(seg.bytes)} (${((seg.bytes / total) * 100).toFixed(1)}%)`}
             />
           );
         })}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#888888]">
-        {segments.map((seg) => (
-          <span key={seg.label} className="inline-flex items-center gap-1.5">
-            <span className={`h-2 w-2 rounded-full ${seg.color}`} />
-            <span className="text-[#A8A8A8]">{seg.label}:</span>
-            <span className="tnum font-medium text-white">{formatBytes(seg.bytes)}</span>
-            <span className="tnum text-[#666666]">
-              ({((seg.bytes / total) * 100).toFixed(0)}%)
-            </span>
-          </span>
-        ))}
+
+      {/* Structured Metric Chips Grid */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+        {segments.map((seg) => {
+          const pct = ((seg.bytes / total) * 100).toFixed(0);
+          return (
+            <div
+              key={seg.label}
+              className="flex flex-col justify-between rounded-[8px] border border-[#242424] bg-[#161616] p-2.5 transition-all duration-150 hover:border-[#333333] hover:bg-[#1A1A1A]"
+            >
+              <div className="flex items-center gap-1.5">
+                <span className={`h-2 w-2 shrink-0 rounded-full ${seg.dot}`} />
+                <span className="truncate font-sans text-[11px] font-medium text-[#A3A3A3]">
+                  {seg.label}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-baseline justify-between gap-1">
+                <span className="tnum font-sans text-[13px] font-semibold text-white">
+                  {formatBytes(seg.bytes)}
+                </span>
+                <span className="tnum font-sans text-[11px] text-[#666666]">
+                  {pct}%
+                </span>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -189,9 +278,13 @@ function TitleCard({
   const audioRenditions = asset.audio_renditions || [];
   const subtitles = asset.subtitles || [];
   const totalBytes = Math.max(1, breakdown.total_disk_bytes);
+  const posterSrc =
+    asset.title_treatment_source_url ||
+    `/media/${asset.id}/title-treatment-source.webp` ||
+    asset.poster_url;
 
   return (
-    <div className="rounded-xl border border-[#222222] bg-[#141414] transition-all duration-200 hover:border-[#333333]">
+    <div className="rounded-[14px] border border-[#222222] bg-[#141414] transition-all duration-200 hover:border-[#333333]">
       {/* Title Header Row */}
       <div
         role="button"
@@ -203,53 +296,71 @@ function TitleCard({
             onToggleExpand();
           }
         }}
-        className="flex cursor-pointer flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+        className="flex cursor-pointer flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between"
       >
-        <div className="flex items-start gap-4 min-w-0">
-          {/* Poster or Fallback Icon */}
-          <div className="relative flex h-16 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#2A2A2A] bg-[#0A0A0A]">
-            {asset.poster_url ? (
+        <div className="flex items-center gap-4 min-w-0">
+          {/* Poster: title-treatment-source.webp with standard 2:3 vertical frame & centered Hafflix fallback */}
+          <div className="relative flex aspect-[2/3] h-24 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[8px] border border-[#262626] bg-[#0E0E0E] shadow-md">
+            {posterSrc ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={asset.poster_url}
+                src={posterSrc}
                 alt={asset.title}
                 className="h-full w-full object-cover"
+                onError={(e) => {
+                  e.currentTarget.style.display = "none";
+                  const fallback = e.currentTarget.nextElementSibling;
+                  if (fallback) fallback.classList.remove("hidden");
+                }}
               />
-            ) : (
-              <Film className="h-5 w-5 text-[#555555]" />
-            )}
+            ) : null}
+            <div className={`flex h-full w-full items-center justify-center p-2 ${posterSrc ? "hidden" : ""}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/hafflix-logo.png"
+                alt=""
+                draggable={false}
+                className="max-h-7 max-w-full object-contain opacity-75"
+              />
+            </div>
           </div>
 
           {/* Title Info */}
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h4 className="truncate font-sans text-[15px] font-semibold text-white">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h4 className="truncate font-sans text-[17px] font-bold text-white tracking-tight">
                 {asset.title}
               </h4>
               <StatusPill status={asset.state} />
             </div>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#888888]">
-              {asset.release_year && <span>{asset.release_year}</span>}
+              {asset.release_year && (
+                <span className="font-medium text-[#B0B0B0]">{asset.release_year}</span>
+              )}
               {asset.runtime_min != null && asset.runtime_min > 0 ? (
-                <span className="flex items-center gap-1">
-                  <Clock className="h-3 w-3 text-[#666666]" />
+                <span className="flex items-center gap-1 font-medium text-[#B0B0B0]">
+                  <Clock className="h-3 w-3 text-[#777777]" />
                   {formatDuration(asset.duration_seconds ?? asset.runtime_min * 60)}
                 </span>
               ) : null}
-              <span className="terminal text-[10px] text-[#666666]">{asset.id.slice(0, 8)}…</span>
+              <span className="terminal text-[11px] text-[#888888] font-mono select-all"><span className="font-sans font-medium text-[#666666]">Asset ID: </span>{asset.id}</span>
             </div>
+
+            <p className="font-sans text-[11px] text-[#777777]">
+              {videoRenditions.length} video streams · {audioRenditions.length} audio tracks · {subtitles.length} subtitles
+            </p>
           </div>
         </div>
 
         {/* Right side: Storage summary and expand chevron */}
         <div className="flex items-center justify-between gap-6 sm:justify-end">
           <div className="text-right">
-            <p className="tnum font-sans text-[18px] font-bold text-white tracking-tight">
+            <p className="tnum font-sans text-[22px] font-bold text-white tracking-tight">
               {formatBytes(breakdown.total_disk_bytes)}
             </p>
-            <p className="font-sans text-[11px] text-[#888888]">
-              {videoRenditions.length} video · {audioRenditions.length} audio
+            <p className="font-sans text-[11px] font-medium text-[#10B981]">
+              {(breakdown.video_bytes / 1024 / 1024 / 1024).toFixed(1)} GB video package
             </p>
           </div>
 
@@ -260,7 +371,7 @@ function TitleCard({
                 e.stopPropagation();
                 onToggleExpand();
               }}
-              className="sr-focusable flex h-8 w-8 items-center justify-center rounded-md border border-[#333333] bg-[#1F1F1F] text-[#CCCCCC] transition-colors duration-150 ease-out hover:bg-[#2A2A2A] hover:text-white"
+              className="sr-focusable flex h-9 w-9 items-center justify-center rounded-[8px] border border-[#333333] bg-[#1F1F1F] text-[#CCCCCC] transition-colors duration-150 ease-out hover:bg-[#2A2A2A] hover:text-white"
               aria-label={isExpanded ? "Collapse title details" : "Expand title details"}
             >
               {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -269,17 +380,17 @@ function TitleCard({
         </div>
       </div>
 
-      {/* Proportional Storage Bar */}
-      <div className="border-t border-[#1C1C1C] px-4 py-3 sm:px-5">
+      {/* Proportional Storage Bar & Metric Grid */}
+      <div className="border-t border-[#1C1C1C] px-5 py-4">
         <TitleStorageBar breakdown={breakdown} renditions={videoRenditions} />
       </div>
 
       {/* Expanded Granular Details */}
       {isExpanded && (
-        <div className="border-t border-[#222222] bg-[#0F0F0F] p-4 sm:p-5 space-y-6 rounded-b-xl">
+        <div className="border-t border-[#222222] bg-[#0F0F0F] p-4 sm:p-5 space-y-6 rounded-b-[14px]">
           {/* Storage Breakdown Metric Cards */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
-            <div className="rounded-lg border border-[#222222] bg-[#161616] p-3">
+            <div className="rounded-[8px] border border-[#222222] bg-[#161616] p-3">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-[#10B981]">
                 <Film className="h-3.5 w-3.5" />
                 <span>Video Streams</span>
@@ -292,7 +403,7 @@ function TitleCard({
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#222222] bg-[#161616] p-3">
+            <div className="rounded-[8px] border border-[#222222] bg-[#161616] p-3">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-[#F59E0B]">
                 <Volume2 className="h-3.5 w-3.5" />
                 <span>Audio Tracks</span>
@@ -305,7 +416,7 @@ function TitleCard({
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#222222] bg-[#161616] p-3">
+            <div className="rounded-[8px] border border-[#222222] bg-[#161616] p-3">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-[#8B5CF6]">
                 <Layers className="h-3.5 w-3.5" />
                 <span>Scrub Thumbnails</span>
@@ -318,7 +429,7 @@ function TitleCard({
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#222222] bg-[#161616] p-3">
+            <div className="rounded-[8px] border border-[#222222] bg-[#161616] p-3">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-[#EC4899]">
                 <HardDrive className="h-3.5 w-3.5" />
                 <span>Artwork & Extras</span>
@@ -332,7 +443,7 @@ function TitleCard({
             </div>
 
             {breakdown.staging_bytes > 0 && (
-              <div className="rounded-lg border border-[#F97316]/40 bg-[#F97316]/10 p-3 col-span-2 sm:col-span-1">
+              <div className="rounded-[8px] border border-[#F97316]/40 bg-[#F97316]/10 p-3 col-span-2 sm:col-span-1">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-[#F97316]">
                   <HardDrive className="h-3.5 w-3.5" />
                   <span>Staging / Ingest</span>
@@ -360,7 +471,7 @@ function TitleCard({
                 </span>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-[#222222] bg-[#141414]">
+              <div className="overflow-x-auto rounded-[8px] border border-[#222222] bg-[#141414]">
                 <table className="w-full min-w-[680px] text-left font-sans text-xs">
                   <thead>
                     <tr className="border-b border-[#222222] bg-[#1A1A1A] text-[10px] font-semibold uppercase tracking-wider text-[#888888]">
@@ -377,10 +488,10 @@ function TitleCard({
                       const sharePct = (vr.size_bytes / totalBytes) * 100;
                       return (
                         <tr key={vr.id} className="hover:bg-[#1A1A1A]/50 transition-colors">
-                          <td className="px-3.5 py-2.5">
+                           <td className="px-3.5 py-2.5">
                             <div className="flex items-center gap-2">
                               <span
-                                className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold ${
+                                className={`rounded-[4px] px-1.5 py-0.5 font-sans text-[10px] font-semibold ${
                                   vr.resolution_label === "4K UHD"
                                     ? "bg-[#10B981]/15 text-[#10B981]"
                                     : vr.resolution_label === "1080p FHD"
@@ -407,7 +518,7 @@ function TitleCard({
                           </td>
                           <td className="px-3.5 py-2.5">
                             <div className="flex items-center gap-2">
-                              <div className="h-1.5 w-16 overflow-hidden rounded bg-[#222222]">
+                              <div className="h-1.5 w-16 overflow-hidden rounded-[4px] bg-[#222222]">
                                 <div
                                   className="h-full bg-[#10B981]"
                                   style={{ width: `${Math.min(100, Math.max(2, sharePct))}%` }}
@@ -451,7 +562,7 @@ function TitleCard({
                 </span>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-[#222222] bg-[#141414]">
+              <div className="overflow-x-auto rounded-[8px] border border-[#222222] bg-[#141414]">
                 <table className="w-full min-w-[580px] text-left font-sans text-xs">
                   <thead>
                     <tr className="border-b border-[#222222] bg-[#1A1A1A] text-[10px] font-semibold uppercase tracking-wider text-[#888888]">
@@ -467,7 +578,7 @@ function TitleCard({
                     {audioRenditions.map((ar) => (
                       <tr key={ar.id} className="hover:bg-[#1A1A1A]/50 transition-colors">
                         <td className="px-3.5 py-2 font-medium text-white flex items-center gap-2">
-                          <span className="rounded bg-[#F59E0B]/15 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#F59E0B]">
+                          <span className="rounded-[4px] bg-[#F59E0B]/15 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#F59E0B]">
                             {ar.channel_label}
                           </span>
                         </td>
@@ -511,7 +622,7 @@ function TitleCard({
             <button
               type="button"
               onClick={() => onDelete(asset.id, asset.title)}
-              className="sr-focusable flex h-8 items-center gap-1.5 rounded-md border border-[#FF4D4D]/40 px-3 font-sans text-xs font-medium text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10"
+              className="sr-focusable flex h-8 items-center gap-1.5 rounded-[8px] border border-[#FF4D4D]/40 px-3 font-sans text-xs font-medium text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>Delete Title</span>
@@ -833,7 +944,7 @@ export function DatabaseManager({
       {statusMessage && (
         <div
           role="status"
-          className={`flex items-start gap-3 rounded-xl border p-4 font-sans text-[13px] ${
+          className={`flex items-start gap-3 rounded-[14px] border p-4 font-sans text-[13px] ${
             statusMessage.type === "success"
               ? "border-[#33D17A]/35 bg-[#33D17A]/10 text-white"
               : statusMessage.type === "error"
@@ -851,7 +962,7 @@ export function DatabaseManager({
             type="button"
             onClick={() => setStatusMessage(null)}
             aria-label="Dismiss"
-            className="sr-focusable rounded p-1 text-[#888888] transition-colors duration-150 ease-out hover:text-white"
+            className="sr-focusable rounded-[6px] p-1 text-[#888888] transition-colors duration-150 ease-out hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -859,7 +970,7 @@ export function DatabaseManager({
       )}
 
       {/* Library Storage Overview Hero Card */}
-      <div className="rounded-xl border border-[#222222] bg-[#181818] p-5 space-y-4">
+      <div className="rounded-[14px] border border-[#222222] bg-[#181818] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
@@ -873,7 +984,7 @@ export function DatabaseManager({
             type="button"
             onClick={() => void fetchAll()}
             disabled={loading || !!actionLoading}
-            className="sr-focusable flex h-9 items-center gap-1.5 rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
+            className="sr-focusable flex h-9 items-center gap-1.5 rounded-[8px] border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             <span>{loading ? "Loading…" : "Refresh"}</span>
@@ -882,7 +993,7 @@ export function DatabaseManager({
 
         {/* Global Key Metrics */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3.5">
+          <div className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3.5">
             <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
               Total Library
             </p>
@@ -892,7 +1003,7 @@ export function DatabaseManager({
             <p className="mt-0.5 font-sans text-[10px] text-[#666666]">on-disk footprint</p>
           </div>
 
-          <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3.5">
+          <div className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3.5">
             <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-[#10B981]">
               Video Streams
             </p>
@@ -902,7 +1013,7 @@ export function DatabaseManager({
             <p className="mt-0.5 font-sans text-[10px] text-[#666666]">HLS media segments</p>
           </div>
 
-          <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3.5">
+          <div className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3.5">
             <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-[#F59E0B]">
               Audio Streams
             </p>
@@ -912,7 +1023,7 @@ export function DatabaseManager({
             <p className="mt-0.5 font-sans text-[10px] text-[#666666]">5.1 & stereo tracks</p>
           </div>
 
-          <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3.5">
+          <div className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3.5">
             <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-[#F97316]">
               Staging Ingest
             </p>
@@ -922,7 +1033,7 @@ export function DatabaseManager({
             <p className="mt-0.5 font-sans text-[10px] text-[#666666]">in-flight source files</p>
           </div>
 
-          <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3.5">
+          <div className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3.5">
             <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
               SQLite Database
             </p>
@@ -932,7 +1043,7 @@ export function DatabaseManager({
             <p className="mt-0.5 font-sans text-[10px] text-[#666666]">database + wal</p>
           </div>
 
-          <div className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3.5">
+          <div className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3.5">
             <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
               Avg 4K Bitrate
             </p>
@@ -948,7 +1059,7 @@ export function DatabaseManager({
         {/* Global Storage Distribution Bar */}
         {libraryTotals.totalStorage > 0 && (
           <div className="pt-2">
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#111111]">
+            <div className="flex h-2 w-full overflow-hidden rounded-[4px] bg-[#111111]">
               <div
                 className="h-full bg-[#10B981]"
                 style={{
@@ -1031,7 +1142,7 @@ export function DatabaseManager({
             <button
               type="button"
               onClick={toggleAll}
-              className="sr-focusable rounded-md border border-[#333333] bg-[#1F1F1F] px-3 py-1.5 font-sans text-xs font-medium text-[#CCCCCC] transition-colors duration-150 ease-out hover:bg-[#2A2A2A] hover:text-white"
+              className="sr-focusable rounded-[8px] border border-[#333333] bg-[#1F1F1F] px-3 py-1.5 font-sans text-xs font-medium text-[#CCCCCC] transition-colors duration-150 ease-out hover:bg-[#2A2A2A] hover:text-white"
             >
               {expandedAssetIds.size === assets.length ? "Collapse All" : "Expand All"}
             </button>
@@ -1039,7 +1150,7 @@ export function DatabaseManager({
         </div>
 
         {/* Search, Filter & Sort Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#222222] bg-[#181818] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#222222] bg-[#181818] p-3">
           <div className="flex flex-1 items-center gap-2 min-w-[220px]">
             <Search className="h-4 w-4 text-[#777777] shrink-0" />
             <input
@@ -1060,27 +1171,30 @@ export function DatabaseManager({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Status Filter Chips */}
-            <div className="flex h-10 items-center rounded-md border border-[#333333] bg-[#000000] p-1 text-xs">
-              {(["ALL", "READY", "PROCESSING"] as const).map((filter) => (
-                <button
-                  key={filter}
-                  type="button"
-                  onClick={() => setStatusFilter(filter)}
-                  className={`flex h-full items-center rounded px-3 font-sans text-xs font-medium transition-colors ${
-                    statusFilter === filter
-                      ? "bg-[#252525] text-white"
-                      : "text-[#888888] hover:text-[#CCCCCC]"
-                  }`}
-                >
-                  {filter === "ALL" ? "All" : filter === "READY" ? "Ready" : "Processing"}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Status Filter Segmented Control */}
+            <div className="inline-flex h-10 items-center rounded-[12px] border border-[#2C2C2C] bg-[#121212] p-1 gap-1 shadow-sm">
+              {(["ALL", "READY", "PROCESSING"] as const).map((filter) => {
+                const active = statusFilter === filter;
+                return (
+                  <button
+                    key={filter}
+                    type="button"
+                    onClick={() => setStatusFilter(filter)}
+                    className={`flex h-full items-center justify-center rounded-[8px] px-3.5 font-sans text-xs transition-all duration-150 ${
+                      active
+                        ? "bg-[#282828] font-semibold text-white shadow-sm"
+                        : "font-medium text-[#888888] hover:text-white hover:bg-white/[0.04]"
+                    }`}
+                  >
+                    {filter === "ALL" ? "All" : filter === "READY" ? "Ready" : "Processing"}
+                  </button>
+                );
+              })}
             </div>
 
             {/* Sort Selector */}
-            <div className="w-52">
+            <div className="w-56">
               <Dropdown
                 value={sortOption}
                 options={SORT_OPTIONS}
@@ -1093,9 +1207,9 @@ export function DatabaseManager({
 
         {/* Titles List */}
         {loading ? (
-          <SkeletonTable rows={4} label="Loading titles" />
+          <TitlesStorageSkeleton count={3} />
         ) : filteredAssets.length === 0 ? (
-          <div className="rounded-xl border border-[#222222] bg-[#181818] p-10 text-center font-sans text-xs text-[#888888]">
+          <div className="rounded-[14px] border border-[#222222] bg-[#181818] p-10 text-center font-sans text-xs text-[#888888]">
             {searchQuery ? "No titles matching search." : "No titles in library."}
           </div>
         ) : (
@@ -1114,7 +1228,7 @@ export function DatabaseManager({
       </div>
 
       {/* Missing files (Orphans) */}
-      <div className="rounded-xl border border-[#222222] bg-[#181818] p-5">
+      <div className="rounded-[14px] border border-[#222222] bg-[#181818] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-sans text-[15px] font-semibold text-white">
@@ -1129,7 +1243,7 @@ export function DatabaseManager({
               type="button"
               onClick={() => setShowCleanOrphansConfirm(true)}
               disabled={!!actionLoading}
-              className="sr-focusable flex h-9 items-center gap-1.5 rounded-md border border-[#FF4D4D]/40 px-3 font-sans text-[13px] font-medium text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10 disabled:opacity-40"
+              className="sr-focusable flex h-9 items-center gap-1.5 rounded-[8px] border border-[#FF4D4D]/40 px-3 font-sans text-[13px] font-medium text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10 disabled:opacity-40"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>Clean {orphans.length} {orphans.length === 1 ? "record" : "records"}</span>
@@ -1139,11 +1253,11 @@ export function DatabaseManager({
 
         <div className="mt-4">
           {loading ? (
-            <div role="status" aria-busy="true" aria-label="Loading records" className="h-11 rounded-md bg-[#222222]">
+            <div role="status" aria-busy="true" aria-label="Loading records" className="h-11 rounded-[8px] bg-[#222222]">
               <p className="sr-only">Loading…</p>
             </div>
           ) : orphans.length === 0 ? (
-            <div className="flex h-11 items-center gap-2 rounded-md border border-[#222222] bg-[#0F0F0F] px-4 font-sans text-[13px] text-[#A8A8A8]">
+            <div className="flex h-11 items-center gap-2 rounded-[8px] border border-[#222222] bg-[#0F0F0F] px-4 font-sans text-[13px] text-[#A8A8A8]">
               <span className="h-2 w-2 rounded-full bg-[#33D17A]" />
               <span>No broken records. All database assets match physical media on disk.</span>
             </div>
@@ -1154,12 +1268,12 @@ export function DatabaseManager({
                 return (
                   <div
                     key={o.version_id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#FF4D4D]/40 bg-[#FF4D4D]/5 p-3"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[#FF4D4D]/40 bg-[#FF4D4D]/5 p-3"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-sans text-xs font-semibold text-white">{o.asset_title}</span>
-                        <span className="rounded bg-[#FF4D4D]/10 px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-[#FF5C5C]">
+                        <span className="rounded-[4px] bg-[#FF4D4D]/10 px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-[#FF5C5C]">
                           {reason.title}
                         </span>
                       </div>
@@ -1178,7 +1292,7 @@ export function DatabaseManager({
                       type="button"
                       onClick={() => setCleanTarget({ id: o.asset_id, title: o.asset_title })}
                       disabled={!!actionLoading}
-                      className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
+                      className="sr-focusable flex h-8 items-center gap-1 rounded-[8px] border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
                     >
                       <Trash2 className="h-3 w-3" />
                       <span>Clean</span>
@@ -1194,7 +1308,7 @@ export function DatabaseManager({
               {warnings.map((w) => (
                 <div
                   key={`${w.asset_id}-${w.version_id}-${w.type}`}
-                  className="rounded-md border border-[#222222] bg-[#0F0F0F] p-3"
+                  className="rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-3"
                 >
                   <span className="font-sans text-[11px] text-[#A8A8A8]">
                     {w.asset_title}: upload removed after publish. Normal pipeline hygiene.
@@ -1207,7 +1321,7 @@ export function DatabaseManager({
       </div>
 
       {/* Jobs Section */}
-      <div className="rounded-xl border border-[#222222] bg-[#181818] p-5">
+      <div className="rounded-[14px] border border-[#222222] bg-[#181818] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-sans text-[15px] font-semibold text-white">
             Processing Jobs ({jobs.length})
@@ -1217,7 +1331,7 @@ export function DatabaseManager({
               type="button"
               onClick={handleResetRunningJobs}
               disabled={!!actionLoading || !jobs.some((j) => j.status === "RUNNING")}
-              className="sr-focusable flex h-9 items-center rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
+              className="sr-focusable flex h-9 items-center rounded-[8px] border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
             >
               <span>Reset stuck</span>
             </button>
@@ -1225,7 +1339,7 @@ export function DatabaseManager({
               type="button"
               onClick={handleDeleteFailedJobs}
               disabled={!!actionLoading || !jobs.some((j) => j.status === "FAILED" || j.status === "CANCELLED")}
-              className="sr-focusable flex h-9 items-center rounded-md border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
+              className="sr-focusable flex h-9 items-center rounded-[8px] border border-[#333333] bg-[#222222] px-3 font-sans text-[13px] font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white disabled:opacity-40"
             >
               <span>Clear failed</span>
             </button>
@@ -1254,7 +1368,9 @@ export function DatabaseManager({
               <tbody>
                 {jobs.map((j) => (
                   <tr key={j.id} className="h-11 border-b border-[#1A1A1A] transition-colors duration-150 ease-out last:border-0 hover:bg-[#222222]/40">
-                    <td className="terminal px-4 text-xs text-[#A8A8A8]">{j.id.slice(0, 8)}…</td>
+                    <td className="terminal px-4 text-xs text-[#A8A8A8] select-all font-mono">
+                      <span className="font-sans font-medium text-[#666666]">Job ID: </span>{j.id}
+                    </td>
                     <td className="px-4 font-sans text-[13px] font-medium text-white">{j.asset_title}</td>
                     <td className="tnum px-4 font-sans text-xs text-[#A8A8A8]">{j.current_stage}</td>
                     <td className="px-4">
@@ -1262,7 +1378,7 @@ export function DatabaseManager({
                     </td>
                     <td className="px-4">
                       <div className="flex items-center gap-2">
-                        <div className="h-1.5 w-20 overflow-hidden rounded bg-[#222222]">
+                        <div className="h-1.5 w-20 overflow-hidden rounded-[4px] bg-[#222222]">
                           <div
                             className="h-full origin-left bg-white transition-transform duration-150 ease-linear"
                             style={{ transform: `scaleX(${Math.min(100, Math.max(0, j.progress_percent ?? 0)) / 100})` }}
@@ -1278,7 +1394,7 @@ export function DatabaseManager({
                         type="button"
                         onClick={() => handleDeleteJob(j.id, j.asset_title)}
                         disabled={!!actionLoading}
-                        className="sr-focusable rounded-md px-2 py-1 font-sans text-[11px] text-[#888888] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10 hover:text-[#FF5C5C] disabled:opacity-40"
+                        className="sr-focusable rounded-[6px] px-2 py-1 font-sans text-[11px] text-[#888888] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10 hover:text-[#FF5C5C] disabled:opacity-40"
                       >
                         Delete
                       </button>
@@ -1292,7 +1408,7 @@ export function DatabaseManager({
       </div>
 
       {/* Maintenance Section */}
-      <div className="rounded-xl border border-[#FF4D4D]/40 bg-[#181818] p-5">
+      <div className="rounded-[14px] border border-[#FF4D4D]/40 bg-[#181818] p-5">
         <h3 className="font-sans text-[15px] font-semibold text-white">
           Maintenance
         </h3>
@@ -1301,7 +1417,7 @@ export function DatabaseManager({
         </p>
 
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="flex flex-col justify-between rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
+          <div className="flex flex-col justify-between rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-4">
             <div>
               <p className="font-sans text-xs font-semibold text-white">Vacuum</p>
               <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
@@ -1312,13 +1428,13 @@ export function DatabaseManager({
               type="button"
               onClick={handleVacuum}
               disabled={!!actionLoading}
-              className="sr-focusable mt-4 h-9 w-full rounded-md border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
+              className="sr-focusable mt-4 h-9 w-full rounded-[8px] border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
             >
               Run
             </button>
           </div>
 
-          <div className="flex flex-col justify-between rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
+          <div className="flex flex-col justify-between rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-4">
             <div>
               <p className="font-sans text-xs font-semibold text-white">Integrity</p>
               <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
@@ -1329,13 +1445,13 @@ export function DatabaseManager({
               type="button"
               onClick={handleIntegrityCheck}
               disabled={!!actionLoading}
-              className="sr-focusable mt-4 h-9 w-full rounded-md border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
+              className="sr-focusable mt-4 h-9 w-full rounded-[8px] border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
             >
               Check
             </button>
           </div>
 
-          <div className="flex flex-col justify-between rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
+          <div className="flex flex-col justify-between rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-4">
             <div>
               <p className="font-sans text-xs font-semibold text-white">Logs</p>
               <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
@@ -1346,13 +1462,13 @@ export function DatabaseManager({
               type="button"
               onClick={handleClearLogs}
               disabled={!!actionLoading}
-              className="sr-focusable mt-4 h-9 w-full rounded-md border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
+              className="sr-focusable mt-4 h-9 w-full rounded-[8px] border border-[#333333] bg-[#222222] font-sans text-[13px] font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A] disabled:opacity-40"
             >
               Clear
             </button>
           </div>
 
-          <div className="flex flex-col justify-between rounded-md border border-[#222222] bg-[#0F0F0F] p-4">
+          <div className="flex flex-col justify-between rounded-[8px] border border-[#222222] bg-[#0F0F0F] p-4">
             <div>
               <p className="font-sans text-xs font-semibold text-white">Reset database</p>
               <p className="mt-1 font-sans text-[11px] text-[#A8A8A8]">
@@ -1362,7 +1478,7 @@ export function DatabaseManager({
             <button
               type="button"
               onClick={() => setShowResetConfirm(true)}
-              className="sr-focusable mt-4 h-9 w-full rounded-md bg-[#FF4D4D] font-sans text-[13px] font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#D43D3D]"
+              className="sr-focusable mt-4 h-9 w-full rounded-[8px] bg-[#FF4D4D] font-sans text-[13px] font-semibold text-white transition-colors duration-150 ease-out hover:bg-[#D43D3D]"
             >
               Reset…
             </button>

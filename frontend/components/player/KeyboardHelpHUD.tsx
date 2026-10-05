@@ -69,13 +69,13 @@ export function KeyboardHelpHUD({ isOpen, onClose }: KeyboardHelpHUDProps) {
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg rounded-[32px] border border-[#262626] bg-[#141414] p-6 shadow-2xl transition-all duration-150 ease-out"
+        className="relative w-full max-w-lg rounded-[16px] border border-[#262626] bg-[#141414] p-6 shadow-2xl transition-all duration-150 ease-out"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-[#262626]">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#1C1C1C] border border-[#2E2E2E] text-white">
+            <div className="flex h-9 w-9 items-center justify-center rounded-[8px] bg-[#1C1C1C] border border-[#2E2E2E] text-white">
               <Keyboard className="h-4 w-4" />
             </div>
             <div>
@@ -90,7 +90,7 @@ export function KeyboardHelpHUD({ isOpen, onClose }: KeyboardHelpHUDProps) {
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1C1C1C] text-[#8E8E8E] transition-colors duration-150 hover:bg-[#262626] hover:text-white"
+            className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#2C2C2C] bg-[#1A1A1A] text-[#8E8E8E] transition-colors duration-150 hover:border-[#383838] hover:bg-[#222222] hover:text-white"
             aria-label="Close keyboard shortcuts"
           >
             <X className="h-4 w-4" />
@@ -108,7 +108,7 @@ export function KeyboardHelpHUD({ isOpen, onClose }: KeyboardHelpHUDProps) {
                 {section.items.map((item, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between rounded-[16px] bg-[#1C1C1C]/60 px-3.5 py-2 border border-[#262626]/50"
+                    className="flex items-center justify-between rounded-[8px] bg-[#1C1C1C]/60 px-3.5 py-2 border border-[#262626]/50"
                   >
                     <span className="font-sans text-xs text-[#D4D4D4]">
                       {item.description}
@@ -117,7 +117,7 @@ export function KeyboardHelpHUD({ isOpen, onClose }: KeyboardHelpHUDProps) {
                       {item.keys.map((k, kIdx) => (
                         <kbd
                           key={kIdx}
-                          className="min-w-6 rounded-md border border-[#3A3A3A] bg-[#242424] px-2 py-0.5 text-center font-mono text-[11px] font-medium text-white shadow-sm"
+                          className="min-w-6 rounded-[6px] border border-[#3A3A3A] bg-[#242424] px-2 py-0.5 text-center font-mono text-[11px] font-medium text-white shadow-sm"
                         >
                           {k}
                         </kbd>
@@ -132,11 +132,11 @@ export function KeyboardHelpHUD({ isOpen, onClose }: KeyboardHelpHUDProps) {
 
         {/* Footer */}
         <div className="mt-5 pt-3 border-t border-[#262626] flex items-center justify-between text-[11px] font-sans text-[#8E8E8E]">
-          <span>Press <kbd className="rounded border border-[#3A3A3A] bg-[#242424] px-1.5 py-0.5 font-mono text-[10px] text-white">Esc</kbd> or <kbd className="rounded border border-[#3A3A3A] bg-[#242424] px-1.5 py-0.5 font-mono text-[10px] text-white">?</kbd> to dismiss</span>
+          <span>Press <kbd className="rounded-[4px] border border-[#3A3A3A] bg-[#242424] px-1.5 py-0.5 font-mono text-[10px] text-white">Esc</kbd> or <kbd className="rounded-[4px] border border-[#3A3A3A] bg-[#242424] px-1.5 py-0.5 font-mono text-[10px] text-white">?</kbd> to dismiss</span>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full bg-white px-3.5 py-1 text-xs font-semibold text-black transition-colors hover:bg-neutral-200"
+            className="rounded-[8px] bg-white px-3.5 py-1 text-xs font-semibold text-black transition-colors hover:bg-neutral-200"
           >
             Got it
           </button>

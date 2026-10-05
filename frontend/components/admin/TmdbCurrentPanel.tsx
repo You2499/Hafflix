@@ -49,7 +49,7 @@ export function TmdbCurrentPanel({ assetId, refreshTick, onLoaded }: TmdbCurrent
   if (!hasAnything) return null;
 
   return (
-    <div className="space-y-4 rounded-xl border border-[#222222] bg-[#181818] p-5">
+    <div className="space-y-4 rounded-[14px] border border-[#222222] bg-[#181818] p-5">
       <div className="flex items-center gap-2">
         <Clapperboard className="h-4 w-4 text-[#888888]" aria-hidden="true" />
         <h3 className="font-sans text-[15px] font-semibold text-white">Details</h3>
@@ -92,7 +92,7 @@ export function TmdbCurrentPanel({ assetId, refreshTick, onLoaded }: TmdbCurrent
               <dt className="font-sans tnum text-[10px] uppercase tracking-[0.08em] text-text-tertiary">Backdrop</dt>
               <dd className="mt-1.5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={data.backdrop_url} alt="" loading="lazy" className="aspect-video w-56 rounded-md border border-[#222222] object-cover" />
+                <img src={data.backdrop_url} alt="" loading="lazy" className="aspect-video w-56 rounded-[8px] border border-[#222222] object-cover" />
               </dd>
             </div>
           )}

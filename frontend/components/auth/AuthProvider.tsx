@@ -143,7 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // policy lives in the root MotionProvider.
   return (
     <AuthContext value={{ session, logout, isAdmin }}>
-      <AnimatePresence>
+      <AnimatePresence initial={false}>
         {!session ? (
           <ProfileSelector key="auth-profiles" onLogin={handleLogin} isLogout={isLoggedOut} />
         ) : (

@@ -81,7 +81,7 @@ export function RailShell({ eyebrow, title, className, children }: RailShellProp
           {children}
         </div>
 
-        {/* Left Paddle: Full card-height clickable area with vertical capsule pill */}
+        {/* Left Paddle: Full card-height clickable area with vertical rounded paddle */}
         {canLeft && (
           <button
             type="button"
@@ -89,13 +89,13 @@ export function RailShell({ eyebrow, title, className, children }: RailShellProp
             onClick={() => slideRow(-1)}
             className="group/paddle absolute left-0 inset-y-0 z-30 hidden md:flex w-12 sm:w-14 items-center justify-start pl-1 sm:pl-2 bg-gradient-to-r from-[#0A0A0A]/85 via-[#0A0A0A]/40 to-transparent cursor-pointer select-none outline-none"
           >
-            <div className="flex h-20 sm:h-24 w-8 sm:w-9 items-center justify-center rounded-full bg-[#1C1C1C]/90 border border-white/20 text-white shadow-[0_8px_24px_rgba(0,0,0,0.85)] transition-all duration-150 ease-out group-hover/paddle:scale-105 group-hover/paddle:bg-[#282828] group-hover/paddle:border-white/40 group-active/paddle:scale-95">
+            <div className="flex h-20 sm:h-24 w-8 sm:w-9 items-center justify-center rounded-[8px] bg-[#1C1C1C]/90 border border-white/20 text-white shadow-[0_8px_24px_rgba(0,0,0,0.85)] transition-all duration-150 ease-out group-hover/paddle:scale-105 group-hover/paddle:bg-[#282828] group-hover/paddle:border-white/40 group-active/paddle:scale-95">
               <ChevronLeft className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5]" aria-hidden="true" />
             </div>
           </button>
         )}
 
-        {/* Right Paddle: Full card-height clickable area with vertical capsule pill */}
+        {/* Right Paddle: Full card-height clickable area with vertical rounded paddle */}
         {canRight && (
           <button
             type="button"
@@ -103,7 +103,7 @@ export function RailShell({ eyebrow, title, className, children }: RailShellProp
             onClick={() => slideRow(1)}
             className="group/paddle absolute right-0 inset-y-0 z-30 hidden md:flex w-12 sm:w-14 items-center justify-end pr-1 sm:pr-2 bg-gradient-to-l from-[#0A0A0A]/85 via-[#0A0A0A]/40 to-transparent cursor-pointer select-none outline-none"
           >
-            <div className="flex h-20 sm:h-24 w-8 sm:w-9 items-center justify-center rounded-full bg-[#1C1C1C]/90 border border-white/20 text-white shadow-[0_8px_24px_rgba(0,0,0,0.85)] transition-all duration-150 ease-out group-hover/paddle:scale-105 group-hover/paddle:bg-[#282828] group-hover/paddle:border-white/40 group-active/paddle:scale-95">
+            <div className="flex h-20 sm:h-24 w-8 sm:w-9 items-center justify-center rounded-[8px] bg-[#1C1C1C]/90 border border-white/20 text-white shadow-[0_8px_24px_rgba(0,0,0,0.85)] transition-all duration-150 ease-out group-hover/paddle:scale-105 group-hover/paddle:bg-[#282828] group-hover/paddle:border-white/40 group-active/paddle:scale-95">
               <ChevronRight className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5]" aria-hidden="true" />
             </div>
           </button>

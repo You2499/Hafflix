@@ -33,7 +33,7 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
   const isJobCompleted = status === "COMPLETED";
 
   return (
-    <div className="rounded-xl border border-[#222222] bg-[#181818] p-5 font-sans">
+    <div className="rounded-[14px] border border-[#222222] bg-[#181818] p-5 font-sans">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="font-sans text-caption-uppercase uppercase text-[#888888]">
@@ -47,7 +47,7 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
         <button
           type="button"
           onClick={() => setShowTechnicalDetails((prev) => !prev)}
-          className="sr-focusable flex h-9 items-center gap-1.5 rounded-md border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
+          className="sr-focusable flex h-9 items-center gap-1.5 rounded-[8px] border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
         >
           <span>{showTechnicalDetails ? "Simple" : "Details"}</span>
           {showTechnicalDetails ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -59,7 +59,7 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
           return (
             <div key={phase.id} className="space-y-2">
               <div className="flex items-center gap-2 font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
-                <span className="rounded border border-[#333333] bg-[#222222] px-1.5 py-0.5 font-sans text-[10px] text-white">
+                <span className="rounded-[6px] border border-[#333333] bg-[#222222] px-1.5 py-0.5 font-sans text-[10px] text-white">
                   {phase.id}
                 </span>
                 <span>{phase.name}</span>
@@ -81,7 +81,7 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
                   return (
                     <div
                       key={stgName}
-                      className={`rounded-md border bg-[#181818] p-3 transition-colors duration-150 ease-out ${
+                      className={`rounded-[8px] border bg-[#181818] p-3 transition-colors duration-150 ease-out ${
                         isCurrent
                           ? "border-white"
                           : "border-[#222222]"
@@ -102,7 +102,7 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
                             <Check className="h-3 w-3" />
                           </div>
                         ) : isCurrent ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[#222222] px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-white">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-[#222222] px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-white">
                             <span className="h-1.5 w-1.5 rounded-full bg-white" />
                             Current
                           </span>
@@ -125,7 +125,7 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
                             <span>Current</span>
                             <span>{Math.round(clampedProgress)}%</span>
                           </div>
-                          <div className="h-1 w-full overflow-hidden rounded bg-[#222222]">
+                          <div className="h-1 w-full overflow-hidden rounded-[4px] bg-[#222222]">
                             <div
                               className="h-full w-full origin-left bg-white transition-transform duration-150 ease-linear"
                               style={{ transform: `scaleX(${clampedProgress / 100})` }}

@@ -1241,7 +1241,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
             the tap target — this pill only explains the paused state so a
             blocked start never looks like a dead player. */}
         {autoplayBlocked && !isPlaying && (
-          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl">
+          <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-[8px] border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl">
             Tap play to start
           </div>
         )}
@@ -1253,7 +1253,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           <button
             type="button"
             onClick={handleUnmute}
-            className="tnum absolute top-16 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
+            className="tnum absolute top-16 left-1/2 z-40 -translate-x-1/2 rounded-[8px] border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
           >
             Tap to unmute
           </button>
@@ -1265,7 +1265,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="tnum absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#E60023]/50 bg-[#141414] px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
+            className="tnum absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-[8px] border border-[#E60023]/50 bg-[#141414] px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
           >
             Playback failed. Tap to retry.
           </button>

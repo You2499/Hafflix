@@ -303,6 +303,7 @@ export type DatabaseAsset = {
   release_year?: number | null;
   poster_url?: string | null;
   backdrop_url?: string | null;
+  title_treatment_source_url?: string | null;
   quality_badges?: Record<string, unknown>;
   primary_aspect_ratio?: string;
   size_insight?: string;

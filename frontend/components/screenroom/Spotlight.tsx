@@ -207,7 +207,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
           <div className="w-full max-w-[620px] lg:max-w-[700px]">
             {/* Layer 4 (Processing): Solid Preparing Status Pill — ZERO PULSE */}
             {isProcessing && job && (
-              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#333333] bg-[#1E1E1E]/90 px-3.5 py-1.5 font-sans text-button-sm uppercase tracking-wider text-white shadow-lg backdrop-blur-sm">
+              <div className="mb-4 inline-flex items-center gap-2 rounded-[8px] border border-[#333333] bg-[#1E1E1E] px-3.5 py-1.5 font-sans text-button-sm uppercase tracking-wider text-white shadow-lg">
                 <span className="h-2 w-2 rounded-full bg-[#E60023] shrink-0" aria-hidden="true" />
                 PREPARING · {stageUpper} · {percent}%
               </div>

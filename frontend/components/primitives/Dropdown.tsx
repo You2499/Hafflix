@@ -16,9 +16,10 @@ interface DropdownProps {
   ariaLabel: string;
   placeholder?: string;
   disabled?: boolean;
+  className?: string;
 }
 
-/** Custom listbox dropdown. No native select chrome anywhere. */
+/** Custom listbox dropdown. Sleek concentric curvature, zero boundary clipping. */
 export function Dropdown({
   value,
   options,
@@ -26,6 +27,7 @@ export function Dropdown({
   ariaLabel,
   placeholder = "Select…",
   disabled = false,
+  className = "",
 }: DropdownProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -92,16 +94,21 @@ export function Dropdown({
         aria-expanded={open}
         aria-activedescendant={open && active >= 0 ? `${id}-opt-${active}` : undefined}
         onClick={() => (open ? close(false) : setOpen(true))}
-        className="sr-focusable flex h-10 w-full items-center gap-2 rounded-md border border-[#333333] bg-[#000000] px-3 text-left font-sans text-[13px] text-white transition-colors duration-150 ease-out hover:border-[#333333] disabled:opacity-40"
+        className={`sr-focusable flex h-10 w-full items-center justify-between gap-2.5 rounded-[12px] border border-[#2A2A2A] bg-[#141414] px-3.5 text-left font-sans text-[13px] text-white transition-all duration-150 ease-out hover:border-[#3E3E3E] hover:bg-[#1A1A1A] disabled:opacity-40 shadow-sm ${className}`}
       >
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 flex-1 truncate font-medium">
           {selected ? (
             selected.label
           ) : (
             <span className="text-[#666666]">{placeholder}</span>
           )}
         </span>
-        <ChevronDown className="h-4 w-4 shrink-0 text-[#888888]" aria-hidden="true" />
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 transition-transform duration-200 ${
+            open ? "rotate-180 text-white" : "text-[#888888]"
+          }`}
+          aria-hidden="true"
+        />
       </button>
       {open && (
         <>
@@ -116,13 +123,14 @@ export function Dropdown({
             ref={listRef}
             role="listbox"
             aria-label={ariaLabel}
-            className="absolute inset-x-0 top-full z-50 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-[#333333] bg-[#2A2A2A] p-1.5"
+            className="absolute right-0 top-full z-50 mt-1.5 max-h-72 w-full min-w-[220px] overflow-y-auto rounded-[14px] border border-[#2C2C2C] bg-[#141414] p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.95)] space-y-0.5"
           >
             {options.length === 0 && (
-              <p className="px-3 py-2 font-sans text-[13px] text-[#888888]">No options.</p>
+              <p className="px-3.5 py-2.5 font-sans text-[13px] text-[#888888]">No options.</p>
             )}
             {options.map((o, i) => {
               const sel = o.value === value;
+              const isActive = active === i;
               return (
                 <button
                   key={o.value}
@@ -133,19 +141,23 @@ export function Dropdown({
                   aria-selected={sel}
                   onClick={() => pick(o.value)}
                   onMouseEnter={() => setActive(i)}
-                  className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left font-sans text-[13px] transition-colors duration-150 ease-out ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-3.5 py-2.5 text-left font-sans text-[13px] transition-colors duration-150 ease-out ${
                     sel
-                      ? "bg-white font-semibold text-black"
-                      : "text-[#D4D4D4] hover:bg-white/10 hover:text-white"
+                      ? isActive
+                        ? "bg-[#282828] font-semibold text-white"
+                        : "bg-[#222222] font-semibold text-white"
+                      : isActive
+                        ? "bg-[#1C1C1C] text-white"
+                        : "text-[#A8A8A8] hover:bg-[#1C1C1C] hover:text-white"
                   }`}
                 >
                   <span className="min-w-0 flex-1 truncate">{o.label}</span>
                   {o.hint && (
-                    <span className={`tnum shrink-0 text-[11px] ${sel ? "text-black/60" : "text-[#888888]"}`}>
+                    <span className={`tnum shrink-0 text-[11px] ${sel ? "text-white/70" : "text-[#777777]"}`}>
                       {o.hint}
                     </span>
                   )}
-                  {sel && <Check className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                  {sel && <Check className="h-4 w-4 shrink-0 text-white" aria-hidden="true" />}
                 </button>
               );
             })}

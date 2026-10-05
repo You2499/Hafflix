@@ -92,7 +92,7 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
       {/* Header — layered title block, no divider lines (PublishedModal language) */}
       <div className="flex items-center justify-between px-6 py-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E60023]/15 text-[#E60023] ring-1 ring-[#E60023]/30">
+          <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-[#E60023]/15 text-[#E60023] ring-1 ring-[#E60023]/30">
             <KeyRound className="h-5 w-5" />
           </div>
           <div>
@@ -106,7 +106,7 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
           type="button"
           onClick={handleClose}
           aria-label="Close settings"
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-white/5 text-[#A3A3A3] hover:bg-white/10 hover:text-white transition-colors"
+          className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#2C2C2C] bg-[#1A1A1A] text-[#A3A3A3] hover:border-[#383838] hover:bg-[#222222] hover:text-white transition-colors"
         >
           <X className="h-4 w-4" />
         </button>
@@ -114,7 +114,7 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
 
       {/* Profile Card — layered surface, no divider lines (PublishedModal language) */}
       <div className="px-6 pb-1">
-        <div className="flex items-center gap-4 rounded-[16px] bg-[#1C1C1C] p-4">
+        <div className="flex items-center gap-4 rounded-[12px] border border-[#242424] bg-[#161616] p-4">
           <div
             className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-bold"
             style={{ background: "linear-gradient(135deg, #E60023, #990017)" }}
@@ -130,7 +130,7 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
               <Link
                 href="/admin"
                 onClick={onClose}
-                className="flex items-center gap-1.5 rounded-lg border border-[#2E2E2E] bg-[#1A1A1A] px-3 py-1.5 text-xs font-medium text-[#A3A3A3] transition-all outline-none hover:border-[#E60023]/40 hover:bg-[#E60023]/10 hover:text-white"
+                className="flex items-center gap-1.5 rounded-[6px] border border-[#2E2E2E] bg-[#1A1A1A] px-3 py-1.5 text-xs font-medium text-[#A3A3A3] transition-all outline-none hover:border-[#E60023]/40 hover:bg-[#E60023]/10 hover:text-white"
               >
                 <Shield className="h-3.5 w-3.5 text-[#E60023]" />
                 Admin
@@ -148,14 +148,14 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
         </h3>
 
         {success && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-[#10B981]/30 bg-[#10B981]/10 p-3 text-xs text-[#34D399]">
+          <div className="flex items-center gap-2.5 rounded-[8px] border border-[#10B981]/30 bg-[#10B981]/10 p-3 text-xs text-[#34D399]">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>Your password has been changed securely.</span>
           </div>
         )}
 
         {error && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-[#E60023]/30 bg-[#E60023]/10 p-3 text-xs text-[#FF4D6D]">
+          <div className="flex items-center gap-2.5 rounded-[8px] border border-[#E60023]/30 bg-[#E60023]/10 p-3 text-xs text-[#FF4D6D]">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -195,7 +195,7 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-[#E60023] py-2.5 text-xs font-semibold text-white shadow-lg transition-all duration-150 hover:bg-[#CC001F] active:bg-[#B3001B] disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full rounded-[8px] bg-[#E60023] py-2.5 text-xs font-semibold text-white shadow-lg transition-all duration-150 hover:bg-[#CC001F] active:bg-[#B3001B] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? "Updating Password..." : "Update Password"}
           </button>

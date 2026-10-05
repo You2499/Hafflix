@@ -395,7 +395,7 @@ export function SeekTimeline({
               }}
             />
           </div>
-          <span className="tnum mt-1.5 rounded-full border border-[#333333] bg-[#141414] px-3 py-0.5 font-sans text-[11px] font-medium text-white shadow-md">
+          <span className="tnum mt-1.5 rounded-[6px] border border-[#333333] bg-[#141414] px-3 py-0.5 font-sans text-[11px] font-medium text-white shadow-md">
             {formatTime(hoverTime)}
           </span>
         </div>

@@ -228,7 +228,7 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
   const stagePct = memoryRef.current.stagePct;
 
   return (
-    <div className="card-architectural p-5 space-y-4">
+    <div className="rounded-[14px] border border-[#222222] bg-[#141414] p-5 space-y-4 font-sans">
       <div className="flex items-center justify-between">
         <div>
           <span className="font-sans tnum text-[11px] font-semibold uppercase tracking-[0.08em] text-text-tertiary">
@@ -269,7 +269,7 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
                   return (
                     <div
                       key={rung.index}
-                      className={`relative overflow-hidden card-architectural flex items-center justify-between p-3 transition-colors duration-150 ease-out ${
+                      className={`relative overflow-hidden rounded-[8px] border flex items-center justify-between p-3 transition-colors duration-150 ease-out ${
                         isCurrent
                           ? "border-white bg-white/5"
                           : "border-[#222222] bg-[#181818]"
@@ -311,7 +311,7 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
                           </div>
                         ) : isCurrent ? (
                           <div className="text-right font-sans tnum text-xs tabular-nums">
-                            <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            <span className="rounded-[4px] bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
                               {formatPercent(clamped, 1)}
                             </span>
                           </div>

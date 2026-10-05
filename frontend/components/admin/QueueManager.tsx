@@ -32,7 +32,7 @@ function StatusPill({ status }: { status: string }) {
   };
   const cls = map[status] ?? "bg-[#222222] text-[#888888]";
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-sans text-[11px] font-semibold uppercase ${cls}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 font-sans text-[11px] font-semibold uppercase ${cls}`}>
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {status === "QUEUED" ? "Queued" : status === "RUNNING" ? "Running" : status === "COMPLETED" ? "Done" : status === "FAILED" ? "Failed" : status === "CANCELLED" ? "Cancelled" : status}
     </span>
@@ -63,7 +63,7 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
           <button
             type="button"
             onClick={onClearCompleted}
-            className="sr-focusable flex h-9 items-center gap-1.5 rounded-md border border-[#333333] bg-[#181818] px-3 font-sans text-[13px] font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
+            className="sr-focusable flex h-9 items-center gap-1.5 rounded-[8px] border border-[#333333] bg-[#181818] px-3 font-sans text-[13px] font-medium text-[#A8A8A8] transition-colors duration-150 ease-out hover:text-white"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Clear done</span>
@@ -74,11 +74,11 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
       {isLoading ? (
         <SkeletonTable rows={6} label="Loading queue" />
       ) : jobs.length === 0 ? (
-        <div className="rounded-xl border border-[#222222] bg-[#181818] p-12 text-center font-sans text-sm text-[#888888]">
+        <div className="rounded-[14px] border border-[#222222] bg-[#181818] p-12 text-center font-sans text-sm text-[#888888]">
           No jobs in queue.
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[#222222] bg-[#181818]">
+        <div className="overflow-x-auto rounded-[14px] border border-[#222222] bg-[#181818]">
           <table className="w-full min-w-[860px] text-left font-sans text-[13px]">
             <thead>
               <tr className="h-9 border-b border-[#222222] font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
@@ -106,8 +106,8 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
                       <span className="font-sans text-[13px] font-medium text-white">
                         {job.title}
                       </span>
-                      <p className="tnum font-sans text-[10px] text-[#888888]">
-                        {job.id.slice(0, 8)}…
+                      <p className="tnum font-sans text-[11px] text-[#888888] font-mono select-all">
+                        <span className="font-sans font-medium text-[#666666]">Job ID: </span>{job.id}
                       </p>
                     </td>
 
@@ -121,7 +121,7 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
 
                     <td className="px-4">
                       <div className="flex items-center gap-2">
-                        <div className="h-1.5 w-20 overflow-hidden rounded bg-[#222222]">
+                        <div className="h-1.5 w-20 overflow-hidden rounded-[4px] bg-[#222222]">
                           <div
                             className={`h-full origin-left ${
                               isFailed
@@ -149,7 +149,7 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => (onResumeJob ? onResumeJob(job.id) : onRetryJob(job.id))}
-                            className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A]"
+                            className="sr-focusable flex h-8 items-center gap-1 rounded-[8px] border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A]"
                           >
                             <Play className="h-3 w-3" />
                             <span>Resume</span>
@@ -160,7 +160,7 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => onCancelJob(job.id)}
-                            className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#FF4D4D]/40 px-2.5 font-sans text-xs font-medium text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10"
+                            className="sr-focusable flex h-8 items-center gap-1 rounded-[8px] border border-[#FF4D4D]/40 px-2.5 font-sans text-xs font-medium text-[#FF5C5C] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10"
                           >
                             <StopCircle className="h-3 w-3" />
                             <span>Cancel</span>
@@ -171,7 +171,7 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => (onResumeJob ? onResumeJob(job.id) : onRetryJob(job.id))}
-                            className="sr-focusable flex h-8 items-center gap-1 rounded-md border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A]"
+                            className="sr-focusable flex h-8 items-center gap-1 rounded-[8px] border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs font-medium text-white transition-colors duration-150 ease-out hover:bg-[#2A2A2A]"
                           >
                             <RotateCcw className="h-3 w-3" />
                             <span>Retry</span>
@@ -181,7 +181,7 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
                         {isDone && job.playable && (
                           <a
                             href={`/watch/${job.assetId}`}
-                            className="sr-focusable flex h-8 items-center gap-1 rounded-md bg-white px-2.5 font-sans text-xs font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8]"
+                            className="sr-focusable flex h-8 items-center gap-1 rounded-[8px] bg-white px-2.5 font-sans text-xs font-semibold text-black transition-colors duration-150 ease-out hover:bg-[#E8E8E8]"
                           >
                             <Play className="h-3 w-3 fill-black" />
                             <span>Play</span>

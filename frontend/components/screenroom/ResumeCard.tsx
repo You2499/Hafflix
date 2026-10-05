@@ -84,7 +84,13 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
 
         {(!asset.posterUrl || (ready && posterFailed)) && (
           <div className="flex h-full w-full items-center justify-center p-3 text-center bg-[#141414]" aria-hidden="true">
-            <Film className="h-8 w-8 text-[#333333]" strokeWidth={1.25} />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/hafflix-logo.png"
+              alt=""
+              draggable={false}
+              className="max-h-7 max-w-full object-contain opacity-75"
+            />
           </div>
         )}
 
@@ -127,7 +133,7 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
 
         {/* Layer 4: Remaining Duration Badge (Bottom-Right) */}
         <div className="absolute right-2.5 bottom-2.5 z-20 pointer-events-none">
-          <span className="rounded-full bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-medium text-white/90 backdrop-blur-sm ring-1 ring-inset ring-white/10 tnum">
+          <span className="rounded-[6px] bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-medium text-white/90 backdrop-blur-sm ring-1 ring-inset ring-white/10 tnum">
             {remaining}
           </span>
         </div>

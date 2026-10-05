@@ -26,7 +26,7 @@ export function ModalClose({ label, onClose }: { label: string; onClose: () => v
       type="button"
       onClick={onClose}
       aria-label={label}
-      className="sr-focusable absolute right-4 top-4 z-30 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white transition-colors duration-150 ease-out hover:bg-white hover:text-black"
+      className="sr-focusable absolute right-4 top-4 z-30 flex h-8 w-8 items-center justify-center rounded-[8px] border border-white/10 bg-black/60 text-white transition-colors duration-150 ease-out hover:bg-white hover:text-black"
     >
       <X className="h-3.5 w-3.5" aria-hidden="true" />
     </button>

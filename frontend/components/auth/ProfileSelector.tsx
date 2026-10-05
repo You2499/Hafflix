@@ -27,6 +27,45 @@ const EASE: [number, number, number, number] = [0, 0, 0.2, 1];
 const STAGGER_STEP = 0.07;
 const STAGGER_BASE_DELAY = 0.1;
 
+// Signature colorful streaming avatar skeletons matching ProfileAvatar palette
+const SKELETON_PROFILES = [
+  {
+    gradient: "linear-gradient(135deg, rgba(229, 9, 20, 0.45) 0%, rgba(184, 0, 9, 0.18) 100%)",
+    border: "border-[#E50914]/40",
+    shadow: "shadow-[0_8px_24px_rgba(229,9,20,0.20)]",
+    iconColor: "text-red-400/40",
+    nameWidth: "w-16",
+  },
+  {
+    gradient: "linear-gradient(135deg, rgba(0, 200, 130, 0.45) 0%, rgba(0, 122, 77, 0.18) 100%)",
+    border: "border-[#00C882]/40",
+    shadow: "shadow-[0_8px_24px_rgba(0,200,130,0.20)]",
+    iconColor: "text-emerald-400/40",
+    nameWidth: "w-20",
+  },
+  {
+    gradient: "linear-gradient(135deg, rgba(59, 130, 246, 0.45) 0%, rgba(29, 78, 216, 0.18) 100%)",
+    border: "border-[#3B82F6]/40",
+    shadow: "shadow-[0_8px_24px_rgba(59,130,246,0.20)]",
+    iconColor: "text-blue-400/40",
+    nameWidth: "w-14",
+  },
+  {
+    gradient: "linear-gradient(135deg, rgba(245, 158, 11, 0.45) 0%, rgba(217, 119, 6, 0.18) 100%)",
+    border: "border-[#F59E0B]/40",
+    shadow: "shadow-[0_8px_24px_rgba(245,158,11,0.20)]",
+    iconColor: "text-amber-400/40",
+    nameWidth: "w-18",
+  },
+  {
+    gradient: "linear-gradient(135deg, rgba(139, 92, 246, 0.45) 0%, rgba(109, 40, 217, 0.18) 100%)",
+    border: "border-[#8B5CF6]/40",
+    shadow: "shadow-[0_8px_24px_rgba(139,92,246,0.20)]",
+    iconColor: "text-purple-400/40",
+    nameWidth: "w-16",
+  },
+];
+
 export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorProps) {
   const users = useQuery(api.users.list);
   const loginMutation = useMutation(api.users.login);
@@ -163,116 +202,132 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
       </motion.div>
 
       <div className="w-full max-w-5xl px-6 flex flex-col items-center">
-        {/* Profile grid / password view: while Convex resolves users, hold a calm
-            skeleton placeholder without rendering a separate full-screen veil. */}
-        <AnimatePresence mode="wait">
-          {users === undefined ? (
+        <AnimatePresence mode="wait" initial={false}>
+          {!selectedUser ? (
+            /* Profile Selection View */
             <motion.div
-              key="grid-loading"
+              key="profile-selection"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0, transition: { duration: 0.16, ease: EASE } }}
-              transition={{ duration: 0.2, ease: EASE }}
+              exit={{ opacity: 0, transition: { duration: 0.18, ease: EASE } }}
+              transition={{ duration: 0.25, ease: EASE }}
               className="flex flex-col items-center w-full"
             >
-              <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight text-white mb-6 sm:mb-8">
+              {/* Rock-solid pure white heading: anchored at fixed vertical coordinates with zero layout shift */}
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight text-white mb-6 sm:mb-8 select-none drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)]">
                 Who&apos;s watching?
               </h1>
-              <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2 md:gap-2 lg:gap-4">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="flex flex-col items-center gap-2.5 rounded-2xl px-2.5 py-3 lg:px-4 lg:py-4">
-                    <div className="w-24 h-24 sm:w-28 sm:h-28 md:w-28 md:h-28 lg:w-32 lg:h-32 rounded-md bg-[#181818] border border-[#262626]" />
-                    <div className="h-4 w-16 rounded bg-[#222222] mt-1" />
-                  </div>
-                ))}
-              </div>
-            </motion.div>
-          ) : (
-            <AnimatePresence mode="popLayout" key="views">
-              {!selectedUser ? (
-              /* Profile Selection Grid */
-            <motion.div
-              key="grid"
-              initial={
-                gridAnimated.current ? { opacity: 0, y: -14 } : { opacity: 0 }
-              }
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8, transition: { duration: 0.16, ease: EASE } }}
-              transition={{ duration: 0.25, ease: EASE }}
-              onAnimationComplete={() => {
-                gridAnimated.current = true;
-              }}
-              className="flex flex-col items-center w-full"
-            >
-              <motion.h1
-                initial={
-                  gridAnimated.current ? { opacity: 0, y: -14 } : { opacity: 0, y: 12 }
-                }
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, ease: EASE, delay: gridAnimated.current ? 0.04 : 0.05 }}
-                className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight text-white mb-6 sm:mb-8"
-              >
-                Who&apos;s watching?
-              </motion.h1>
 
-              {activeUsers.length === 0 ? (
-                <motion.div
-                  initial={
-                    gridAnimated.current ? { opacity: 0, y: -14 } : { opacity: 0, y: 12 }
-                  }
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.3, ease: EASE, delay: gridAnimated.current ? 0.04 : 0.12 }}
-                  className="text-center text-[#8E8E8E] flex flex-col items-center gap-3 py-8"
-                >
-                  <p className="text-lg font-medium text-white">No profiles available</p>
-                  <p className="text-sm max-w-sm text-[#A3A3A3]">
-                    Ask an administrator to create your account, or open the Admin Console to set up users.
-                  </p>
-                  <Link
-                    href="/admin?tab=users"
-                    className="mt-3 inline-flex items-center gap-2 rounded-md bg-[#E60023] px-5 py-2.5 text-xs font-semibold text-white shadow-lg transition-all duration-150 outline-none hover:bg-[#CC001F] focus-visible:bg-[#CC001F]"
-                  >
-                    Create Profiles in Admin Console
-                  </Link>
-                </motion.div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2 md:gap-2 lg:gap-4">
-                  {activeUsers.map((user, index) => (
-                    <motion.button
-                      key={user._id}
-                      type="button"
-                      initial={gridAnimated.current ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: 0.35,
-                        ease: EASE,
-                        delay: gridAnimated.current ? 0 : STAGGER_BASE_DELAY + index * STAGGER_STEP,
-                      }}
-                      data-hover-lift="true"
-                      onClick={() => {
-                        gridAnimated.current = true;
-                        setSelectedUser(user);
-                        setPassword("");
-                        setError("");
-                      }}
-                      className="group flex flex-col items-center gap-2.5 rounded-2xl px-2.5 py-3 lg:px-4 lg:py-4 transition-colors duration-200 ease-out hover:bg-white/[0.06] outline-none"
+              {/* Dynamic Profiles Content: Grid stacking guarantees zero height collapse during crossfade */}
+              <div className="grid grid-cols-1 grid-rows-1 place-items-center w-full min-h-[170px] sm:min-h-[190px] md:min-h-[190px] lg:min-h-[215px]">
+                <AnimatePresence>
+                  {users === undefined ? (
+                    /* Redesigned Colorful Streaming Avatar Skeletons */
+                    <motion.div
+                      key="profiles-skeleton"
+                      initial={{ opacity: 1 }}
+                      exit={{ opacity: 0, transition: { duration: 0.2, ease: EASE } }}
+                      className="col-start-1 row-start-1 flex flex-wrap items-center justify-center gap-1 sm:gap-2 md:gap-2 lg:gap-4 w-full"
                     >
-                      <ProfileAvatar
-                        name={user.username}
-                        size="lg"
-                      />
-                      <span className="font-sans text-sm md:text-base text-[#A3A3A3] group-hover:text-white transition-colors duration-200 capitalize font-medium text-center truncate max-w-[110px] sm:max-w-[130px]">
-                        {user.username}
-                      </span>
-                    </motion.button>
-                  ))}
-                </div>
-              )}
+                      {SKELETON_PROFILES.map((prof, idx) => (
+                        <div
+                          key={idx}
+                          className="flex flex-col items-center gap-2.5 rounded-[12px] px-2.5 py-3 lg:px-4 lg:py-4 select-none"
+                        >
+                          <div
+                            className={`relative aspect-square shrink-0 overflow-hidden flex items-center justify-center rounded-md w-24 h-24 sm:w-28 sm:h-28 md:w-28 md:h-28 lg:w-32 lg:h-32 border ${prof.border} ${prof.shadow} animate-pulse`}
+                            style={{ background: prof.gradient }}
+                          >
+                            {/* Inner avatar silhouette */}
+                            <svg
+                              className={`h-11 w-11 sm:h-12 sm:w-12 md:h-14 md:w-14 ${prof.iconColor}`}
+                              fill="currentColor"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                            >
+                              <path
+                                fillRule="evenodd"
+                                d="M12 4a4 4 0 100 8 4 4 0 000-8zm-6.17 14c.48-2.83 2.94-5 5.92-5s5.44 2.17 5.92 5H5.83z"
+                                clipRule="evenodd"
+                              />
+                            </svg>
+                          </div>
+                          {/* Name container matching live profile typography dimensions */}
+                          <div className="flex h-5 md:h-6 items-center justify-center">
+                            <div className={`h-4 rounded-[4px] bg-[#222222] animate-pulse ${prof.nameWidth}`} />
+                          </div>
+                        </div>
+                      ))}
+                    </motion.div>
+                  ) : activeUsers.length === 0 ? (
+                    /* Empty State */
+                    <motion.div
+                      key="no-profiles"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0, transition: { duration: 0.15, ease: EASE } }}
+                      transition={{ duration: 0.25, ease: EASE }}
+                      className="col-start-1 row-start-1 text-center text-[#8E8E8E] flex flex-col items-center gap-3 py-8"
+                    >
+                      <p className="text-lg font-medium text-white">No profiles available</p>
+                      <p className="text-sm max-w-sm text-[#A3A3A3]">
+                        Ask an administrator to create your account, or open the Admin Console to set up users.
+                      </p>
+                      <Link
+                        href="/admin?tab=users"
+                        className="mt-3 inline-flex items-center gap-2 rounded-[8px] bg-[#E60023] px-5 py-2.5 text-xs font-semibold text-white shadow-lg transition-all duration-150 outline-none hover:bg-[#CC001F] focus-visible:bg-[#CC001F]"
+                      >
+                        Create Profiles in Admin Console
+                      </Link>
+                    </motion.div>
+                  ) : (
+                    /* Live Profile Buttons */
+                    <motion.div
+                      key="active-profiles"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0, transition: { duration: 0.15, ease: EASE } }}
+                      transition={{ duration: 0.25, ease: EASE }}
+                      className="col-start-1 row-start-1 flex flex-wrap items-center justify-center gap-1 sm:gap-2 md:gap-2 lg:gap-4 w-full"
+                    >
+                      {activeUsers.map((user, index) => (
+                        <motion.button
+                          key={user._id}
+                          type="button"
+                          initial={gridAnimated.current ? { opacity: 1 } : { opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{
+                            duration: 0.25,
+                            ease: EASE,
+                            delay: gridAnimated.current ? 0 : STAGGER_BASE_DELAY + index * STAGGER_STEP,
+                          }}
+                          data-hover-lift="true"
+                          onClick={() => {
+                            gridAnimated.current = true;
+                            setSelectedUser(user);
+                            setPassword("");
+                            setError("");
+                          }}
+                          className="group flex flex-col items-center gap-2.5 rounded-[12px] px-2.5 py-3 lg:px-4 lg:py-4 transition-colors duration-200 ease-out hover:bg-white/[0.06] outline-none"
+                        >
+                          <ProfileAvatar
+                            name={user.username}
+                            size="lg"
+                          />
+                          <span className="font-sans text-sm md:text-base text-[#A3A3A3] group-hover:text-white transition-colors duration-200 capitalize font-medium text-center truncate max-w-[110px] sm:max-w-[130px] leading-5 md:leading-6">
+                            {user.username}
+                          </span>
+                        </motion.button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </motion.div>
           ) : (
             /* Password Authentication Modal/Card */
             <motion.div
-              key="password"
+              key="password-view"
               initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 10, transition: { duration: 0.16, ease: EASE } }}
@@ -314,7 +369,7 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0 }}
                       transition={{ duration: 0.2, ease: EASE }}
-                      className="text-[#FF4D6D] text-xs text-center font-medium bg-[#E60023]/10 py-2.5 px-3 rounded-lg border border-[#E60023]/25"
+                      className="text-[#FF4D6D] text-xs text-center font-medium bg-[#E60023]/10 py-2.5 px-3 rounded-[8px] border border-[#E60023]/25"
                     >
                       {error}
                     </motion.div>
@@ -324,7 +379,7 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
                 <button
                   type="submit"
                   disabled={isLoggingIn || isWarming}
-                  className="w-full bg-[#E60023] hover:bg-[#CC001F] active:bg-[#B3001B] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-3 px-6 rounded-md text-sm transition-colors duration-150 flex items-center justify-center h-11 outline-none focus-visible:bg-[#CC001F]"
+                  className="w-full bg-[#E60023] hover:bg-[#CC001F] active:bg-[#B3001B] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-3 px-6 rounded-[8px] text-sm transition-colors duration-150 flex items-center justify-center h-11 outline-none focus-visible:bg-[#CC001F]"
                 >
                   {isLoggingIn ? "Signing In…" : "Sign In"}
                 </button>
@@ -340,8 +395,6 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
               </form>
             </motion.div>
           )}
-          </AnimatePresence>
-        )}
         </AnimatePresence>
       </div>
     </motion.main>

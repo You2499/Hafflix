@@ -97,7 +97,7 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
 
           {/* Layer 4: ETA Badge (Bottom-Right) */}
           <div className="absolute right-2.5 bottom-2.5 z-20">
-            <span className="rounded-full bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-medium text-[#D4D4D4] backdrop-blur-sm ring-1 ring-inset ring-white/10 tnum">
+            <span className="rounded-[6px] bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-medium text-[#D4D4D4] backdrop-blur-sm ring-1 ring-inset ring-white/10 tnum">
               {eta}
             </span>
           </div>
@@ -145,7 +145,7 @@ export function UnavailableTile({ title, onOpen }: UnavailableTileProps) {
           </div>
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/55" />
           <div className="absolute left-2.5 top-2.5 z-20">
-            <span className="inline-flex items-center rounded-full bg-[#2A1616] px-2.5 py-0.5 font-sans text-caption-md font-bold uppercase tracking-wider text-[#FF5C5C] ring-1 ring-inset ring-[#FF5C5C]/20">
+            <span className="inline-flex items-center rounded-[6px] bg-[#2A1616] px-2.5 py-0.5 font-sans text-caption-md font-bold uppercase tracking-wider text-[#FF5C5C] ring-1 ring-inset ring-[#FF5C5C]/20">
               Failed
             </span>
           </div>

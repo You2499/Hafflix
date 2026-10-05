@@ -4,6 +4,7 @@ import React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
 import { useGlobalTelemetry } from "@/hooks/useGlobalTelemetry";
 import { getStageTitle } from "@/lib/stage-descriptors";
 import { formatDuration } from "@/lib/formatters";
@@ -61,7 +62,7 @@ export function AdminTopBar() {
                   key={t.id}
                   href={t.href}
                   aria-current={active ? "page" : undefined}
-                  className={`rounded-full px-3.5 py-1.5 font-sans text-xs transition-colors duration-150 ${
+                  className={`rounded-[8px] px-3.5 py-1.5 font-sans text-xs transition-colors duration-150 ${
                     active
                       ? "bg-white/10 font-semibold text-white"
                       : "font-medium text-[#A3A3A3] hover:bg-white/[0.06] hover:text-white"
@@ -78,11 +79,11 @@ export function AdminTopBar() {
           {activeJob ? (
             <Link
               href={`/admin?tab=processing&jobId=${activeJob.id}`}
-              className="sr-focusable relative flex h-9 items-center gap-2.5 overflow-hidden rounded-md border border-[#333333] bg-[#181818] px-3 transition-colors duration-150 ease-out hover:border-[#333333] hover:bg-[#222222]"
+              className="sr-focusable relative flex h-9 items-center gap-2.5 overflow-hidden rounded-[8px] border border-[#333333] bg-[#181818] px-3.5 transition-colors duration-150 ease-out hover:border-[#444444] hover:bg-[#222222]"
               title={`Open job in admin`}
             >
               <span className="h-2 w-2 shrink-0 rounded-full bg-[#E50914]" />
-              <span className="max-w-[140px] truncate font-sans text-xs font-medium text-white sm:max-w-[180px]">
+              <span className="max-w-[120px] truncate font-sans text-xs font-medium text-white sm:max-w-[160px]">
                 {activeJob.title}
               </span>
               <span className="tnum font-sans text-[11px] font-semibold text-white">
@@ -100,11 +101,20 @@ export function AdminTopBar() {
               />
             </Link>
           ) : (
-            <div className="tnum hidden h-9 items-center gap-1.5 rounded-md border border-[#222222] bg-[#181818] px-2.5 font-sans text-[11px] text-[#888888] lg:flex">
+            <div className="tnum hidden h-9 items-center gap-1.5 rounded-[8px] border border-[#222222] bg-[#181818] px-3 font-sans text-[11px] text-[#888888] lg:flex">
               <span className="h-1.5 w-1.5 rounded-full bg-[#888888]" />
               <span>Idle</span>
             </div>
           )}
+
+          <Link
+            href="/"
+            aria-label="Back to frontend"
+            className="group flex h-9 items-center gap-1.5 rounded-[8px] border border-[#333333] bg-[#1A1A1A] px-3.5 font-sans text-xs font-semibold text-white transition-all duration-150 ease-out hover:border-[#555555] hover:bg-[#262626] hover:text-white shrink-0"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 text-[#A8A8A8] transition-transform duration-150 group-hover:-translate-x-0.5" />
+            <span>BACK</span>
+          </Link>
         </div>
       </div>
       <nav className="flex items-center gap-1 overflow-x-auto px-6 md:hidden" aria-label="Admin sections mobile">

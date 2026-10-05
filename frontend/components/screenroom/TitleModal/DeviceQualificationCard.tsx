@@ -101,7 +101,7 @@ export function DeviceQualificationCard({ asset }: DeviceQualificationCardProps)
         {items.map((item) => (
           <span
             key={item.label}
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-sans text-[11px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 font-sans text-[11px] font-medium transition-colors ${
               item.available
                 ? "bg-[#1C1C1C] text-[#D4D4D4] border border-white/10"
                 : "bg-[#161616] text-[#666666] border border-white/[0.04]"
@@ -123,7 +123,7 @@ export function DeviceQualificationCard({ asset }: DeviceQualificationCardProps)
           onClick={() => setShowPopover(!showPopover)}
           aria-label="Playback technical qualification details"
           aria-expanded={showPopover}
-          className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#1C1C1C] text-[#8E8E8E] hover:text-white hover:bg-[#282828] border border-white/10 transition-colors"
+          className="inline-flex h-5 w-5 items-center justify-center rounded-[6px] bg-[#1C1C1C] text-[#8E8E8E] hover:text-white hover:bg-[#282828] border border-white/10 transition-colors"
         >
           <Info className="h-3 w-3" aria-hidden="true" />
         </button>
@@ -134,7 +134,7 @@ export function DeviceQualificationCard({ asset }: DeviceQualificationCardProps)
         <div
           role="dialog"
           aria-label="Playback capabilities"
-          className="absolute left-0 bottom-full mb-2 z-50 w-72 sm:w-80 rounded-[16px] border border-[#2E2E2E] bg-[#181818] p-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.9)] backdrop-blur-md"
+          className="absolute left-0 bottom-full mb-2 z-50 w-72 sm:w-80 rounded-[14px] border border-[#2C2C2C] bg-[#141414] p-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.95)]"
         >
           <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/[0.08]">
             <p className="font-sans text-[11px] font-semibold uppercase tracking-wider text-[#8E8E8E]">

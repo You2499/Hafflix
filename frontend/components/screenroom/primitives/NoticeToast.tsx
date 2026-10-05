@@ -15,7 +15,7 @@ export function NoticeToast({ message, action, onDismiss }: NoticeToastProps) {
     <div className="fixed bottom-6 left-1/2 z-[80] -translate-x-1/2">
       <div
         role="status"
-        className="flex items-center gap-3 rounded-md border border-[#333333] bg-[#222222] px-4 py-2.5"
+        className="flex items-center gap-3 rounded-[8px] border border-[#2C2C2C] bg-[#141414] px-4 py-2.5 shadow-2xl"
       >
         <span className="whitespace-nowrap text-body-md text-white">{message}</span>
         {action && (
