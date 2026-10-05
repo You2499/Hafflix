@@ -43,6 +43,7 @@ function Section({ t, children }: { t: string; children: React.ReactNode }) {
 
 export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNerdsProps) {
   const [, setTick] = useState(0);
+  const [copied, setCopied] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const update = useCallback(() => setTick((t) => t + 1), []);
@@ -138,11 +139,10 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
     return `${h}:${String(m).padStart(2, "0")}:${sec}`;
   };
 
-  const [copied, setCopied] = useState(false);
   const recentBw = getRecentBandwidth();
   const segDur = snap?.segmentDuration || 6;
 
-  const copyDiagnostics = useCallback(() => {
+  const copyDiagnostics = () => {
     const report = getCapabilityReport(video);
     const cap = report?.capability ?? null;
     const curRecentBw = getRecentBandwidth();
@@ -216,7 +216,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
         }
       });
     }
-  }, [video, snap, width, height, bitrate, measured, levels, activeIdx, nextIdx, fwd, back, bufSize, decoded, dropped, dropPct, hdr, modeLabel]);
+  };
 
   return (
     <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[330px] overflow-y-auto custom-dark-scrollbar rounded-[14px] border border-[#2C2C2C] bg-[#141414] px-3.5 py-3 shadow-[0_20px_50px_rgba(0,0,0,0.95)]">
