@@ -148,8 +148,8 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
               <div className="h-4 w-[65%] rounded bg-[#181818] animate-pulse" />
             </div>
             <div className="flex items-center gap-3 pt-3">
-              <div className="h-11 w-32 rounded-[16px] bg-[#222222] animate-pulse" />
-              <div className="h-9 w-28 rounded-[16px] bg-[#181818] animate-pulse" />
+              <div className="h-11 sm:h-12 w-32 rounded-[16px] bg-[#222222] animate-pulse" />
+              <div className="h-11 sm:h-12 w-28 rounded-[16px] bg-[#181818] animate-pulse" />
             </div>
           </div>
         </div>

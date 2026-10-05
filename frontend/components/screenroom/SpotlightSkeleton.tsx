@@ -45,8 +45,8 @@ export function SpotlightSkeleton() {
 
           {/* Action buttons cluster placeholder */}
           <div className="flex items-center gap-3 pt-3">
-            <Skel className="h-11 w-32 rounded-[16px] bg-[#222222]" />
-            <Skel className="h-9 w-28 rounded-[16px] bg-[#181818]" />
+            <Skel className="h-11 sm:h-12 w-32 rounded-[16px] bg-[#222222]" />
+            <Skel className="h-11 sm:h-12 w-28 rounded-[16px] bg-[#181818]" />
           </div>
         </div>
       </div>

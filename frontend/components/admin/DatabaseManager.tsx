@@ -227,11 +227,6 @@ function TitleCard({
                 {asset.title}
               </h4>
               <StatusPill status={asset.state} />
-              {asset.primary_aspect_ratio && (
-                <span className="rounded bg-[#222222] px-2 py-0.5 font-sans text-[10px] font-medium text-[#A8A8A8]">
-                  {asset.primary_aspect_ratio}
-                </span>
-              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#888888]">
@@ -1067,13 +1062,13 @@ export function DatabaseManager({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Status Filter Chips */}
-            <div className="flex items-center rounded-md border border-[#2A2A2A] bg-[#111111] p-0.5 text-xs">
+            <div className="flex h-10 items-center rounded-md border border-[#333333] bg-[#000000] p-1 text-xs">
               {(["ALL", "READY", "PROCESSING"] as const).map((filter) => (
                 <button
                   key={filter}
                   type="button"
                   onClick={() => setStatusFilter(filter)}
-                  className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                  className={`flex h-full items-center rounded px-3 font-sans text-xs font-medium transition-colors ${
                     statusFilter === filter
                       ? "bg-[#252525] text-white"
                       : "text-[#888888] hover:text-[#CCCCCC]"
