@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { Film, Upload, Check, AlertCircle, Sparkles, Image as ImageIcon, Link2, RefreshCw, X, Clapperboard } from "lucide-react";
 import { TitleTreatmentStudio } from "./TitleTreatmentStudio";
 import { TmdbCurrentPanel } from "./TmdbCurrentPanel";
 import { TmdbWizard } from "./TmdbWizard";
 import { Dropdown } from "@/components/primitives/Dropdown";
 import { formatDuration } from "@/lib/formatters";
+import { treatmentOverlayStyle, type TreatmentPlacement } from "@/lib/treatment";
 
 interface AssetItem {
   id: string;
@@ -17,10 +18,19 @@ interface AssetItem {
   releaseYear: number | null;
   synopsis: string | null;
   quality?: {
-    resolution?: string;
-    dolbyVision?: boolean;
-    hdr?: string;
-    audioLabel?: string;
+    resolution?: string | null;
+    dolbyVision?: boolean | null;
+    dolby_vision?: boolean | null;
+    hdr?: string | null;
+    audioLabel?: string | null;
+    audio_label?: string | null;
+    audioChannels?: number | null;
+    audio_channels?: number | null;
+    primary_width?: number | null;
+    primary_height?: number | null;
+    tier_key?: string | null;
+    fps?: number | null;
+    languages?: string[];
   };
 }
 
@@ -115,6 +125,84 @@ export function MetadataManager() {
       }
     }
   }, [selectedAsset, previewImage, refreshTick]);
+
+  // Title Treatment state for live preview overlay
+  const [treatment, setTreatment] = useState<{
+    url: string | null;
+    display?: TreatmentPlacement | null;
+  } | null>(null);
+
+  const loadTreatment = useCallback(async (assetId: string) => {
+    try {
+      const res = await fetch(`/api/v3/assets/${assetId}/title-treatment`, { cache: "no-store" });
+      if (!res.ok) {
+        setTreatment(null);
+        return;
+      }
+      const data = (await res.json()) as {
+        url: string | null;
+        params?: { display?: TreatmentPlacement | null } | null;
+      };
+      if (data?.url) {
+        setTreatment({
+          url: data.url,
+          display: data.params?.display ?? null,
+        });
+      } else {
+        setTreatment(null);
+      }
+    } catch {
+      setTreatment(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedAssetId) {
+      void loadTreatment(selectedAssetId);
+    } else {
+      setTreatment(null);
+    }
+  }, [selectedAssetId, loadTreatment, refreshTick]);
+
+  // Dynamic card quality badges derived authentically from asset specs
+  const cardBadges = useMemo(() => {
+    if (!selectedAsset) return [];
+    const q = selectedAsset.quality;
+    const badges: string[] = [];
+    if (!q) return badges;
+
+    // Resolution
+    const width = q.primary_width ?? 0;
+    const height = q.primary_height ?? 0;
+    const res = (q.resolution || "").toLowerCase();
+
+    if (res.includes("2160") || res.includes("4k") || width >= 3840) {
+      badges.push("4K");
+    } else if (res.includes("1080") || height >= 1080) {
+      badges.push("1080p");
+    } else if (res.includes("720") || height >= 720) {
+      badges.push("720p");
+    }
+
+    // HDR / Dolby Vision
+    if (q.dolbyVision || q.dolby_vision) {
+      badges.push("DV");
+    } else if (q.hdr && q.hdr.toUpperCase().includes("HDR")) {
+      badges.push(q.hdr.toUpperCase());
+    }
+
+    // Audio Channels
+    const channels = q.audioChannels ?? q.audio_channels;
+    if (channels === 6) {
+      badges.push("5.1");
+    } else if (channels === 8) {
+      badges.push("7.1");
+    } else if (channels === 2) {
+      badges.push("STEREO");
+    }
+
+    return badges;
+  }, [selectedAsset]);
 
   // Handle Cover
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -256,23 +344,25 @@ export function MetadataManager() {
               />
             </div>
 
-            {/* Preview Box */}
+            {/* Live Cinema Card Preview Box */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-sans tnum text-[11px] uppercase tracking-[0.08em] text-text-tertiary">
-                  Preview
-                </span>
-                <span className="font-sans tnum text-[10px] text-white">
-                  Borderless · Dynamic Shadow
+                <div className="flex items-center gap-2">
+                  <span className="font-sans tnum text-[11px] uppercase tracking-[0.08em] text-[#888888]">
+                    Card Preview
+                  </span>
+                  <span className="rounded bg-[#1A1A1A] px-1.5 py-0.5 font-sans text-[10px] text-[#A8A8A8]">
+                    16:9 Cinema
+                  </span>
+                </div>
+                <span className="font-sans text-[11px] text-[#777777]">
+                  {treatment?.url ? "✓ Title Logo Active" : "Standard Typography"}
                 </span>
               </div>
 
-              {/* Cover preview — 16:9 rectangle matching the library card */}
-              <div className="flex justify-center rounded-xl bg-[#0F0F0F] p-4">
-                <div
-                  className="relative aspect-video w-full max-w-xl overflow-hidden rounded-xl bg-[#181818]"
-                  
-                >
+              {/* Cover preview — 16:9 Cinema Card matching screenroom catalog */}
+              <div className="flex justify-center rounded-xl bg-[#0C0C0C] p-3.5 border border-[#1F1F1F]">
+                <div className="relative aspect-video w-full max-w-xl overflow-hidden rounded-[16px] bg-[#141414] shadow-2xl ring-1 ring-inset ring-white/[0.06]">
                   {/* Poster Art */}
                   {previewImage ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -282,38 +372,125 @@ export function MetadataManager() {
                       className="h-full w-full object-cover object-center"
                     />
                   ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center text-[#666666] gap-2">
+                    <div className="flex h-full w-full flex-col items-center justify-center text-[#555555] gap-2">
                       <Film className="h-8 w-8 opacity-40" />
-                      <span className="font-sans tnum text-[11px] text-[#888888]">No Cover Art</span>
+                      <span className="font-sans tnum text-[11px] text-[#777777]">No Cover Art</span>
                     </div>
                   )}
 
-                  {/* Top Badges */}
-                  <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between z-10">
-                    <div className="flex items-center gap-1">
-                      <span className="rounded bg-black/60 px-2 py-0.5 font-sans tnum text-[9px] font-bold text-white">
-                        DV
-                      </span>
-                      <span className="rounded bg-black/60 px-2 py-0.5 font-sans tnum text-[9px] font-semibold text-white">
-                        4K
-                      </span>
+                  {/* Dynamic Top Badges & Status */}
+                  <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between z-10 pointer-events-none">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {cardBadges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="rounded bg-black/75 backdrop-blur-md px-1.5 py-0.5 font-sans tnum text-[9px] font-bold tracking-wider text-white border border-white/10 shadow-sm"
+                        >
+                          {badge}
+                        </span>
+                      ))}
                     </div>
+                    {selectedAsset?.state && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-sans text-[9px] font-semibold tracking-wider uppercase backdrop-blur-md ${
+                          selectedAsset.state === "READY"
+                            ? "bg-[#33D17A]/15 text-[#33D17A] border border-[#33D17A]/30"
+                            : selectedAsset.state === "PROCESSING"
+                              ? "bg-[#06B6D4]/15 text-[#06B6D4] border border-[#06B6D4]/30"
+                              : "bg-black/60 text-[#888888] border border-white/10"
+                        }`}
+                      >
+                        {selectedAsset.state}
+                      </span>
+                    )}
                   </div>
 
-                  {/* Bottom Scrim & Typography */}
-                  <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/60" />
-                  <div className="absolute inset-x-0 bottom-0 p-4 z-10 space-y-1">
-                    <h3 className="truncate font-sans text-[15px] font-semibold leading-tight text-white">
-                      {formTitle || selectedAsset?.title || "Untitled"}
-                    </h3>
-                    <div className="flex items-center gap-2 font-sans tnum text-[11px] text-[#A8A8A8] tabular-nums">
-                      <span>{formYear || "—"}</span>
-                      {selectedAsset?.durationSeconds && (
-                        <span>• {formatDuration(selectedAsset.durationSeconds)}</span>
-                      )}
-                      
+                  {/* Scrim strictly restricted to bottom 48% so artwork stays crisp and bright */}
+                  {previewImage && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-black/95 via-black/40 to-transparent"
+                    />
+                  )}
+
+                  {/* Title Treatment Overlay (with scale/position) or Typographic Fallback */}
+                  {treatment?.url ? (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute z-10 origin-bottom"
+                      style={treatmentOverlayStyle(treatment.display, { y: 6, w: 76 })}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={treatment.url}
+                        alt=""
+                        draggable={false}
+                        className="w-full max-h-[48px] sm:max-h-[54px] object-contain object-bottom-left drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]"
+                      />
                     </div>
+                  ) : (
+                    <div className="pointer-events-none absolute bottom-3.5 left-3.5 sm:bottom-4 sm:left-4 z-10 max-w-[85%] drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                      <h3 className="line-clamp-2 font-sans text-sm sm:text-base font-semibold leading-tight text-white">
+                        {formTitle || selectedAsset?.title || "Untitled"}
+                      </h3>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Technical Spec & Card Metadata Strip */}
+              <div className="rounded-lg border border-[#222222] bg-[#0A0A0A] p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2 text-white font-medium">
+                    <span>{formYear || selectedAsset?.releaseYear || "—"}</span>
+                    {selectedAsset?.durationSeconds ? (
+                      <>
+                        <span className="text-[#444444]">•</span>
+                        <span className="text-[#AAAAAA]">{formatDuration(selectedAsset.durationSeconds)}</span>
+                      </>
+                    ) : null}
+                    {selectedAsset?.quality?.fps ? (
+                      <>
+                        <span className="text-[#444444]">•</span>
+                        <span className="text-[#888888]">{selectedAsset.quality.fps.toFixed(0)} fps</span>
+                      </>
+                    ) : null}
                   </div>
+
+                  <div className="flex items-center gap-1 text-[11px]">
+                    {treatment?.url ? (
+                      <span className="inline-flex items-center gap-1 font-medium text-[#33D17A]">
+                        <Check className="h-3 w-3" />
+                        Title Logo Active
+                      </span>
+                    ) : (
+                      <span className="text-[#777777]">Text Typography</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Audio & Video Format Pills */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[#1C1C1C] text-[10px] text-[#888888]">
+                  {selectedAsset?.quality?.primary_width && selectedAsset?.quality?.primary_height ? (
+                    <span className="rounded bg-[#161616] px-1.5 py-0.5 font-mono text-[#AAAAAA]">
+                      {selectedAsset.quality.primary_width}×{selectedAsset.quality.primary_height}
+                    </span>
+                  ) : null}
+                  {selectedAsset?.quality?.audio_channels ? (
+                    <span className="rounded bg-[#161616] px-1.5 py-0.5 font-mono text-[#AAAAAA]">
+                      {selectedAsset.quality.audio_channels === 6 ? "5.1 Surround" : `${selectedAsset.quality.audio_channels}ch`}
+                    </span>
+                  ) : null}
+                  {selectedAsset?.quality?.audio_label ? (
+                    <span className="rounded bg-[#161616] px-1.5 py-0.5 font-mono text-[#AAAAAA]">
+                      {selectedAsset.quality.audio_label}
+                    </span>
+                  ) : null}
+                  {selectedAsset?.quality?.languages && selectedAsset.quality.languages.length > 0 ? (
+                    <span className="rounded bg-[#161616] px-1.5 py-0.5 font-mono text-[#888888]">
+                      {selectedAsset.quality.languages.length} {selectedAsset.quality.languages.length === 1 ? "track" : "tracks"}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -420,7 +597,9 @@ export function MetadataManager() {
                 assetId={selectedAsset.id}
                 assetTitle={selectedAsset.title}
                 posterUrl={previewImage}
-                onSaved={() => undefined}
+                onSaved={() => {
+                  void loadTreatment(selectedAsset.id);
+                }}
               />
             )}
 

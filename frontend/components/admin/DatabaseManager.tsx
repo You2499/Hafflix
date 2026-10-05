@@ -12,7 +12,6 @@ import {
   Layers,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Volume2,
   X,
@@ -31,6 +30,7 @@ import type {
 } from "@/types/v3";
 import { ConfirmationModal } from "@/components/admin/ConfirmationModal";
 import { SkeletonTable } from "@/components/primitives/Skeleton";
+import { Dropdown, type DropdownOption } from "@/components/primitives/Dropdown";
 
 function orphanReasonLabel(reason: string | null | undefined): { title: string; body: string } {
   if (reason === "published_missing") {
@@ -244,14 +244,6 @@ function TitleCard({
               ) : null}
               <span className="terminal text-[10px] text-[#666666]">{asset.id.slice(0, 8)}…</span>
             </div>
-
-            {/* Size Insight Pill */}
-            {asset.size_insight && (
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#333333] bg-[#1A1A1A] px-2.5 py-0.5 text-[11px] text-[#CCCCCC]">
-                <Sparkles className="h-3 w-3 text-[#10B981]" />
-                <span>{asset.size_insight}</span>
-              </div>
-            )}
           </div>
         </div>
 
@@ -535,6 +527,14 @@ function TitleCard({
     </div>
   );
 }
+
+const SORT_OPTIONS: DropdownOption[] = [
+  { value: "size_desc", label: "Largest Storage First" },
+  { value: "size_asc", label: "Smallest Storage First" },
+  { value: "bitrate", label: "Highest 4K Bitrate" },
+  { value: "runtime", label: "Longest Runtime" },
+  { value: "title", label: "Title A–Z" },
+];
 
 export function DatabaseManager({
   onDataChanged,
@@ -1085,17 +1085,14 @@ export function DatabaseManager({
             </div>
 
             {/* Sort Selector */}
-            <select
-              value={sortOption}
-              onChange={(e) => setSortOption(e.target.value as typeof sortOption)}
-              className="rounded-md border border-[#2A2A2A] bg-[#111111] px-2.5 py-1.5 font-sans text-xs text-white outline-none cursor-pointer"
-            >
-              <option value="size_desc">Largest Storage First</option>
-              <option value="size_asc">Smallest Storage First</option>
-              <option value="bitrate">Highest 4K Bitrate</option>
-              <option value="runtime">Longest Runtime</option>
-              <option value="title">Title A–Z</option>
-            </select>
+            <div className="w-52">
+              <Dropdown
+                value={sortOption}
+                options={SORT_OPTIONS}
+                onChange={(val) => setSortOption(val as typeof sortOption)}
+                ariaLabel="Sort titles"
+              />
+            </div>
           </div>
         </div>
 

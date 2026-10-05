@@ -455,28 +455,6 @@ def _channel_label(channels: int | None) -> str:
     return f"{channels or 0}ch"
 
 
-def _generate_size_insight(asset: Asset, video_renditions: list[dict[str, Any]]) -> str:
-    if asset.state != "READY":
-        return "Encoding in progress · Staging source stored"
-    dur_min = (asset.duration_seconds or 0) / 60
-    four_k = next((r for r in video_renditions if r["resolution_label"] == "4K UHD"), None)
-    insights: list[str] = []
-    if dur_min >= 120:
-        insights.append(f"Extended {dur_min:.0f}m runtime")
-    if four_k:
-        mbps = (four_k["bitrate_bps"] or 0) / 1_000_000
-        if mbps >= 18.0:
-            insights.append(f"High-complexity grain ({mbps:.1f} Mbps 4K allocation)")
-        elif mbps <= 6.0:
-            insights.append(f"Efficient encode & low noise ({mbps:.1f} Mbps 4K allocation)")
-        else:
-            insights.append(f"{mbps:.1f} Mbps 4K allocation")
-    aspect = next((r["aspect_ratio"] for r in video_renditions if r.get("aspect_ratio")), None)
-    if aspect and "2.39:1" in aspect:
-        insights.append("Letterboxed raster")
-    return " · ".join(insights) if insights else "Standard encoding"
-
-
 @router.get("/assets")
 def get_database_assets() -> list[dict[str, Any]]:
     """Retrieve full registry of assets with granular on-disk storage breakdown and rendition specs."""
@@ -647,7 +625,6 @@ def get_database_assets() -> list[dict[str, Any]]:
                 if video_renditions_list
                 else "16:9 Widescreen"
             )
-            size_insight = _generate_size_insight(a, video_renditions_list)
 
             # Consolidated storage breakdown
             active_staging_bytes = staging_area_bytes + sum(v["staging_bytes"] for v in v_info)
@@ -672,7 +649,7 @@ def get_database_assets() -> list[dict[str, Any]]:
                 "backdrop_url": a.backdrop_url,
                 "quality_badges": quality_parsed,
                 "primary_aspect_ratio": primary_aspect,
-                "size_insight": size_insight,
+                "size_insight": None,
                 "breakdown": breakdown,
                 "video_renditions": video_renditions_list,
                 "audio_renditions": audio_renditions_list,
