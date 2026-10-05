@@ -99,6 +99,8 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
     active: v.boolean(),
+    lastActiveAt: v.optional(v.number()),
+    activityCount: v.optional(v.number()),
   })
     .index("by_username", ["username"])
     .index("by_role", ["role"]),

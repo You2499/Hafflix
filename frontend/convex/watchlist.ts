@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { Id } from "./_generated/dataModel";
 
 const movieValidator = v.object({
   title: v.string(),
@@ -78,6 +79,19 @@ export const toggle = mutation({
         q.eq("userId", args.userId).eq("assetId", args.assetId)
       )
       .first();
+
+    // Touch user activity timestamp
+    try {
+      const user = await ctx.db.get(args.userId as unknown as Id<"users">);
+      if (user) {
+        await ctx.db.patch(user._id, {
+          lastActiveAt: Date.now(),
+          activityCount: (user.activityCount ?? 0) + 1,
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
 
     if (existing) {
       await ctx.db.delete(existing._id);

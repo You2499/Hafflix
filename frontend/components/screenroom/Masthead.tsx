@@ -29,7 +29,9 @@ const TABS: { id: GuideTab; label: string }[] = [
 ];
 
 function formatTenure(createdAt: number): string {
-  return `Member since ${new Date(createdAt).getFullYear()}`;
+  const date = new Date(createdAt);
+  const month = date.toLocaleDateString("en-US", { month: "long" });
+  return `Member since ${month} ${date.getFullYear()}`;
 }
 
 export function Masthead({

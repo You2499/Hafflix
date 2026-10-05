@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { Id } from "./_generated/dataModel";
 
 const movieSnapshotValidator = v.object({
   title: v.string(),
@@ -67,6 +68,19 @@ export const saveProgress = mutation({
       await ctx.db.patch(existing._id, payload);
     } else {
       await ctx.db.insert("continue_watching", payload);
+    }
+
+    // Touch user activity timestamp
+    try {
+      const user = await ctx.db.get(userId as unknown as Id<"users">);
+      if (user) {
+        await ctx.db.patch(user._id, {
+          lastActiveAt: Date.now(),
+          activityCount: (user.activityCount ?? 0) + 1,
+        });
+      }
+    } catch {
+      // Non-fatal if userId is an external anonymous string
     }
 
     // Only record to viewing history when the movie is fully completed

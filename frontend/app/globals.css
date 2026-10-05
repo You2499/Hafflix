@@ -193,6 +193,22 @@ html body input[type="search"]::selection {
   will-change: opacity;
 }
 
+/* Normal Gray Skeleton Loading Animation */
+@keyframes graySkelBreathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.90;
+  }
+}
+
+.animate-skeleton-gray {
+  animation: graySkelBreathe 2s ease-in-out infinite;
+  will-change: opacity;
+}
+
 /* Hafflix film grain — dithers scrim gradients so large dark washes never
    show banding contour lines. Static noise (no animation), whisper-quiet;
    sits above scrims, below text. */
