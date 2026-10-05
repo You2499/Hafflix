@@ -54,10 +54,11 @@ export function HeroArt({
           alt=""
           sizes="(max-width: 640px) 100vw, (max-width: 1024px) 90vw, 900px"
           eager
+          fetchPriority="high"
           dimmed={dimmed}
           dimmedClassName="brightness-[0.6] saturate-[0.6]"
           toneClassName="bg-[#1C1C1C]"
-          slowFade
+          slowFade={false}
           reveal={reveal}
           onLoad={onLoad}
           onError={() => {

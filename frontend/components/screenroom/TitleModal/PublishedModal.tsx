@@ -31,7 +31,7 @@ interface PublishedModalProps {
  * Pure Single-Surface Title Details Modal with Spotlight-Style Skeleton Loading:
  * - EXACT same design language as Spotlight: simple normal blurred boxes (.hx-skel),
  *   no radial ambient glow, no text for title when treatment exists.
- * - Title treatment and hero image are in 100% sync (reveal together only when both are ready).
+ * - Title treatment and hero image are in 100% lockstep (reveal together only when BOTH are ready).
  * - Progressive section-wise resolution:
  *     Section 1 (Hero & Actions): Reveals in sync once backdrop + title logo decode.
  *     Section 2 (Device Qualification): Resolves qualification chip strip.
@@ -60,8 +60,9 @@ export function PublishedModal({
   const toggleWatchlistMutation = useMutation(api.watchlist.toggle);
 
   const [optimisticSaved, setOptimisticSaved] = useState<boolean | null>(null);
-  const [treatmentLoaded, setTreatmentLoaded] = useState(false);
+  const [resolvedHeroSrc, setResolvedHeroSrc] = useState<string | null>(null);
   const [heroSettled, setHeroSettled] = useState(false);
+  const [treatmentLoaded, setTreatmentLoaded] = useState(false);
   const [castSettled, setCastSettled] = useState(false);
 
   const isSaved = optimisticSaved !== null ? optimisticSaved : (isSavedQuery ?? false);
@@ -69,43 +70,104 @@ export function PublishedModal({
   // Reset state when title changes
   useEffect(() => {
     setOptimisticSaved(null);
+    setResolvedHeroSrc(null);
     setHeroSettled(false);
+    setTreatmentLoaded(false);
     setCastSettled(false);
   }, [asset?.id]);
 
+  // Preload and verify hero backdrop artwork (backdrop first, fallback to poster)
+  useEffect(() => {
+    if (!isOpen || !asset) {
+      setHeroSettled(false);
+      setResolvedHeroSrc(null);
+      return;
+    }
+
+    const sources = [asset.backdropUrl, asset.posterUrl].filter(Boolean) as string[];
+    if (sources.length === 0) {
+      setResolvedHeroSrc(null);
+      setHeroSettled(true);
+      return;
+    }
+
+    setHeroSettled(false);
+    let cancelled = false;
+    let step = 0;
+
+    const trySource = () => {
+      if (cancelled) return;
+      if (step >= sources.length) {
+        setResolvedHeroSrc(null);
+        setHeroSettled(true);
+        return;
+      }
+
+      const currentSrc = sources[step];
+      const img = new window.Image();
+
+      const onHeroSuccess = () => {
+        if (!cancelled) {
+          setResolvedHeroSrc(currentSrc);
+          setHeroSettled(true);
+        }
+      };
+
+      const onHeroFail = () => {
+        if (!cancelled) {
+          step += 1;
+          trySource();
+        }
+      };
+
+      img.onload = onHeroSuccess;
+      img.onerror = onHeroFail;
+      img.src = currentSrc;
+
+      if (img.complete && img.naturalWidth > 0) {
+        onHeroSuccess();
+      }
+    };
+
+    trySource();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, asset?.id, asset?.backdropUrl, asset?.posterUrl]);
+
   // Preload and decode title treatment logo in lockstep with hero artwork
   useEffect(() => {
-    if (!asset?.titleTreatmentUrl) {
+    if (!isOpen || !asset) {
+      setTreatmentLoaded(false);
+      return;
+    }
+
+    if (!asset.titleTreatmentUrl) {
       setTreatmentLoaded(true);
       return;
     }
-    setTreatmentLoaded(false);
 
+    setTreatmentLoaded(false);
     let cancelled = false;
+
     const img = new window.Image();
-    const onDone = () => {
+    const onTreatmentDone = () => {
       if (!cancelled) setTreatmentLoaded(true);
     };
 
-    img.onload = onDone;
-    img.onerror = onDone;
+    img.onload = onTreatmentDone;
+    img.onerror = onTreatmentDone;
     img.src = asset.titleTreatmentUrl;
 
     if (img.complete && img.naturalWidth > 0) {
-      onDone();
+      onTreatmentDone();
     }
 
     return () => {
       cancelled = true;
     };
-  }, [asset?.id, asset?.titleTreatmentUrl]);
-
-  // Backdrop stall fallback: if hero artwork doesn't decode within 4s, settle hero
-  useEffect(() => {
-    if (!asset || heroSettled) return;
-    const timer = window.setTimeout(() => setHeroSettled(true), 4000);
-    return () => window.clearTimeout(timer);
-  }, [asset?.id, heroSettled]);
+  }, [isOpen, asset?.id, asset?.titleTreatmentUrl]);
 
   const cast = useMemo(
     () => (asset?.cast ?? []).filter((m) => m && m.name).slice(0, 12),
@@ -237,7 +299,7 @@ export function PublishedModal({
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-48 sm:h-52 md:h-60 bg-gradient-to-t from-[#141414] via-[#141414]/70 to-transparent" />
           </div>
 
-          {/* Settled Hero Artwork */}
+          {/* Settled Hero Artwork — revealed strictly in sync with heroReady */}
           {asset && (
             <div
               className={`absolute inset-0 transition-opacity duration-300 ease-out ${
@@ -245,11 +307,9 @@ export function PublishedModal({
               }`}
             >
               <HeroArt
-                src={asset.backdropUrl || asset.posterUrl}
+                src={resolvedHeroSrc}
                 title={asset.title}
                 reveal={heroReady}
-                onLoad={() => setHeroSettled(true)}
-                onError={() => setHeroSettled(true)}
               />
             </div>
           )}
