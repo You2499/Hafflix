@@ -20,16 +20,60 @@ const CACHE_TTL_MS = 120_000;
 // the user's click-to-play activation window behind a hung connection.
 const PROBE_HOP_TIMEOUT_MS = 6000;
 
+const BANDWIDTH_STORAGE_KEY = "hafflix_recent_bandwidth_bps";
+const BANDWIDTH_STORAGE_TS_KEY = "hafflix_recent_bandwidth_ts";
+const SESSION_BANDWIDTH_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+let memoryBandwidth: { bps: number; at: number } | null = null;
+
+export function saveRecentBandwidth(bps: number): void {
+  if (!bps || bps <= 0 || !Number.isFinite(bps)) return;
+  memoryBandwidth = { bps, at: Date.now() };
+  if (typeof window !== "undefined" && typeof sessionStorage !== "undefined") {
+    try {
+      sessionStorage.setItem(BANDWIDTH_STORAGE_KEY, String(Math.round(bps)));
+      sessionStorage.setItem(BANDWIDTH_STORAGE_TS_KEY, String(Date.now()));
+    } catch {
+      // sessionStorage might be restricted or full
+    }
+  }
+}
+
+export function getRecentBandwidth(): number | null {
+  if (typeof window !== "undefined" && typeof sessionStorage !== "undefined") {
+    try {
+      const saved = sessionStorage.getItem(BANDWIDTH_STORAGE_KEY);
+      const ts = sessionStorage.getItem(BANDWIDTH_STORAGE_TS_KEY);
+      if (saved && ts) {
+        const age = Date.now() - Number(ts);
+        if (age <= SESSION_BANDWIDTH_TTL_MS) {
+          const bps = Number(saved);
+          if (bps > 0 && Number.isFinite(bps)) return bps;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (memoryBandwidth) {
+    if (Date.now() - memoryBandwidth.at <= SESSION_BANDWIDTH_TTL_MS) {
+      return memoryBandwidth.bps;
+    }
+  }
+  return null;
+}
+
 const cache = new Map<string, ProbeResult>();
 
 export function getProbedBandwidth(assetId: string): number | null {
   const hit = cache.get(assetId);
-  if (!hit) return null;
-  if (Date.now() - hit.at > CACHE_TTL_MS) {
+  if (hit) {
+    if (Date.now() - hit.at <= CACHE_TTL_MS) {
+      return hit.bps;
+    }
     cache.delete(assetId);
-    return null;
   }
-  return hit.bps;
+  return getRecentBandwidth();
 }
 
 function parseBandwidth(masterText: string): Array<{ uri: string; bw: number }> {
@@ -97,6 +141,7 @@ export async function probeTitleBandwidth(assetId: string): Promise<void> {
     const bps = (bytes * 8) / seconds;
     if (bps > 0 && Number.isFinite(bps)) {
       cache.set(assetId, { bps, at: Date.now() });
+      saveRecentBandwidth(bps);
     }
   } catch {
     // Measurement is best-effort; the player falls back to its own probe.

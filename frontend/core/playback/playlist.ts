@@ -164,6 +164,13 @@ function startSegmentObserver(): void {
           const bps = (bytes * 8) / seconds;
           if (bps > 0 && Number.isFinite(bps)) {
             lastSegment = { bps, at: Date.now() };
+            try {
+              import("../../lib/network-probe").then(({ saveRecentBandwidth }) => {
+                saveRecentBandwidth(bps);
+              }).catch(() => {});
+            } catch {
+              // ignore
+            }
           }
         }
       }

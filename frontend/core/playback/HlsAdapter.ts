@@ -13,7 +13,7 @@ import {
   parseMasterPlaylist,
   type ParsedVariant,
 } from "./playlist";
-import { getProbedBandwidth } from "../../lib/network-probe";
+import { getProbedBandwidth, getRecentBandwidth, saveRecentBandwidth } from "../../lib/network-probe";
 import { fetchWithTimeout } from "../../lib/api-client";
 import { UP_BUFFER_S } from "./familySwitch";
 
@@ -155,22 +155,45 @@ function toQualityLevels(
 function isLocalOrigin(): boolean {
   if (typeof window === "undefined" || !window.location) return false;
   const host = window.location.hostname;
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local");
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host.endsWith(".local") ||
+    host.endsWith(".lan") ||
+    host.endsWith(".home.arpa")
+  ) {
+    return true;
+  }
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  const m172 = host.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (m172) {
+    const oct = Number(m172[1]);
+    if (oct >= 16 && oct <= 31) return true;
+  }
+  return false;
 }
 
 function priorBandwidthBps(assetId: string | null): number | null {
   // Modal pre-probe wins: measured against this title's own segments
-  // while the viewer was deciding. Fresh (2 min TTL) or ignored.
   if (assetId) {
     const probed = getProbedBandwidth(assetId);
     if (probed && probed > 0) return probed;
   }
+  // Persistent recent session bandwidth (saved from prior plays):
+  const recent = getRecentBandwidth();
+  if (recent && recent > 0) return recent;
+
+  const res = estimateResourceBandwidthBps();
+  if (res && res > 0) return res;
+
   const nav = typeof navigator !== "undefined"
     ? (navigator as Navigator & { connection?: { downlink?: number } }).connection
     : undefined;
   const downlink = nav?.downlink;
   if (downlink && downlink > 0) return downlink * 1_000_000;
-  return estimateResourceBandwidthBps();
+  return null;
 }
 
 function assetIdFromManifest(manifestUrl: string): string | null {
@@ -178,16 +201,19 @@ function assetIdFromManifest(manifestUrl: string): string | null {
   return match ? match[1] : null;
 }
 
-export function probeStartIndex(variants: ParsedVariant[], assetId: string | null = null): number {  if (variants.length === 0) return -1;
+export function probeStartIndex(
+  variants: ParsedVariant[],
+  assetId: string | null = null,
+  capability?: BrowserCapability | null,
+): number {
+  if (variants.length === 0) return -1;
   if (isLocalOrigin()) return variants.length - 1;
   const prior = priorBandwidthBps(assetId);
   if (!prior || prior <= 0) {
-    // Remote connection without prior probe: default to a cold low rung
-    // (<= 3 Mbps, typically 720p) rather than -1 which would risk Hls.js
-    // picking 4K and stalling the tunnel for 20-40s on the first 6s
-    // fragment. Buffer-gated upgrades climb from here within seconds on a
-    // healthy link; a slow start beats a frozen start.
-    const safeMax = 3_000_000;
+    // Remote connection without prior probe: default to a safe start tier
+    // (up to 12 Mbps for 4K-qualified displays, or 5 Mbps for SDR/mobile).
+    const is4k = Boolean(capability && (capability.maxHeight ?? 0) >= 2160);
+    const safeMax = is4k ? 12_000_000 : 5_000_000;
     let safePick = 0;
     variants.forEach((variant, index) => {
       const bw = variant.averageBandwidth ?? variant.bandwidth;
@@ -198,7 +224,7 @@ export function probeStartIndex(variants: ParsedVariant[], assetId: string | nul
   let pick = 0;
   variants.forEach((variant, index) => {
     const bw = variant.averageBandwidth ?? variant.bandwidth;
-    if (bw > 0 && prior > bw * UPGRADE_HEADROOM) pick = index;
+    if (bw > 0 && prior >= bw * 1.25) pick = index;
   });
   return pick;
 }
@@ -216,6 +242,61 @@ const UPGRADE_MIN_BUFFER_S = 8;
 const UPGRADE_HEADROOM = 1.4;
 const DOWNGRADE_BUFFER_S = 6;
 
+/**
+ * Calculates throughput jitter (coefficient of variation: stdDev / mean).
+ * Returns a value between 0.0 (rock solid) and ~1.0+ (highly volatile).
+ * Falls back to 0.15 (moderate broadband default) if fewer than 3 samples.
+ */
+export function calculateThroughputJitter(samples: number[]): number {
+  if (samples.length < 3) return 0.15;
+  const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
+  if (mean <= 0) return 0.15;
+  const variance =
+    samples.reduce((sum, val) => sum + Math.pow(val - mean, 2), 0) /
+    samples.length;
+  const stdDev = Math.sqrt(variance);
+  return stdDev / mean;
+}
+
+/**
+ * Pipeline-aware dynamic upgrade headroom combining:
+ * 1. B: Throughput Jitter (CV): Stable link requires ~1.15x headroom; jittery link scales up to 1.6x.
+ * 2. C: Buffer Energy (BBA): When forward buffer has 4+ segments (>= 24s on 6s CMAF grid),
+ *    the buffer acts as a shock absorber, granting an energy discount so the player steps up to 4K smoothly.
+ * 3. D: Segment Duration Proportionality: Segments are measured relative to actual CMAF segment duration (6.0s grid).
+ */
+export function calculateDynamicUpgradeHeadroom(
+  jitter: number,
+  fwdSeconds: number,
+  segmentDuration: number = 6.0,
+): number {
+  let baseHeadroom: number;
+  if (jitter < 0.12) {
+    // Rock-solid connection (fiber, gigabit LAN, stable tunnel)
+    baseHeadroom = 1.15;
+  } else if (jitter <= 0.25) {
+    // Normal broadband
+    baseHeadroom = 1.25;
+  } else {
+    // High jitter (cellular / congested Wi-Fi)
+    baseHeadroom = Math.min(1.60, 1.30 + jitter);
+  }
+
+  // BBA Energy Factor based on pipeline segment duration (6.0s grid):
+  const segmentCount = fwdSeconds / Math.max(2.0, segmentDuration);
+  if (segmentCount >= 4.0) {
+    // Saturated buffer (>= 4 segments, e.g. >= 24s) -> massive shock absorber
+    return baseHeadroom * 0.88;
+  } else if (segmentCount >= 3.0) {
+    // Healthy buffer (3-4 segments, e.g. 18-24s)
+    return baseHeadroom * 0.95;
+  } else if (segmentCount < 2.5) {
+    // Thin buffer (< 2.5 segments, e.g. < 15s) -> be more conservative
+    return baseHeadroom * 1.15;
+  }
+  return baseHeadroom;
+}
+
 function attachHlsJs(
   video: HTMLVideoElement,
   manifestUrl: string,
@@ -226,29 +307,28 @@ function attachHlsJs(
     enableWorker: true,
     lowLatencyMode: false,
     capLevelToPlayerSize: false,
-    capLevelOnFPSDrop: true,
+    capLevelOnFPSDrop: false,
     startLevel: -1,
-    // Start optimistic on localhost; use a safe 8 Mbps default on remote tunnels
-    // so playback starts instantly on 1080p without an immediate downgrade panic.
-    abrEwmaDefaultEstimate: isLocalOrigin() ? 50_000_000 : 8_000_000,
+    // Start optimistic using persistent bandwidth memory or capable default
+    abrEwmaDefaultEstimate: (() => {
+      const recent = getRecentBandwidth();
+      if (recent && recent > 0) return Math.min(200_000_000, Math.max(25_000_000, recent));
+      if (isLocalOrigin()) return 50_000_000;
+      return 35_000_000;
+    })(),
     abrEwmaDefaultEstimateMax: 200_000_000,
     abrEwmaFastVoD: 4,
     abrEwmaSlowVoD: 8,
-    abrBandWidthFactor: 0.85,
-    // Conservative upgrades: only step up with real headroom (>1.4x required).
-    abrBandWidthUpFactor: 0.70,
+    abrBandWidthFactor: 0.90,
+    abrBandWidthUpFactor: 0.75,
     maxStarvationDelay: 4,
     maxLoadingDelay: 4,
     // Disable prefetching during startup to eliminate in-flight fragment aborts
     startFragPrefetch: false,
     backBufferLength: 20,
-    maxBufferLength: 14,
-    // Approved 2026-10: save less so ABR keeps re-evaluating. 80s remote
-    // banked a minute of low rung then parked (no loads = no new bandwidth
-    // samples = nextAutoLevel frozen at rung 0 forever). 32s ceiling keeps
-    // ~5 fragments in flight rotation and forces a decision every ~15-20s.
-    maxMaxBufferLength: isLocalOrigin() ? 30 : 32,
-    maxBufferSize: (isLocalOrigin() ? 60 : 80) * 1024 * 1024,
+    maxBufferLength: 20,
+    maxMaxBufferLength: isLocalOrigin() ? 32 : 36,
+    maxBufferSize: (isLocalOrigin() ? 80 : 100) * 1024 * 1024,
     maxBufferHole: 0.5,
     // Append watchdog: a SourceBuffer stuck `updating` without updateend
     // parks the stream in PARSING forever (FRAG_BUFFERED never fires and no
@@ -266,6 +346,43 @@ function attachHlsJs(
   let lastFragBufferedAt = 0;
   let fpsDropNoted = false;
   let fpsDropAt = 0;
+  let lastDecodedFrames = 0;
+  let lastDroppedFrames = 0;
+  let lastFpsCheckAt = 0;
+  let sustainedDropPeriods = 0;
+
+  // Sliding window of throughput samples for jitter / variance estimation
+  const throughputSamples: number[] = [];
+  const MAX_THROUGHPUT_SAMPLES = 8;
+
+  const recordThroughputSample = (bps: number) => {
+    if (!bps || bps <= 0 || !Number.isFinite(bps)) return;
+    throughputSamples.push(bps);
+    if (throughputSamples.length > MAX_THROUGHPUT_SAMPLES) {
+      throughputSamples.shift();
+    }
+  };
+
+  const getThroughputJitter = (): number => {
+    return calculateThroughputJitter(throughputSamples);
+  };
+
+  /**
+   * Pipeline-aware segment duration.
+   * Hafflix pipeline encodes on a standard 6.0s (or 6.006s) CMAF grid.
+   */
+  const getSegmentDuration = (): number => {
+    const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
+    const level = hls.levels?.[cur];
+    const target = level?.details?.targetduration;
+    if (typeof target === "number" && target > 0) return target;
+    return 6.0;
+  };
+
+  const getDynamicUpgradeHeadroom = (fwdSeconds: number, segmentDuration: number): number => {
+    return calculateDynamicUpgradeHeadroom(getThroughputJitter(), fwdSeconds, segmentDuration);
+  };
+
   const engineLabel = family ? `HLS.js ABR · ${family}` : "HLS.js ABR";
 
   const forwardBuffer = (): number => {
@@ -290,7 +407,8 @@ function attachHlsJs(
     const current = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
     if (current <= 0) return;
     if (Date.now() - lastForceDowngradeAt < UPGRADE_DWELL_MS) return;
-    if (forwardBuffer() < DOWNGRADE_BUFFER_S) {
+    const segDur = getSegmentDuration();
+    if (forwardBuffer() < segDur * 1.0) {
       lastForceDowngradeAt = Date.now();
       hls.nextAutoLevel = current - 1;
     }
@@ -504,7 +622,13 @@ function attachHlsJs(
     if (lastLevel >= 0 && target > lastLevel) {
       const sinceSwitch = now - lastSwitchAt;
       const buf = forwardBuffer();
-      if (sinceSwitch < UPGRADE_DWELL_MS || buf < UPGRADE_MIN_BUFFER_S) {
+      const segDur = getSegmentDuration();
+      // Segment Duration Proportionality (D):
+      // Require at least 2 segments forward buffer to climb (12s on standard 6s grid)
+      const minBuffer = segDur * 2.0;
+      // Buffer-Based Adaptation (C): high buffer energy (>= 4 segments, e.g. >= 24s) halves dwell requirement
+      const minDwell = buf >= segDur * 4.0 ? Math.floor(UPGRADE_DWELL_MS / 2) : UPGRADE_DWELL_MS;
+      if (sinceSwitch < minDwell || buf < minBuffer) {
         // Not patient enough — hold the current rung via the cap ONLY.
         // Never assign a fixed nextLevel/currentLevel here: in hls.js that
         // engages manual mode and permanently disables ABR.
@@ -516,7 +640,7 @@ function attachHlsJs(
           // Release with -1 (hls.js's uncapped sentinel). Infinity is NOT
           // equivalent here — only -1 restores maxAutoLevel fully.
           hls.autoLevelCapping = -1;
-        }, Math.max(2000, UPGRADE_DWELL_MS - sinceSwitch));
+        }, Math.max(2000, minDwell - sinceSwitch));
         return;
       }
     }
@@ -549,25 +673,13 @@ function attachHlsJs(
     }
   });
 
-  // FPS-drop caps are sticky for the session and invisible to the buffer
-  // watcher: note them, then auto-clear on sustained healthy buffer (the
-  // drop was tunnel jank, not decode weakness). Timeout release covers
-  // the buffer-full starvation case where FRAG_BUFFERED never fires.
+  // Decoder Health & FPS Monitoring:
+  // Instead of Hls.js's crude capLevelOnFPSDrop (which permanently clamps
+  // autoLevelCapping on a single transient frame drop with no self-healing),
+  // we monitor active playback decoding health and self-heal automatically
+  // when playback is smooth.
   hls.on(Hls.Events.FPS_DROP, () => {
-    fpsDropNoted = true;
     fpsDropAt = Date.now();
-    later(() => {
-      if (fpsDropNoted && Date.now() - fpsDropAt >= 10000) {
-        try {
-          if (forwardBuffer() > UP_BUFFER_S) {
-            fpsDropNoted = false;
-            hls.autoLevelCapping = -1;
-          }
-        } catch {
-          // keep playback over cap hygiene
-        }
-      }
-    }, 10000);
   });
 
   hls.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
@@ -578,72 +690,141 @@ function attachHlsJs(
     if (duration && duration > 0 && total && total > 0) {
       fragmentBitrate = (total * 8) / duration;
     }
-    if (fpsDropNoted && forwardBuffer() > UP_BUFFER_S) {
-      fpsDropNoted = false;
-      try {
-        hls.autoLevelCapping = -1;
-      } catch {
-        // keep playback over cap hygiene
+    // Record throughput sample for jitter calculation (B):
+    const throughputBps =
+      typeof data.stats?.bwEstimate === "number" && data.stats.bwEstimate > 0
+        ? data.stats.bwEstimate
+        : (typeof hls.bandwidthEstimate === "number" && hls.bandwidthEstimate > 0
+            ? hls.bandwidthEstimate
+            : 0);
+    if (throughputBps > 0) {
+      recordThroughputSample(throughputBps);
+    }
+    if (typeof hls.bandwidthEstimate === "number" && hls.bandwidthEstimate > 0) {
+      saveRecentBandwidth(hls.bandwidthEstimate);
+    }
+    const segDur = getSegmentDuration();
+    if (forwardBuffer() > segDur * 1.5 && sustainedDropPeriods === 0) {
+      if (fpsDropNoted || (typeof hls.autoLevelCapping === "number" && hls.autoLevelCapping >= 0)) {
+        fpsDropNoted = false;
+        try {
+          hls.autoLevelCapping = -1;
+        } catch {
+          // keep playback over cap hygiene
+        }
       }
     }
     maybeForceDowngrade();
   });
 
-  // Buffer-full unstick + FPS-note janitor: with a fat buffer hls.js loads
-  // nothing, so bwEstimator.sample() never runs and nextAutoLevel freezes
-  // at the low rung forever. Every 5s, if auto + fat buffer + stuck on
-  // non-top rung while the EWMA estimate already clears the next rung's
-  // average, nudge one step up. Same tick clears a stale FPS note when
-  // the decoder is provably healthy (top MaxAuto + fat buffer) — a
-  // startup jank note must not orange-glow the whole movie. Downgrade
-  // path (thin buffer) still wins immediately.
+  // Self-Healing Decoder Monitor + Buffer-Full Upgrade Flusher:
+  // With a fat buffer, HLS.js idles and halts fragment fetching until buffer drops.
+  // 1. Monitors dropped frame ratio over 2-second windows: caps down ONLY on real sustained decode overload.
+  // 2. Self-heals: when decode is smooth and buffer > 1.5 segments, immediately uncaps.
+  // 3. Proactive upgrade: uses dynamic headroom (Jitter + BBA + Segment duration) and flushes
+  //    saturated buffer beyond 1.5 segments so HLS.js immediately fetches the higher rung.
   const unstickTimer: ReturnType<typeof setInterval> | null =
     typeof setInterval === "function"
       ? setInterval(() => {
           try {
-            // Janitor runs even when paused/locked: a stale note is stale.
-            if (fpsDropNoted) {
+            // 1. Check real decoder health
+            if (
+              typeof video.getVideoPlaybackQuality === "function" &&
+              !video.paused &&
+              !video.seeking
+            ) {
               try {
-                const capNow = hls.autoLevelCapping;
-                const maxNow = (hls as unknown as { maxAutoLevel?: number }).maxAutoLevel;
-                const lvLen = (hls.levels ?? []).length;
-                const uncapped =
-                  !(typeof capNow === "number" && Number.isFinite(capNow) && capNow >= 0) ||
-                  (typeof maxNow === "number" && lvLen > 0 && maxNow >= lvLen - 1);
-                if (uncapped && forwardBuffer() > UP_BUFFER_S) {
-                  fpsDropNoted = false;
-                  try {
-                    hls.autoLevelCapping = -1;
-                  } catch {
-                    // ignore
+                const q = video.getVideoPlaybackQuality();
+                const now = performance.now();
+                if (lastFpsCheckAt > 0 && q.totalVideoFrames > lastDecodedFrames) {
+                  const deltaDecoded = q.totalVideoFrames - lastDecodedFrames;
+                  const deltaDropped = q.droppedVideoFrames - lastDroppedFrames;
+                  const deltaSec = (now - lastFpsCheckAt) / 1000;
+                  if (deltaSec >= 1.5 && deltaDecoded > 25) {
+                    const dropRatio = deltaDropped / deltaDecoded;
+                    if (dropRatio > 0.15) {
+                      sustainedDropPeriods += 1;
+                      if (sustainedDropPeriods >= 2) {
+                        fpsDropNoted = true;
+                        fpsDropAt = Date.now();
+                        const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
+                        if (cur > 0 && hls.autoLevelEnabled) {
+                          hls.autoLevelCapping = cur - 1;
+                        }
+                      }
+                    } else if (dropRatio < 0.03) {
+                      sustainedDropPeriods = 0;
+                    }
                   }
                 }
+                lastDecodedFrames = q.totalVideoFrames;
+                lastDroppedFrames = q.droppedVideoFrames;
+                lastFpsCheckAt = now;
               } catch {
-                // ignore janitor failure
+                // ignore
               }
             }
+
+            const fwd = forwardBuffer();
+            const segDur = getSegmentDuration();
+            // 2. Self-healing: if buffer is healthy (> 1.5 segments) and decode is smooth, uncap!
+            if (fwd > segDur * 1.5 && sustainedDropPeriods === 0) {
+              if (fpsDropNoted || (typeof hls.autoLevelCapping === "number" && hls.autoLevelCapping >= 0)) {
+                fpsDropNoted = false;
+                try {
+                  hls.autoLevelCapping = -1;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+
             if (!hls.autoLevelEnabled) return;
             if (video.paused) return;
             const levels = hls.levels ?? [];
             if (levels.length < 2) return;
             const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
             if (cur < 0 || cur >= levels.length - 1) return;
-            const fwd = forwardBuffer();
-            if (fwd < 20) return;
-            if (Date.now() - lastSwitchAt < UPGRADE_DWELL_MS) return;
+
+            // D: Segment duration proportionality for minimum climb cushion (2.5 segments = 15s on 6s grid)
+            const minClimbBuffer = segDur * 2.5;
+            if (fwd < minClimbBuffer) return;
+
+            // C: High buffer energy reduces dwell requirement (halved from 8s to 4s when buffer >= 4 segments)
+            const minDwell = fwd >= segDur * 4.0 ? Math.floor(UPGRADE_DWELL_MS / 2) : UPGRADE_DWELL_MS;
+            if (Date.now() - lastSwitchAt < minDwell) return;
+
             const est =
               typeof hls.bandwidthEstimate === "number" ? hls.bandwidthEstimate : 0;
             if (!(est > 0)) return;
             const next = levels[cur + 1];
             const avg = next?.averageBitrate ?? next?.bitrate ?? 0;
             if (!(avg > 0)) return;
-            if (est * 0.7 >= avg) {
+
+            // 3. Dynamic upgrade condition combining B (Jitter), C (BBA energy), and D (Segment Duration):
+            const requiredHeadroom = getDynamicUpgradeHeadroom(fwd, segDur);
+            if (est >= avg * requiredHeadroom) {
               hls.nextAutoLevel = cur + 1;
+              lastSwitchAt = Date.now();
+              // If buffer is saturated (>= 3.5 segments, e.g. >= 21s) and we have ample headroom:
+              // Flush future low-rung buffer beyond currentTime + 1.5 * segDur (~9s cushion)
+              // so HLS.js immediately fetches the higher rung without waiting through lower-rung buffer.
+              if (fwd >= segDur * 3.5) {
+                try {
+                  hls.trigger(Hls.Events.BUFFER_FLUSHING, {
+                    startOffset: video.currentTime + segDur * 1.5,
+                    endOffset: Number.POSITIVE_INFINITY,
+                    type: "video",
+                  });
+                } catch {
+                  // ignore
+                }
+              }
             }
           } catch {
             // telemetry only — never break playback
           }
-        }, 5000)
+        }, 2500)
       : null;
 
   let errorStreak = 0;
@@ -998,13 +1179,13 @@ function attachNativeHls(
   };
 }
 
-// Pre-play range probe: fetch the first ~2MB of the lowest family rung's
+// Pre-play range probe: fetch the first 512KB of the lowest family rung's
 // first segment and convert TTFB-excluded goodput to a start rung using
 // the same 1.4x comparator as probeStartIndex. Returns -1 when inconclusive
 // (short read, no Range support, abort) so callers fall back unchanged.
-const PROBE_RANGE_BYTES = 2 * 1024 * 1024;
-const PROBE_MIN_BYTES = 256 * 1024;
-const PROBE_BUDGET_MS = 1200;
+const PROBE_RANGE_BYTES = 512 * 1024;
+const PROBE_MIN_BYTES = 128 * 1024;
+const PROBE_BUDGET_MS = 2000;
 
 async function probeFamilyStartIndex(
   seed: ParsedVariant[],
@@ -1056,16 +1237,19 @@ async function probeFamilyStartIndex(
     const seconds = (performance.now() - firstByteAt) / 1000;
     if (!(seconds > 0)) return -1;
     const goodput = (received * 8) / seconds;
+    if (goodput > 0 && Number.isFinite(goodput)) {
+      saveRecentBandwidth(goodput);
+    }
     let pick = 0;
     seed.forEach((variant, index) => {
       const bw = variant.averageBandwidth ?? variant.bandwidth;
-      if (bw > 0 && goodput > bw * UPGRADE_HEADROOM) pick = index;
+      if (bw > 0 && goodput >= bw * 1.25) pick = index;
     });
     // Hard ceiling against single-sample spikes on bursty links.
     let ceiling = 0;
     seed.forEach((variant, index) => {
       const bw = variant.averageBandwidth ?? variant.bandwidth;
-      if (bw > 0 && goodput / 1.2 >= bw) ceiling = Math.max(ceiling, index);
+      if (bw > 0 && goodput / 1.15 >= bw) ceiling = Math.max(ceiling, index);
     });
     return Math.min(pick, ceiling);
   } catch {
@@ -1073,7 +1257,8 @@ async function probeFamilyStartIndex(
   }
 }
 
-export async function attachHls(  video: HTMLVideoElement,
+export async function attachHls(
+  video: HTMLVideoElement,
   manifestUrl: string,
   capability: BrowserCapability,
   family: MediaFamily | null = null,
@@ -1098,7 +1283,7 @@ export async function attachHls(  video: HTMLVideoElement,
   } catch {
     seed = [];
   }
-  const startIndex = probeStartIndex(seed, assetIdFromManifest(manifestUrl));
+  const startIndex = probeStartIndex(seed, assetIdFromManifest(manifestUrl), capability);
   // Promote-only pre-play probe: Range-fetch the first ~2MB of the lowest
   // rung's first segment and convert to a start rung. Races a 1200ms
   // budget (slow links fall back to safeMax with bounded added delay),

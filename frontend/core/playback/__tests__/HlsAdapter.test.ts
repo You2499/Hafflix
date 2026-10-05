@@ -45,7 +45,8 @@ const { hlsInstance, HlsMock } = vi.hoisted(() => {
 
 vi.mock("hls.js", () => ({ default: HlsMock }));
 
-import { attachHls } from "../HlsAdapter";
+import { attachHls, calculateDynamicUpgradeHeadroom, calculateThroughputJitter, probeStartIndex } from "../HlsAdapter";
+import { saveRecentBandwidth } from "../../../lib/network-probe";
 import { getPlaybackHandle } from "../playbackHandle";
 
 const capability: BrowserCapability = {
@@ -129,4 +130,81 @@ describe("attachHls", () => {
     expect(HlsMock).not.toHaveBeenCalled();
     expect(nativeVideo.src).toBe("/master.m3u8");
   });
+
+  it("selects 2160p directly when prior session bandwidth proves high throughput", () => {
+    const variants = [
+      { uri: "/1080p.m3u8", bandwidth: 5_400_000, averageBandwidth: 5_400_000, width: 1920, height: 1080, codecs: "hvc1.1.6.L123.B0", frameRate: 24, videoRange: "SDR", supplementalCodecs: null, name: "1080p" },
+      { uri: "/2160p.m3u8", bandwidth: 22_600_000, averageBandwidth: 22_600_000, width: 3840, height: 2160, codecs: "hvc1.1.6.L123.B0", frameRate: 24, videoRange: "SDR", supplementalCodecs: null, name: "2160p" },
+    ];
+    saveRecentBandwidth(100_000_000); // 100 Mbps recorded from previous stream/probe
+    const pick = probeStartIndex(variants, null, capability);
+    expect(pick).toBe(1); // 2160p chosen directly!
+  });
 });
+
+describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
+  describe("calculateThroughputJitter", () => {
+    it("returns default 0.15 for fewer than 3 samples", () => {
+      expect(calculateThroughputJitter([])).toBe(0.15);
+      expect(calculateThroughputJitter([50_000_000])).toBe(0.15);
+      expect(calculateThroughputJitter([50_000_000, 52_000_000])).toBe(0.15);
+    });
+
+    it("reports near-zero jitter on rock-solid connections", () => {
+      const stableSamples = [50_000_000, 50_500_000, 49_800_000, 50_200_000];
+      const jitter = calculateThroughputJitter(stableSamples);
+      expect(jitter).toBeLessThan(0.02); // less than 2% variation
+    });
+
+    it("accurately detects high jitter on volatile connections", () => {
+      const volatileSamples = [20_000_000, 75_000_000, 15_000_000, 80_000_000];
+      const jitter = calculateThroughputJitter(volatileSamples);
+      expect(jitter).toBeGreaterThan(0.5); // high coefficient of variation
+    });
+  });
+
+  describe("calculateDynamicUpgradeHeadroom", () => {
+    it("grants BBA energy discount on saturated buffer (>= 4 segments, e.g. 24s) with stable link", () => {
+      // Rock-solid link (jitter 0.05 < 0.12) -> base headroom 1.15x
+      // Buffer = 24s on 6s grid -> 4 segments -> discount 0.88x -> 1.15 * 0.88 = 1.012
+      const headroom = calculateDynamicUpgradeHeadroom(0.05, 24, 6.0);
+      expect(headroom).toBeCloseTo(1.012, 3);
+    });
+
+    it("applies healthy buffer discount (3-4 segments)", () => {
+      // Jitter 0.10 -> base headroom 1.15x
+      // Buffer = 18s on 6s grid -> 3 segments -> discount 0.95x -> 1.15 * 0.95 = 1.0925
+      const headroom = calculateDynamicUpgradeHeadroom(0.10, 18, 6.0);
+      expect(headroom).toBeCloseTo(1.0925, 4);
+    });
+
+    it("tightens headroom conservatively on thin buffer (< 2.5 segments)", () => {
+      // Jitter 0.05 -> base headroom 1.15x
+      // Buffer = 12s on 6s grid -> 2 segments (< 2.5) -> factor 1.15x -> 1.15 * 1.15 = 1.3225
+      const headroom = calculateDynamicUpgradeHeadroom(0.05, 12, 6.0);
+      expect(headroom).toBeCloseTo(1.3225, 4);
+    });
+
+    it("scales up headroom on jittery connections but still leverages buffer cushion", () => {
+      // Jitter 0.35 -> base headroom min(1.60, 1.30 + 0.35) = 1.60
+      // Thin buffer (10s) -> 1.60 * 1.15 = 1.84
+      const thinHeadroom = calculateDynamicUpgradeHeadroom(0.35, 10, 6.0);
+      expect(thinHeadroom).toBeCloseTo(1.84, 2);
+
+      // Saturated buffer (24s) -> 1.60 * 0.88 = 1.408
+      const saturatedHeadroom = calculateDynamicUpgradeHeadroom(0.35, 24, 6.0);
+      expect(saturatedHeadroom).toBeCloseTo(1.408, 3);
+    });
+
+    it("adapts proportionally to non-standard pipeline segment durations", () => {
+      // On a 4.0s segment grid, 16s buffer is 4 segments -> saturated!
+      const headroom4s = calculateDynamicUpgradeHeadroom(0.05, 16, 4.0);
+      expect(headroom4s).toBeCloseTo(1.012, 3);
+
+      // On a 6.0s segment grid, 16s buffer is 2.67 segments -> moderate buffer (base headroom 1.15x)
+      const headroom6s = calculateDynamicUpgradeHeadroom(0.05, 16, 6.0);
+      expect(headroom6s).toBeCloseTo(1.15, 2);
+    });
+  });
+});
+
