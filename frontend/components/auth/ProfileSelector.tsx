@@ -27,50 +27,105 @@ const EASE: [number, number, number, number] = [0, 0, 0.2, 1];
 const STAGGER_STEP = 0.07;
 const STAGGER_BASE_DELAY = 0.1;
 
-// Signature colorful streaming avatar skeletons matching ProfileAvatar palette
-const SKELETON_PROFILES = [
+interface SkeletonProfile {
+  gradient: string;
+  border: string;
+  shadow: string;
+  iconColor: string;
+  nameWidth: string;
+}
+
+// Brand Red shades pool anchored directly to washCore: rgb(250, 26, 18)
+// Every tone harmonizes with the background radial wash while offering subtle organic variation
+const RED_SKELETON_SHADES: Omit<SkeletonProfile, "nameWidth">[] = [
   {
-    gradient: "linear-gradient(135deg, rgba(229, 9, 20, 0.45) 0%, rgba(184, 0, 9, 0.18) 100%)",
-    border: "border-[#E50914]/40",
-    shadow: "shadow-[0_8px_24px_rgba(229,9,20,0.20)]",
+    // Rich Brand Core Red (direct match to 42% wash core)
+    gradient: "linear-gradient(135deg, rgba(250, 26, 18, 0.48) 0%, rgba(184, 0, 9, 0.20) 100%)",
+    border: "border-[rgba(250,26,18,0.42)]",
+    shadow: "shadow-[0_8px_24px_rgba(250,26,18,0.22)]",
     iconColor: "text-red-400/40",
-    nameWidth: "w-16",
   },
   {
-    gradient: "linear-gradient(135deg, rgba(0, 200, 130, 0.45) 0%, rgba(0, 122, 77, 0.18) 100%)",
-    border: "border-[#00C882]/40",
-    shadow: "shadow-[0_8px_24px_rgba(0,200,130,0.20)]",
-    iconColor: "text-emerald-400/40",
-    nameWidth: "w-20",
+    // Deep Carmine Red
+    gradient: "linear-gradient(140deg, rgba(220, 20, 15, 0.44) 0%, rgba(145, 0, 8, 0.22) 100%)",
+    border: "border-[rgba(220,20,15,0.38)]",
+    shadow: "shadow-[0_8px_24px_rgba(220,20,15,0.18)]",
+    iconColor: "text-red-400/35",
   },
   {
-    gradient: "linear-gradient(135deg, rgba(59, 130, 246, 0.45) 0%, rgba(29, 78, 216, 0.18) 100%)",
-    border: "border-[#3B82F6]/40",
-    shadow: "shadow-[0_8px_24px_rgba(59,130,246,0.20)]",
-    iconColor: "text-blue-400/40",
-    nameWidth: "w-14",
+    // Vivid Scarlet Glow
+    gradient: "linear-gradient(130deg, rgba(255, 36, 26, 0.48) 0%, rgba(175, 5, 10, 0.20) 100%)",
+    border: "border-[rgba(255,36,26,0.40)]",
+    shadow: "shadow-[0_8px_24px_rgba(255,36,26,0.22)]",
+    iconColor: "text-red-300/40",
   },
   {
-    gradient: "linear-gradient(135deg, rgba(245, 158, 11, 0.45) 0%, rgba(217, 119, 6, 0.18) 100%)",
-    border: "border-[#F59E0B]/40",
-    shadow: "shadow-[0_8px_24px_rgba(245,158,11,0.20)]",
-    iconColor: "text-amber-400/40",
-    nameWidth: "w-18",
+    // Ruby Wine Red
+    gradient: "linear-gradient(150deg, rgba(205, 18, 14, 0.42) 0%, rgba(130, 0, 6, 0.24) 100%)",
+    border: "border-[rgba(205,18,14,0.35)]",
+    shadow: "shadow-[0_8px_24px_rgba(205,18,14,0.18)]",
+    iconColor: "text-red-500/40",
   },
   {
-    gradient: "linear-gradient(135deg, rgba(139, 92, 246, 0.45) 0%, rgba(109, 40, 217, 0.18) 100%)",
-    border: "border-[#8B5CF6]/40",
-    shadow: "shadow-[0_8px_24px_rgba(139,92,246,0.20)]",
-    iconColor: "text-purple-400/40",
-    nameWidth: "w-16",
+    // Warm Crimson
+    gradient: "linear-gradient(135deg, rgba(245, 30, 20, 0.45) 0%, rgba(160, 8, 12, 0.20) 100%)",
+    border: "border-[rgba(245,30,20,0.38)]",
+    shadow: "shadow-[0_8px_24px_rgba(245,30,20,0.20)]",
+    iconColor: "text-red-400/35",
+  },
+  {
+    // Velvet Garnet Red
+    gradient: "linear-gradient(125deg, rgba(230, 22, 16, 0.46) 0%, rgba(150, 2, 8, 0.22) 100%)",
+    border: "border-[rgba(230,22,16,0.38)]",
+    shadow: "shadow-[0_8px_24px_rgba(230,22,16,0.18)]",
+    iconColor: "text-red-400/40",
+  },
+  {
+    // Radiant Crimson Bloom
+    gradient: "linear-gradient(145deg, rgba(250, 26, 18, 0.52) 0%, rgba(190, 10, 12, 0.20) 100%)",
+    border: "border-[rgba(250,26,18,0.44)]",
+    shadow: "shadow-[0_8px_24px_rgba(250,26,18,0.25)]",
+    iconColor: "text-red-300/45",
+  },
+  {
+    // Dark Maroon Red
+    gradient: "linear-gradient(135deg, rgba(210, 16, 12, 0.40) 0%, rgba(125, 0, 5, 0.20) 100%)",
+    border: "border-[rgba(210,16,12,0.32)]",
+    shadow: "shadow-[0_8px_24px_rgba(210,16,12,0.16)]",
+    iconColor: "text-red-500/35",
   },
 ];
+
+const NAME_WIDTHS = ["w-16", "w-20", "w-14", "w-18", "w-16"];
+
+function getRandomizedRedSkeletons(): SkeletonProfile[] {
+  if (typeof window === "undefined") {
+    return RED_SKELETON_SHADES.slice(0, 5).map((shade, i) => ({
+      ...shade,
+      nameWidth: NAME_WIDTHS[i % NAME_WIDTHS.length],
+    }));
+  }
+
+  // Fisher-Yates shuffle on the brand red shades pool to randomize on each refresh
+  const shuffled = [...RED_SKELETON_SHADES];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  return shuffled.slice(0, 5).map((shade, i) => ({
+    ...shade,
+    nameWidth: NAME_WIDTHS[i % NAME_WIDTHS.length],
+  }));
+}
 
 export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorProps) {
   const users = useQuery(api.users.list);
   const loginMutation = useMutation(api.users.login);
   const convex = useConvex();
 
+  // Randomized brand red skeletons initialized once per mount/refresh
+  const [skeletonProfiles] = useState<SkeletonProfile[]>(() => getRandomizedRedSkeletons());
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
   const [password, setPassword] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -222,14 +277,14 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
               <div className="grid grid-cols-1 grid-rows-1 place-items-center w-full min-h-[170px] sm:min-h-[190px] md:min-h-[190px] lg:min-h-[215px]">
                 <AnimatePresence>
                   {users === undefined ? (
-                    /* Redesigned Colorful Streaming Avatar Skeletons */
+                    /* Harmonized Brand Red Skeletons (Randomized on refresh) */
                     <motion.div
                       key="profiles-skeleton"
                       initial={{ opacity: 1 }}
                       exit={{ opacity: 0, transition: { duration: 0.2, ease: EASE } }}
                       className="col-start-1 row-start-1 flex flex-wrap items-center justify-center gap-1 sm:gap-2 md:gap-2 lg:gap-4 w-full"
                     >
-                      {SKELETON_PROFILES.map((prof, idx) => (
+                      {skeletonProfiles.map((prof, idx) => (
                         <div
                           key={idx}
                           className="flex flex-col items-center gap-2.5 rounded-[12px] px-2.5 py-3 lg:px-4 lg:py-4 select-none"
