@@ -36,6 +36,9 @@ export type PlaybackSnapshot = {
   maxAutoLevel: number | null;
   lastFragAgeMs: number | null;
   fpsDropNoted: boolean | null;
+  throughputJitter?: number | null;
+  dynamicHeadroom?: number | null;
+  segmentDuration?: number | null;
 };
 
 export type PlaybackHandle = {

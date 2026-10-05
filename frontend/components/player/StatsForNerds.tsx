@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Check, LoaderCircle, X } from "lucide-react";
+import { Check, Copy, LoaderCircle, X } from "lucide-react";
 import { getCapabilityReport, getPlaybackHandle } from "@/core/playback/playbackHandle";
 import { estimateResourceBandwidthBps, getLastSegmentBitrate } from "@/core/playback/playlist";
+import { getRecentBandwidth } from "@/lib/network-probe";
 import { familyCodecHdr, formatDataPerHour, formatRenditionLabel } from "@/lib/formatters";
 import { FAMILY_PREFERENCE } from "@/core/playback/MediaFamilySelector";
 import type { QualityLevel } from "./QualityMenu";
@@ -137,18 +138,119 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
     return `${h}:${String(m).padStart(2, "0")}:${sec}`;
   };
 
+  const [copied, setCopied] = useState(false);
+  const recentBw = getRecentBandwidth();
+  const segDur = snap?.segmentDuration || 6;
+
+  const copyDiagnostics = useCallback(() => {
+    const report = getCapabilityReport(video);
+    const cap = report?.capability ?? null;
+    const curRecentBw = getRecentBandwidth();
+    const curSegDur = snap?.segmentDuration || 6;
+    const segCount = (fwd / curSegDur).toFixed(1);
+
+    const lines = [
+      "=== Hafflix Playback Diagnostics ===",
+      `Timestamp: ${new Date().toISOString()}`,
+      `Playhead: ${fmtTc(video.currentTime)} / ${fmtTc(video.duration)} (State: ${video.paused ? "paused" : video.seeking ? "seeking" : "playing"})`,
+      "",
+      "--- Video & Codecs ---",
+      `Resolution: ${width > 0 && height > 0 ? `${width}×${height}` : "—"}`,
+      `Frame Rate: ${snap?.frameRate ? `${snap.frameRate.toFixed(3)} fps` : "—"}`,
+      `HDR / Color: ${snap ? hdr : "—"}`,
+      `Video Codec: ${snap?.videoCodec || "—"}`,
+      `Audio: ${snap?.audioTrack || snap?.audioCodec || "—"}`,
+      "",
+      "--- Adaptive Bitrate (ABR) ---",
+      `Current Bitrate: ${bps(bitrate)}`,
+      `Throughput (Goodput): ${bps(measured)}`,
+      `ABR EWMA Estimate: ${bps(snap?.bandwidthEstimate)}`,
+      `Session / Probed BW: ${bps(curRecentBw)}`,
+      `Mode: ${snap ? (snap.autoEnabled ? "auto" : "locked") : "—"}`,
+      `Active Rung: ${levels.length > 0 && activeIdx >= 0 ? `${activeIdx + 1} of ${levels.length} · ${rungLabel(levels[activeIdx])}` : "—"}`,
+      `Next Rung: ${nextIdx >= 0 && levels[nextIdx] ? `${rungLabel(levels[nextIdx])} · ${bps(levels[nextIdx]?.bitrate ?? null)}` : "—"}`,
+      `Throughput Jitter: ${snap?.throughputJitter != null ? `${(snap.throughputJitter * 100).toFixed(1)}% (${snap.throughputJitter < 0.12 ? "stable" : snap.throughputJitter <= 0.25 ? "normal" : "volatile"})` : "—"}`,
+      `Dynamic Headroom Required: ${snap?.dynamicHeadroom != null ? `${snap.dynamicHeadroom.toFixed(2)}x` : "—"}`,
+      `Auto Level Capping: ${snap?.autoLevelCapping != null && snap.autoLevelCapping >= 0 ? `${snap.autoLevelCapping + 1} of ${levels.length}` : "uncapped"}`,
+      `Max Auto Level: ${snap?.maxAutoLevel != null ? `${snap.maxAutoLevel + 1} of ${levels.length}` : "—"}`,
+      `Fragment Age: ${snap?.lastFragAgeMs != null ? `${(snap.lastFragAgeMs / 1000).toFixed(1)}s` : "—"}`,
+      "",
+      "--- Buffer ---",
+      `Forward Buffer: ${fwd.toFixed(2)}s (${segCount} segments)`,
+      `Back Buffer: ${back.toFixed(2)}s`,
+      `Segment Grid Duration: ${curSegDur.toFixed(1)}s`,
+      `Buffer Size: ${bufSize}`,
+      "",
+      "--- Decoder Health ---",
+      `Decoded Frames: ${decoded}`,
+      `Dropped Frames: ${dropped} (${dropPct})`,
+      `FPS Cap Active: ${snap?.fpsDropNoted ? "yes (drop noted)" : "no"}`,
+      "",
+      "--- Engine & Media Family ---",
+      `Engine: ${snap?.engineLabel || modeLabel}`,
+      `Family: ${report?.family || "none"}`,
+      `Demoted Families: ${report?.demoted?.length ? report.demoted.join(", ") : "none"}`,
+      `Capabilities: H264=${cap?.h264 ? "yes" : "no"}, HEVC=${cap?.hevc ? "yes" : "no"}, AV1=${cap?.av1 ? "yes" : "no"}, HDR=${cap?.hdr ? "yes" : "no"}, DV=${cap?.dolbyVisionP5 || cap?.dolbyVisionP8 ? "yes" : "no"}`,
+      "=====================================",
+    ];
+
+    const text = lines.join("\n");
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(text).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }).catch(() => {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
+        } catch {
+          // ignore
+        }
+      });
+    }
+  }, [video, snap, width, height, bitrate, measured, levels, activeIdx, nextIdx, fwd, back, bufSize, decoded, dropped, dropPct, hdr, modeLabel]);
+
   return (
-    <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[320px] overflow-y-auto custom-dark-scrollbar rounded-[14px] border border-[#2C2C2C] bg-[#141414] px-3.5 py-3 shadow-[0_20px_50px_rgba(0,0,0,0.95)]">
+    <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[330px] overflow-y-auto custom-dark-scrollbar rounded-[14px] border border-[#2C2C2C] bg-[#141414] px-3.5 py-3 shadow-[0_20px_50px_rgba(0,0,0,0.95)]">
       <div className="mb-2 flex items-center justify-between border-b border-[#262626] pb-1.5">
         <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#8E8E8E]">Stats For Nerds</span>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close stats"
-          className="sr-focusable rounded-[6px] p-1 border border-[#2C2C2C] bg-[#1A1A1A] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={copyDiagnostics}
+            aria-label="Copy diagnostics to clipboard"
+            title="Copy diagnostics to clipboard"
+            className="sr-focusable flex items-center gap-1 rounded-[6px] px-2 py-0.5 border border-[#2C2C2C] bg-[#1A1A1A] text-[10px] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-[#33D17A]" aria-hidden="true" />
+                <span className="text-[#33D17A]">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" aria-hidden="true" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close stats"
+            className="sr-focusable rounded-[6px] p-1 border border-[#2C2C2C] bg-[#1A1A1A] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <Section t="Video">
@@ -166,6 +268,9 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       <Section t="Adaptive Bitrate">
         <Row k="Bitrate" v={bps(bitrate)} />
         <Row k="Throughput" v={bps(measured)} />
+        {recentBw != null && recentBw > 0 ? (
+          <Row k="Session BW" v={bps(recentBw)} />
+        ) : null}
         <Row k="Mode" v={snap ? (snap.autoEnabled ? "auto" : "locked") : "—"} />
         <Row
           k="Rung"
@@ -179,6 +284,16 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
         {snap?.bandwidthEstimate != null ? (
           <Row k="ABR est" v={bps(snap.bandwidthEstimate)} />
         ) : null}
+        {snap?.throughputJitter != null ? (
+          <Row
+            k="Jitter"
+            v={`${(snap.throughputJitter * 100).toFixed(1)}% (${snap.throughputJitter < 0.12 ? "stable" : snap.throughputJitter <= 0.25 ? "normal" : "volatile"})`}
+            warn={snap.throughputJitter > 0.25}
+          />
+        ) : null}
+        {snap?.dynamicHeadroom != null ? (
+          <Row k="Headroom" v={`${snap.dynamicHeadroom.toFixed(2)}× required`} />
+        ) : null}
         {snap?.autoLevelCapping != null && snap.autoLevelCapping >= 0 ? (
           <Row k="Cap" v={`${snap.autoLevelCapping + 1} of ${levels.length}`} warn />
         ) : null}
@@ -188,9 +303,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
         {snap?.lastFragAgeMs != null ? (
           <Row k="Frag age" v={`${(snap.lastFragAgeMs / 1000).toFixed(0)}s`} warn={snap.lastFragAgeMs > 30000} />
         ) : null}
-        {/* FPS cap: only warn when actually capping below top. A stale
-            drop-note with MaxAuto at top + 0 dropped frames is history,
-            not a current cap — showing it always just cries wolf. */}
+        {/* FPS cap: only warn when actually capping below top. */}
         {snap?.fpsDropNoted &&
         snap?.maxAutoLevel != null &&
         levels.length > 0 &&
@@ -200,8 +313,13 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       </Section>
 
       <Section t="Buffer">
-        <Row k="Forward" v={`${fwd.toFixed(2)}s`} warn={fwd < 4} />
+        <Row
+          k="Forward"
+          v={`${fwd.toFixed(2)}s (${(fwd / segDur).toFixed(1)} seg)`}
+          warn={fwd < segDur}
+        />
         <Row k="Back" v={`${back.toFixed(2)}s`} />
+        <Row k="Seg grid" v={`${segDur.toFixed(1)}s`} />
         <Row k="Size" v={bufSize} />
       </Section>
 

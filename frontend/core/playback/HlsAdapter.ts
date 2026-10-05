@@ -522,6 +522,9 @@ function attachHlsJs(
         maxAutoLevel: maxAuto,
         lastFragAgeMs: lastFragBufferedAt > 0 ? Date.now() - lastFragBufferedAt : null,
         fpsDropNoted,
+        throughputJitter: Math.round(getThroughputJitter() * 1000) / 1000,
+        dynamicHeadroom: Math.round(getDynamicUpgradeHeadroom(forwardBuffer(), getSegmentDuration()) * 100) / 100,
+        segmentDuration: getSegmentDuration(),
       };
     },
     destroy() {
@@ -1129,6 +1132,9 @@ function attachNativeHls(
         maxAutoLevel: null,
         lastFragAgeMs: null,
         fpsDropNoted: null,
+        throughputJitter: null,
+        dynamicHeadroom: null,
+        segmentDuration: null,
       };
     },
     destroy() {
