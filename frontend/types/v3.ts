@@ -206,6 +206,8 @@ export type DatabaseStats = {
   shm_size_bytes: number;
   total_size_bytes: number;
   library_size_bytes: number;
+  assets_size_bytes?: number;
+  staging_size_bytes?: number;
   counts: {
     assets: number;
     versions: number;
@@ -248,12 +250,68 @@ export type DatabaseJob = {
   updated_at: string | null;
 };
 
+export type StorageBreakdown = {
+  total_disk_bytes: number;
+  video_bytes: number;
+  audio_bytes: number;
+  trickplay_bytes: number;
+  subtitles_bytes: number;
+  extras_bytes: number;
+  staging_bytes: number;
+};
+
+export type VideoRenditionInfo = {
+  id: string;
+  codec: string;
+  width: number;
+  height: number;
+  resolution_label: string;
+  aspect_ratio: string;
+  fps?: number | null;
+  bitrate_bps: number;
+  hdr_format?: string | null;
+  dolby_vision_profile?: string | null;
+  size_bytes: number;
+  ready: boolean;
+};
+
+export type AudioRenditionInfo = {
+  id: string;
+  codec: string;
+  channels: number;
+  channel_label: string;
+  bitrate_bps: number;
+  language?: string | null;
+  size_bytes: number;
+  ready: boolean;
+};
+
+export type SubtitleTrackInfo = {
+  id: string;
+  language: string;
+  label: string;
+  cue_count: number;
+  valid: boolean;
+};
+
 export type DatabaseAsset = {
   id: string;
   title: string;
   state: string;
   duration_seconds: number | null;
+  runtime_min?: number | null;
+  release_year?: number | null;
+  poster_url?: string | null;
+  backdrop_url?: string | null;
+  quality_badges?: Record<string, unknown>;
+  primary_aspect_ratio?: string;
+  size_insight?: string;
   created_at: string | null;
+  breakdown?: StorageBreakdown;
+  video_renditions?: VideoRenditionInfo[];
+  audio_renditions?: AudioRenditionInfo[];
+  subtitles?: SubtitleTrackInfo[];
+  trickplay_count?: number;
   versions: Array<{
     id: string;
     version: number;

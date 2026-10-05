@@ -158,9 +158,9 @@ def get_database_stats() -> dict[str, Any]:
 
     # On-disk media storage (the actual movies, not the SQLite file).
     library_root = Path(settings.library_root)
-    library_size = _dir_size_bytes(library_root / "assets") + _dir_size_bytes(
-        library_root / "staging"
-    )
+    assets_size = _dir_size_bytes(library_root / "assets")
+    staging_size = _dir_size_bytes(library_root / "staging")
+    library_size = assets_size + staging_size
 
     return {
         "database_file": str(db_path),
@@ -169,6 +169,8 @@ def get_database_stats() -> dict[str, Any]:
         "shm_size_bytes": _get_file_size(shm_path),
         "total_size_bytes": _get_file_size(db_path) + _get_file_size(wal_path) + _get_file_size(shm_path),
         "library_size_bytes": library_size,
+        "assets_size_bytes": assets_size,
+        "staging_size_bytes": staging_size,
         "counts": {
             "assets": asset_count,
             "versions": version_count,
@@ -412,15 +414,83 @@ def get_database_jobs() -> list[dict[str, Any]]:
         return result
 
 
+def _friendly_aspect_ratio(w: int | None, h: int | None) -> str:
+    if not w or not h:
+        return "16:9 Widescreen"
+    ratio = w / h
+    if abs(ratio - 2.39) <= 0.12 or abs(ratio - 2.40) <= 0.12:
+        return "2.39:1 Anamorphic"
+    elif abs(ratio - 1.85) <= 0.04:
+        return "1.85:1 Flat"
+    elif abs(ratio - (16 / 9)) <= 0.04:
+        return "16:9 Widescreen"
+    elif abs(ratio - (4 / 3)) <= 0.05:
+        return "4:3 Classic"
+    return f"{ratio:.2f}:1"
+
+
+def _resolution_label(w: int | None, h: int | None) -> str:
+    if not w or not h:
+        return "Unknown"
+    if w >= 3800 or h >= 2000:
+        return "4K UHD"
+    elif w >= 1900 or h >= 1000:
+        return "1080p FHD"
+    elif w >= 1200 or h >= 680:
+        return "720p HD"
+    elif w >= 800 or h >= 480:
+        return "480p SD"
+    return f"{h}p"
+
+
+def _channel_label(channels: int | None) -> str:
+    if channels == 6:
+        return "5.1 Surround"
+    elif channels == 8:
+        return "7.1 Surround"
+    elif channels == 2:
+        return "Stereo 2.0"
+    elif channels == 1:
+        return "Mono 1.0"
+    return f"{channels or 0}ch"
+
+
+def _generate_size_insight(asset: Asset, video_renditions: list[dict[str, Any]]) -> str:
+    if asset.state != "READY":
+        return "Encoding in progress · Staging source stored"
+    dur_min = (asset.duration_seconds or 0) / 60
+    four_k = next((r for r in video_renditions if r["resolution_label"] == "4K UHD"), None)
+    insights: list[str] = []
+    if dur_min >= 120:
+        insights.append(f"Extended {dur_min:.0f}m runtime")
+    if four_k:
+        mbps = (four_k["bitrate_bps"] or 0) / 1_000_000
+        if mbps >= 18.0:
+            insights.append(f"High-complexity grain ({mbps:.1f} Mbps 4K allocation)")
+        elif mbps <= 6.0:
+            insights.append(f"Efficient encode & low noise ({mbps:.1f} Mbps 4K allocation)")
+        else:
+            insights.append(f"{mbps:.1f} Mbps 4K allocation")
+    aspect = next((r["aspect_ratio"] for r in video_renditions if r.get("aspect_ratio")), None)
+    if aspect and "2.39:1" in aspect:
+        insights.append("Letterboxed raster")
+    return " · ".join(insights) if insights else "Standard encoding"
+
+
 @router.get("/assets")
 def get_database_assets() -> list[dict[str, Any]]:
-    """Retrieve full registry of assets with real on-disk storage figures."""
+    """Retrieve full registry of assets with granular on-disk storage breakdown and rendition specs."""
+    import json
     library_root = Path(settings.library_root)
     with SessionLocal() as session:
         assets = session.scalars(select(Asset).order_by(Asset.created_at.desc())).all()
         result = []
         for a in assets:
-            versions = session.scalars(select(AssetVersion).where(AssetVersion.asset_id == a.id)).all()
+            versions = session.scalars(
+                select(AssetVersion).where(AssetVersion.asset_id == a.id).order_by(AssetVersion.version.desc())
+            ).all()
+            primary_v = versions[0] if versions else None
+
             # Original ingest size is remembered in source_files even after the
             # pipeline reclaims the source file post-publish.
             source_rows = session.scalars(
@@ -434,6 +504,7 @@ def get_database_assets() -> list[dict[str, Any]]:
                     source_size_by_version.get(row.asset_version_id, 0)
                     + (row.size_bytes or 0)
                 )
+
             total_size = 0
             v_info = []
             for v in versions:
@@ -464,6 +535,7 @@ def get_database_assets() -> list[dict[str, Any]]:
                         not verdict["expects_published"] and verdict["staging_ok"]
                     ),
                 })
+
             # Asset-level extras (posters, TMDB art, title treatment) live
             # outside version dirs; include them so the total is truthful.
             asset_dir = library_root / "assets" / a.id
@@ -473,11 +545,139 @@ def get_database_assets() -> list[dict[str, Any]]:
             extras_bytes = max(0, extras_bytes)
             staging_area_bytes = _dir_size_bytes(library_root / "staging" / a.id)
             total_size += extras_bytes + staging_area_bytes
+
+            # Granular renditions breakdown
+            video_renditions_list: list[dict[str, Any]] = []
+            audio_renditions_list: list[dict[str, Any]] = []
+            subtitles_list: list[dict[str, Any]] = []
+            trickplay_bytes = 0
+            trickplay_count = 0
+            subtitles_bytes = 0
+            video_total_bytes = 0
+            audio_total_bytes = 0
+
+            if primary_v:
+                pub_path = Path(primary_v.published_path) if primary_v.published_path else None
+                stg_path = Path(primary_v.staging_path) if primary_v.staging_path else None
+                pkg_path = pub_path / "package" if pub_path else None
+
+                # Video renditions
+                vr_rows = session.scalars(
+                    select(VideoRendition)
+                    .where(VideoRendition.asset_version_id == primary_v.id)
+                    .order_by(VideoRendition.width.desc(), VideoRendition.bitrate_bps.desc())
+                ).all()
+                for vr in vr_rows:
+                    vr_dir = (pkg_path / vr.id) if (pkg_path and (pkg_path / vr.id).exists()) else (
+                        (stg_path / "video" / vr.id) if (stg_path and (stg_path / "video" / vr.id).exists()) else None
+                    )
+                    vr_size = _dir_size_bytes(vr_dir)
+                    video_total_bytes += vr_size
+                    video_renditions_list.append({
+                        "id": vr.id,
+                        "codec": vr.codec,
+                        "width": vr.width,
+                        "height": vr.height,
+                        "resolution_label": _resolution_label(vr.width, vr.height),
+                        "aspect_ratio": _friendly_aspect_ratio(vr.width, vr.height),
+                        "fps": vr.fps,
+                        "bitrate_bps": vr.bitrate_bps,
+                        "hdr_format": vr.hdr_format or "SDR",
+                        "dolby_vision_profile": vr.dolby_vision_profile,
+                        "size_bytes": vr_size,
+                        "ready": bool(vr.ready),
+                    })
+
+                # Audio renditions
+                ar_rows = session.scalars(
+                    select(AudioRendition)
+                    .where(AudioRendition.asset_version_id == primary_v.id)
+                    .order_by(AudioRendition.channels.desc(), AudioRendition.bitrate_bps.desc())
+                ).all()
+                for ar in ar_rows:
+                    ar_dir = (pkg_path / ar.id) if (pkg_path and (pkg_path / ar.id).exists()) else None
+                    ar_size = _dir_size_bytes(ar_dir)
+                    audio_total_bytes += ar_size
+                    audio_renditions_list.append({
+                        "id": ar.id,
+                        "codec": ar.codec,
+                        "channels": ar.channels,
+                        "channel_label": _channel_label(ar.channels),
+                        "bitrate_bps": ar.bitrate_bps,
+                        "language": ar.language or "en",
+                        "size_bytes": ar_size,
+                        "ready": bool(ar.ready),
+                    })
+
+                # Subtitles
+                sub_rows = session.scalars(
+                    select(SubtitleTrack).where(SubtitleTrack.asset_version_id == primary_v.id)
+                ).all()
+                for s in sub_rows:
+                    subtitles_list.append({
+                        "id": s.id,
+                        "language": s.language,
+                        "label": s.label or s.language,
+                        "cue_count": s.cue_count or 0,
+                        "valid": bool(s.valid),
+                    })
+                if pub_path and (pub_path / "subtitles").exists():
+                    subtitles_bytes = _dir_size_bytes(pub_path / "subtitles")
+
+                # Trickplay
+                if pub_path and (pub_path / "trickplay").exists():
+                    tp_dir = pub_path / "trickplay"
+                    trickplay_bytes = _dir_size_bytes(tp_dir)
+                    try:
+                        trickplay_count = len(list(tp_dir.glob("*")))
+                    except OSError:
+                        trickplay_count = 0
+
+            # Quality badges
+            quality_parsed: dict[str, Any] = {}
+            if a.quality_badges_json:
+                try:
+                    quality_parsed = json.loads(a.quality_badges_json)
+                except Exception:
+                    quality_parsed = {}
+
+            # Primary aspect ratio & size insight
+            primary_aspect = (
+                video_renditions_list[0]["aspect_ratio"]
+                if video_renditions_list
+                else "16:9 Widescreen"
+            )
+            size_insight = _generate_size_insight(a, video_renditions_list)
+
+            # Consolidated storage breakdown
+            active_staging_bytes = staging_area_bytes + sum(v["staging_bytes"] for v in v_info)
+            breakdown = {
+                "total_disk_bytes": total_size,
+                "video_bytes": video_total_bytes,
+                "audio_bytes": audio_total_bytes,
+                "trickplay_bytes": trickplay_bytes,
+                "subtitles_bytes": subtitles_bytes,
+                "extras_bytes": extras_bytes,
+                "staging_bytes": active_staging_bytes,
+            }
+
             result.append({
                 "id": a.id,
                 "title": a.title,
                 "state": a.state,
                 "duration_seconds": a.duration_seconds,
+                "runtime_min": a.runtime_min or (int(round(a.duration_seconds / 60)) if a.duration_seconds else None),
+                "release_year": a.release_year,
+                "poster_url": a.poster_url,
+                "backdrop_url": a.backdrop_url,
+                "quality_badges": quality_parsed,
+                "primary_aspect_ratio": primary_aspect,
+                "size_insight": size_insight,
+                "breakdown": breakdown,
+                "video_renditions": video_renditions_list,
+                "audio_renditions": audio_renditions_list,
+                "subtitles": subtitles_list,
+                "trickplay_count": trickplay_count,
                 "created_at": a.created_at.isoformat() if a.created_at else None,
                 "versions": v_info,
                 "estimated_size_bytes": total_size,
