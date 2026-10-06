@@ -3,7 +3,7 @@
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
+import { useAdaptiveTint, extractTintFromImage, setCachedTint } from "@/hooks/useAdaptiveTint";
 
 interface MovieItem {
   _id: string;
@@ -17,6 +17,29 @@ interface MovieItem {
 // Global cache of loaded URLs to eliminate any 1-frame skeleton flicker on re-renders
 const loadedUrlCache = new Set<string>();
 
+const CINEMA_FALLBACK_PALETTES = [
+  "rgb(244, 114, 45)",  // Radiant Amber
+  "rgb(56, 140, 248)",  // Electric Sapphire
+  "rgb(239, 45, 86)",   // Vibrant Crimson
+  "rgb(20, 184, 166)",  // Luminous Emerald/Teal
+  "rgb(168, 85, 247)",  // Radiant Violet
+  "rgb(245, 158, 11)",  // Golden Topaz
+  "rgb(244, 63, 134)",  // Neon Rose
+  "rgb(14, 165, 233)",  // Cyan
+];
+
+function getDeterministicMovieTint(movie?: MovieItem): string {
+  if (!movie) return "rgb(244, 114, 45)";
+  const str = movie.assetId || movie.title || "";
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  const idx = Math.abs(hash) % CINEMA_FALLBACK_PALETTES.length;
+  return CINEMA_FALLBACK_PALETTES[idx];
+}
+
 function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
   const [loaded, setLoaded] = useState(() =>
     Boolean(movie?.posterUrl && loadedUrlCache.has(movie.posterUrl))
@@ -26,7 +49,8 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
 
   const displaySrc = fallbackUrl || movie?.posterUrl || null;
   const isFallback = Boolean(movie && fallbackUrl && fallbackUrl !== movie.posterUrl);
-  const tint = useAdaptiveTint(movie?.posterUrl ?? null);
+  const adaptiveTint = useAdaptiveTint(displaySrc);
+  const effectiveTint = adaptiveTint || (movie ? getDeterministicMovieTint(movie) : null);
 
   // Sync state if movie prop changes
   useEffect(() => {
@@ -55,19 +79,35 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
       aria-hidden="true"
       className="relative aspect-[2/3] w-32 sm:w-44 md:w-52 shrink-0 select-none transform-gpu -translate-y-1 sm:-translate-y-1.5"
     >
-      {/* 1. Emitted Atmospheric Color Bloom — Replaces flat black floor with organic movie light that blends and clashes with neighbors */}
-      {tint && (
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute -inset-8 sm:-inset-14 -z-10 rounded-full transition-opacity duration-700 ease-out will-change-[opacity,transform] ${
-            loaded ? "opacity-35 sm:opacity-40" : "opacity-0"
-          }`}
-          style={{
-            background: `radial-gradient(circle, ${tint} 0%, ${tint} 22%, transparent 70%)`,
-            filter: "blur(28px)",
-            transform: "translateZ(0)",
-          }}
-        />
+      {/* 1. Emitted Atmospheric Color Blooms — Rich dual-layer light spill that paints the background floor */}
+      {effectiveTint && (
+        <>
+          {/* Layer A: Broad Volumetric Atmosphere Floor Flood (spills ~160px out, clashing with neighboring rows) */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute -inset-20 sm:-inset-32 md:-inset-40 -z-10 rounded-full transition-opacity duration-700 ease-out will-change-[opacity,transform] ${
+              loaded ? "opacity-80 sm:opacity-90" : "opacity-35"
+            }`}
+            style={{
+              background: `radial-gradient(circle at center, ${effectiveTint} 0%, ${effectiveTint} 35%, ${effectiveTint} 55%, transparent 85%)`,
+              filter: "blur(54px)",
+              transform: "translateZ(0)",
+            }}
+          />
+
+          {/* Layer B: Intense Silhouette Backlight Halation (concentrated radiant aura directly framing the card) */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute -inset-8 sm:-inset-14 md:-inset-16 -z-10 rounded-full transition-opacity duration-700 ease-out will-change-[opacity,transform] ${
+              loaded ? "opacity-95 sm:opacity-100" : "opacity-45"
+            }`}
+            style={{
+              background: `radial-gradient(circle at center, ${effectiveTint} 15%, ${effectiveTint} 50%, transparent 85%)`,
+              filter: "blur(26px)",
+              transform: "translateZ(0)",
+            }}
+          />
+        </>
       )}
 
       {/* 2. Elevated Physical Poster Card Plaque */}
@@ -84,11 +124,22 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
           <img
             ref={imgRef}
             src={displaySrc}
+            crossOrigin="anonymous"
             alt={movie.title}
             loading="eager"
             decoding="async"
             onLoad={() => {
               if (displaySrc) loadedUrlCache.add(displaySrc);
+              if (imgRef.current && displaySrc) {
+                try {
+                  const directTint = extractTintFromImage(imgRef.current);
+                  if (directTint) {
+                    setCachedTint(displaySrc, directTint);
+                  }
+                } catch {
+                  // Ignore canvas read error
+                }
+              }
               setLoaded(true);
             }}
             onError={() => {
@@ -296,12 +347,12 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
         </div>
       </div>
 
-      {/* Pure Obsidian Center Vignette: Protects card readability with zero red tint */}
+      {/* Soft Center Vignette: Focuses the eye on the foreground auth modal while allowing the ambient light to flood through */}
       <div
         className="absolute inset-0 z-10 pointer-events-none"
         style={{
           background:
-            "radial-gradient(circle at center, rgba(10,10,10,0.82) 0%, rgba(10,10,10,0.58) 320px, rgba(10,10,10,0.18) 640px, rgba(10,10,10,0.48) 100%)",
+            "radial-gradient(circle at center, rgba(10,10,10,0.45) 0%, rgba(10,10,10,0.22) 360px, rgba(10,10,10,0.06) 650px, rgba(10,10,10,0.35) 100%)",
         }}
       />
 

@@ -108,11 +108,9 @@ export function extractTintFromImage(img: HTMLImageElement): string | null {
         ]
       : avg;
     const [h, s, l] = toHsl(base[0], base[1], base[2]);
-    const [fr, fg, fb] = fromHsl(
-      h,
-      Math.min(1, s * 1.8),
-      Math.min(0.62, l * 1.08 + 0.03),
-    );
+    const boostS = s > 0.08 ? Math.max(0.65, Math.min(1, s * 2.2)) : s;
+    const boostL = Math.max(0.46, Math.min(0.64, l * 1.15 + 0.05));
+    const [fr, fg, fb] = fromHsl(h, boostS, boostL);
     return `rgb(${fr}, ${fg}, ${fb})`;
   } catch {
     return null;
