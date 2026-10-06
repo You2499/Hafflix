@@ -553,34 +553,42 @@ video::cue,
   }
 }
 
+/* Hardware Acceleration & Layout Containment for all Continuous Tracks */
+.animate-marquee-track-1,
+.animate-marquee-track-2,
+.animate-marquee-track-3,
+.animate-marquee-track-4,
+.animate-marquee-track-5 {
+  contain: layout paint;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: translate3d(0, 0, 0);
+}
+
 /* Row 1 (Top): Left Drift — 72s */
 .animate-marquee-track-1 {
   animation: marquee-3set-left 72s linear infinite;
-  will-change: transform;
 }
 
 /* Row 2 (Upper-Mid): Right Drift — 88s */
 .animate-marquee-track-2 {
   animation: marquee-3set-right 88s linear infinite;
-  will-change: transform;
 }
 
 /* Row 3 (Center): Left Drift — 58s (lively focal speed) */
 .animate-marquee-track-3 {
   animation: marquee-3set-left 58s linear infinite;
-  will-change: transform;
 }
 
 /* Row 4 (Lower-Mid): Right Drift — 104s (stately slow drift) */
 .animate-marquee-track-4 {
   animation: marquee-3set-right 104s linear infinite;
-  will-change: transform;
 }
 
 /* Row 5 (Bottom): Left Drift — 82s */
 .animate-marquee-track-5 {
   animation: marquee-3set-left 82s linear infinite;
-  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {

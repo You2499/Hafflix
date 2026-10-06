@@ -28,6 +28,7 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
         ease: [0.16, 1, 0.3, 1],
       }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto sm:overflow-hidden bg-[#0A0A0A] text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
+      style={{ transform: "translateZ(0)" }}
     >
       {/* 1. Dynamic Cinematic Backdrop: 3 continuous high-visibility poster marquee tracks */}
       <CinematicBackdrop isLogout={isLogout} />

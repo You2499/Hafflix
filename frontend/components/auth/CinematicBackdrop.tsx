@@ -17,7 +17,7 @@ interface MovieItem {
 // Global cache of loaded URLs to eliminate any 1-frame skeleton flicker on re-renders
 const loadedUrlCache = new Set<string>();
 
-function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
+const MarqueePosterCard = React.memo(function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
   const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
@@ -53,10 +53,11 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
   return (
     <div
       aria-hidden="true"
-      className="relative aspect-[2/3] w-32 sm:w-44 md:w-52 shrink-0 select-none transform-gpu -translate-y-1 sm:-translate-y-1.5"
+      className="relative aspect-[2/3] w-32 sm:w-44 md:w-52 shrink-0 select-none"
+      style={{ contain: "layout paint" }}
     >
-      {/* Elevated Physical Poster Card Plaque — Pristine opaque artwork, ZERO color wash */}
-      <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-white/[0.14] border-t-white/[0.28] border-b-white/[0.06] bg-[#161616] shadow-[0_22px_48px_rgba(0,0,0,0.92),0_8px_20px_rgba(0,0,0,0.65)] ring-1 ring-inset ring-white/[0.08]">
+      {/* Elevated Physical Poster Card Plaque — Hardware-accelerated, crisp single shadow */}
+      <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-white/[0.12] border-t-white/[0.22] border-b-white/[0.04] bg-[#161616] shadow-[0_12px_28px_rgba(0,0,0,0.85)]">
         {/* Spotlight Blurred Skeleton Base: Dissolves out cleanly once image loads */}
         <div
           className={`absolute inset-0 hx-skel bg-[#1C1C1C] rounded-[12px] pointer-events-none transition-opacity duration-500 ease-out ${
@@ -117,7 +118,7 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
       </div>
     </div>
   );
-}
+});
 
 // 10-item dummy list for consistent wide track geometry before Convex responds
 const PLACEHOLDER_ITEMS: (MovieItem | undefined)[] = Array(10).fill(undefined);
@@ -193,7 +194,7 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#0A0A0A] select-none animate-backdrop-in will-change-[opacity]"
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#0A0A0A] select-none"
     >
       {/* 1. Base Background Ambient Wash Floor — Spotlight-grade expansive atmospheric bloom */}
       <div
@@ -213,35 +214,36 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
           }}
         />
 
-        {/* Secondary Clashing Chromatic Atmospheric Bloom (Upper-Left field) */}
+        {/* Secondary Clashing Chromatic Atmospheric Bloom (Upper-Left field) — Hardware-native radial gradient */}
         {secondaryTint && (
           <div
             className="absolute -top-[15%] -left-[15%] w-[90vw] h-[90vh] rounded-full transition-opacity duration-700 ease-out"
             style={{
-              background: `radial-gradient(circle at center, ${secondaryTint} 0%, transparent 68%)`,
+              background: `radial-gradient(circle at center, ${secondaryTint} 0%, color-mix(in srgb, ${secondaryTint} 25%, transparent) 40%, transparent 70%)`,
               opacity: isBaseWashVisible ? 0.45 : 0,
-              filter: "blur(64px)",
               transform: "translateZ(0)",
             }}
           />
         )}
 
-        {/* Tertiary Clashing Chromatic Atmospheric Bloom (Lower-Right field) */}
+        {/* Tertiary Clashing Chromatic Atmospheric Bloom (Lower-Right field) — Hardware-native radial gradient */}
         {tertiaryTint && (
           <div
             className="absolute -bottom-[15%] -right-[15%] w-[90vw] h-[90vh] rounded-full transition-opacity duration-700 ease-out"
             style={{
-              background: `radial-gradient(circle at center, ${tertiaryTint} 0%, transparent 68%)`,
+              background: `radial-gradient(circle at center, ${tertiaryTint} 0%, color-mix(in srgb, ${tertiaryTint} 25%, transparent) 40%, transparent 70%)`,
               opacity: isBaseWashVisible ? 0.45 : 0,
-              filter: "blur(64px)",
               transform: "translateZ(0)",
             }}
           />
         )}
       </div>
 
-      {/* 5 Continuous Poster Marquee Tracks — Complete Edge-to-Edge Coverage, Zero Empty Slots */}
-      <div className="absolute inset-x-0 -inset-y-10 sm:-inset-y-16 flex flex-col justify-center items-center gap-2.5 sm:gap-4 md:gap-5 opacity-100 brightness-[0.95] contrast-[1.1] saturate-[1.05] scale-[1.02] sm:scale-105 select-none">
+      {/* 5 Continuous Poster Marquee Tracks — Hardware Isolated Compositor Plane, Zero Layout Reflow */}
+      <div
+        className="absolute inset-x-0 -inset-y-10 sm:-inset-y-16 flex flex-col justify-center items-center gap-2.5 sm:gap-4 md:gap-5 opacity-100 select-none"
+        style={{ contain: "layout paint" }}
+      >
         {/* Track 1: Drift Left (72s) — Top Row */}
         <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2 animate-marquee-track-1">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5">

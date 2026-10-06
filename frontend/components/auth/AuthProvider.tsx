@@ -146,7 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     return (
       <AuthContext value={{ session: null, logout, updateSession, isAdmin: false }}>
-        <ProfileSelector onLogin={handleLogin} />
+        <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
       </AuthContext>
     );
   }
