@@ -43,6 +43,101 @@ function fromHsl(h: number, s: number, l: number): [number, number, number] {
   ];
 }
 
+export function getCachedTint(src: string): string | null {
+  return cache.get(src) ?? null;
+}
+
+export function setCachedTint(src: string, color: string): void {
+  cache.set(src, color);
+}
+
+export function extractTintFromImage(img: HTMLImageElement): string | null {
+  try {
+    const cw = 32;
+    const ch = 32;
+    const canvas = document.createElement("canvas");
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx || !img.naturalWidth || !img.naturalHeight) return null;
+    ctx.drawImage(
+      img,
+      0,
+      img.naturalHeight * 0.25,
+      img.naturalWidth,
+      img.naturalHeight * 0.75,
+      0,
+      0,
+      cw,
+      ch,
+    );
+    const data = ctx.getImageData(0, 0, cw, ch).data;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let n = 0;
+    let vivid: [number, number, number] | null = null;
+    let vividScore = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      const pr = data[i];
+      const pg = data[i + 1];
+      const pb = data[i + 2];
+      r += pr;
+      g += pg;
+      b += pb;
+      n += 1;
+      const chroma = Math.max(pr, pg, pb) - Math.min(pr, pg, pb);
+      const peak = Math.max(pr, pg, pb);
+      if (chroma > vividScore && peak > 60 && peak < 230) {
+        vividScore = chroma;
+        vivid = [pr, pg, pb];
+      }
+    }
+    if (n === 0) return null;
+    const avg: [number, number, number] = [
+      Math.round(r / n),
+      Math.round(g / n),
+      Math.round(b / n),
+    ];
+    const base: [number, number, number] = vivid
+      ? [
+          Math.round(avg[0] * 0.3 + vivid[0] * 0.7),
+          Math.round(avg[1] * 0.3 + vivid[1] * 0.7),
+          Math.round(avg[2] * 0.3 + vivid[2] * 0.7),
+        ]
+      : avg;
+    const [h, s, l] = toHsl(base[0], base[1], base[2]);
+    const [fr, fg, fb] = fromHsl(
+      h,
+      Math.min(1, s * 1.8),
+      Math.min(0.62, l * 1.08 + 0.03),
+    );
+    return `rgb(${fr}, ${fg}, ${fb})`;
+  } catch {
+    return null;
+  }
+}
+
+export function fetchAdaptiveTint(src: string): Promise<string | null> {
+  const hit = cache.get(src);
+  if (hit) return Promise.resolve(hit);
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = "low";
+    img.onload = () => {
+      const color = extractTintFromImage(img);
+      if (color) cache.set(src, color);
+      resolve(color);
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
 /**
  * Adaptive single-color tint sampled from the lower portion of an image —
  * the tones that melt into the page behind the billboard. Bottom-weighted
@@ -71,92 +166,13 @@ export function useAdaptiveTint(src: string | null): string | null {
       return;
     }
     let cancelled = false;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.decoding = "async";
-    (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = "low";
-    img.onload = () => {
-      if (cancelled) return;
-      try {
-        const cw = 32;
-        const ch = 32;
-        const canvas = document.createElement("canvas");
-        canvas.width = cw;
-        canvas.height = ch;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (!ctx || !img.naturalWidth || !img.naturalHeight) return;
-        ctx.drawImage(
-          img,
-          0,
-          img.naturalHeight * 0.25,
-          img.naturalWidth,
-          img.naturalHeight * 0.75,
-          0,
-          0,
-          cw,
-          ch,
-        );
-        const data = ctx.getImageData(0, 0, cw, ch).data;
-        let r = 0;
-        let g = 0;
-        let b = 0;
-        let n = 0;
-        // Most chromatic well-exposed pixel steers the mix away from mud.
-        let vivid: [number, number, number] | null = null;
-        let vividScore = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          if (data[i + 3] < 128) continue;
-          const pr = data[i];
-          const pg = data[i + 1];
-          const pb = data[i + 2];
-          r += pr;
-          g += pg;
-          b += pb;
-          n += 1;
-          const chroma = Math.max(pr, pg, pb) - Math.min(pr, pg, pb);
-          const peak = Math.max(pr, pg, pb);
-          if (chroma > vividScore && peak > 60 && peak < 230) {
-            vividScore = chroma;
-            vivid = [pr, pg, pb];
-          }
-        }
-        if (n === 0) return;
-        const avg: [number, number, number] = [
-          Math.round(r / n),
-          Math.round(g / n),
-          Math.round(b / n),
-        ];
-        const base: [number, number, number] = vivid
-          ? [
-              Math.round(avg[0] * 0.3 + vivid[0] * 0.7),
-              Math.round(avg[1] * 0.3 + vivid[1] * 0.7),
-              Math.round(avg[2] * 0.3 + vivid[2] * 0.7),
-            ]
-          : avg;
-        const [h, s, l] = toHsl(base[0], base[1], base[2]);
-        // Unmuted: steer hard toward the most chromatic pixel and lift
-        // saturation well past neutral, with a gentle lightness floor so
-        // the wash reads as color, never mud.
-        const [fr, fg, fb] = fromHsl(
-          h,
-          Math.min(1, s * 1.8),
-          Math.min(0.62, l * 1.08 + 0.03),
-        );
-        const color = `rgb(${fr}, ${fg}, ${fb})`;
-        cache.set(src, color);
-        if (!cancelled) setTint(color);
-      } catch {
-        // Tainted canvas (no CORS) — keep the flat fallback.
+    fetchAdaptiveTint(src).then((color) => {
+      if (!cancelled && color) {
+        setTint(color);
       }
-    };
-    img.onerror = () => {
-      // Unreadable art keeps the flat fallback.
-    };
-    img.src = src;
+    });
     return () => {
       cancelled = true;
-      img.onload = null;
-      img.onerror = null;
     };
   }, [src]);
 

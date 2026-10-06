@@ -3,6 +3,7 @@
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
 
 interface MovieItem {
   _id: string;
@@ -13,22 +14,32 @@ interface MovieItem {
   titleTreatmentUrl?: string;
 }
 
+// Global cache of loaded URLs to eliminate any 1-frame skeleton flicker on re-renders
+const loadedUrlCache = new Set<string>();
+
 function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(() =>
+    Boolean(movie?.posterUrl && loadedUrlCache.has(movie.posterUrl))
+  );
   const [src, setSrc] = useState(movie?.posterUrl ?? "");
   const imgRef = useRef<HTMLImageElement | null>(null);
   const isFallback = Boolean(movie && src && src !== movie.posterUrl);
+  const tint = useAdaptiveTint(movie?.posterUrl ?? null);
 
   // Sync state if movie prop changes
   useEffect(() => {
     if (movie?.posterUrl) {
       setSrc(movie.posterUrl);
+      if (loadedUrlCache.has(movie.posterUrl)) {
+        setLoaded(true);
+      }
     }
   }, [movie?.posterUrl]);
 
-  // If the browser already has the image cached/complete, reveal immediately
+  // If the browser already has the image cached/complete in memory, reveal immediately
   useEffect(() => {
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      if (src) loadedUrlCache.add(src);
       setLoaded(true);
     }
   }, [src]);
@@ -36,63 +47,83 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
   return (
     <div
       aria-hidden="true"
-      className="relative aspect-[2/3] w-32 sm:w-44 md:w-52 shrink-0 overflow-hidden rounded-[12px] border border-white/[0.14] border-t-white/[0.28] border-b-white/[0.06] bg-[#161616] select-none shadow-[0_22px_48px_rgba(0,0,0,0.92),0_8px_20px_rgba(0,0,0,0.65)] ring-1 ring-inset ring-white/[0.08] transform-gpu -translate-y-1 sm:-translate-y-1.5"
+      className="relative aspect-[2/3] w-32 sm:w-44 md:w-52 shrink-0 select-none transform-gpu -translate-y-1 sm:-translate-y-1.5"
     >
-      {/* 1. Spotlight Blurred Skeleton Base: ONLY present UNTIL image is loaded */}
-      {!loaded && (
-        <div className="absolute inset-0 hx-skel bg-[#1C1C1C] rounded-[12px] flex flex-col justify-end p-3 sm:p-4 pointer-events-none">
-          <div className="h-3 sm:h-4 w-3/4 rounded bg-[#262626] mb-1.5" />
-          <div className="h-2 sm:h-2.5 w-1/2 rounded bg-[#202020]" />
-        </div>
-      )}
-
-      {/* 2. Base Poster Artwork — reveals independently the moment it loads */}
-      {movie && (
-        <img
-          ref={imgRef}
-          src={src}
-          alt={movie.title}
-          loading="eager"
-          decoding="async"
-          onLoad={() => setLoaded(true)}
-          onError={() => {
-            if (src !== movie.fallbackUrl && movie.fallbackUrl) {
-              setSrc(movie.fallbackUrl);
-            }
-          }}
-          className={`h-full w-full object-cover pointer-events-none transition-opacity duration-200 ease-out ${
-            loaded ? "opacity-100" : "opacity-0"
+      {/* 1. Emitted Atmospheric Color Bloom — Replaces flat black floor with organic movie light that blends and clashes with neighbors */}
+      {tint && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute -inset-8 sm:-inset-14 -z-10 rounded-full transition-opacity duration-700 ease-out will-change-[opacity,transform] ${
+            loaded ? "opacity-35 sm:opacity-40" : "opacity-0"
           }`}
+          style={{
+            background: `radial-gradient(circle, ${tint} 0%, ${tint} 22%, transparent 70%)`,
+            filter: "blur(28px)",
+            transform: "translateZ(0)",
+          }}
         />
       )}
 
-      {/* 3. Fallback Scrim & Title if primary theatrical poster falls back to landscape backdrop */}
-      {isFallback && loaded && (
-        <>
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.55) 30%, rgba(0,0,0,0.1) 60%, transparent 100%)",
+      {/* 2. Elevated Physical Poster Card Plaque */}
+      <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-white/[0.14] border-t-white/[0.28] border-b-white/[0.06] bg-[#161616] shadow-[0_22px_48px_rgba(0,0,0,0.92),0_8px_20px_rgba(0,0,0,0.65)] ring-1 ring-inset ring-white/[0.08]">
+        {/* Spotlight Blurred Skeleton Base: Clean blurred box that dissolves out without DOM unmounts */}
+        <div
+          className={`absolute inset-0 hx-skel bg-[#1C1C1C] rounded-[12px] pointer-events-none transition-opacity duration-500 ease-out ${
+            loaded ? "opacity-0" : "opacity-100"
+          }`}
+        />
+
+        {/* Base Poster Artwork — reveals with a silk-smooth cross-dissolve over the skeleton */}
+        {movie && (
+          <img
+            ref={imgRef}
+            src={src}
+            alt={movie.title}
+            loading="eager"
+            decoding="async"
+            onLoad={() => {
+              if (src) loadedUrlCache.add(src);
+              setLoaded(true);
             }}
+            onError={() => {
+              if (src !== movie.fallbackUrl && movie.fallbackUrl) {
+                setSrc(movie.fallbackUrl);
+              }
+            }}
+            className={`absolute inset-0 h-full w-full object-cover pointer-events-none transition-opacity duration-500 ease-out ${
+              loaded ? "opacity-100" : "opacity-0"
+            }`}
           />
-          <div className="absolute inset-x-2 bottom-3 z-10 flex flex-col items-center justify-end pointer-events-none">
-            {movie?.titleTreatmentUrl ? (
-              <img
-                src={movie.titleTreatmentUrl}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="max-h-10 sm:max-h-12 w-auto max-w-[90%] object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
-              />
-            ) : (
-              <span className="font-sans text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white text-center line-clamp-2 px-1 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
-                {movie?.title}
-              </span>
-            )}
-          </div>
-        </>
-      )}
+        )}
+
+        {/* Fallback Scrim & Title if primary theatrical poster falls back to landscape backdrop */}
+        {isFallback && loaded && (
+          <>
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.55) 30%, rgba(0,0,0,0.1) 60%, transparent 100%)",
+              }}
+            />
+            <div className="absolute inset-x-2 bottom-3 z-10 flex flex-col items-center justify-end pointer-events-none">
+              {movie?.titleTreatmentUrl ? (
+                <img
+                  src={movie.titleTreatmentUrl}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="max-h-10 sm:max-h-12 w-auto max-w-[90%] object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
+                />
+              ) : (
+                <span className="font-sans text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white text-center line-clamp-2 px-1 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                  {movie?.title}
+                </span>
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -167,17 +198,17 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
         <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2 animate-marquee-track-1">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5">
             {track1.map((movie, idx) => (
-              <MarqueePosterCard key={`t1-a-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t1-a-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track1.map((movie, idx) => (
-              <MarqueePosterCard key={`t1-b-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t1-b-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track1.map((movie, idx) => (
-              <MarqueePosterCard key={`t1-c-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t1-c-slot-${idx}`} movie={movie} />
             ))}
           </div>
         </div>
@@ -186,17 +217,17 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
         <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2 animate-marquee-track-2">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5">
             {track2.map((movie, idx) => (
-              <MarqueePosterCard key={`t2-a-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t2-a-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track2.map((movie, idx) => (
-              <MarqueePosterCard key={`t2-b-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t2-b-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track2.map((movie, idx) => (
-              <MarqueePosterCard key={`t2-c-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t2-c-slot-${idx}`} movie={movie} />
             ))}
           </div>
         </div>
@@ -205,17 +236,17 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
         <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2 animate-marquee-track-3">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5">
             {track3.map((movie, idx) => (
-              <MarqueePosterCard key={`t3-a-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t3-a-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track3.map((movie, idx) => (
-              <MarqueePosterCard key={`t3-b-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t3-b-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track3.map((movie, idx) => (
-              <MarqueePosterCard key={`t3-c-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t3-c-slot-${idx}`} movie={movie} />
             ))}
           </div>
         </div>
@@ -224,17 +255,17 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
         <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2 animate-marquee-track-4">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5">
             {track4.map((movie, idx) => (
-              <MarqueePosterCard key={`t4-a-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t4-a-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track4.map((movie, idx) => (
-              <MarqueePosterCard key={`t4-b-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t4-b-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track4.map((movie, idx) => (
-              <MarqueePosterCard key={`t4-c-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t4-c-slot-${idx}`} movie={movie} />
             ))}
           </div>
         </div>
@@ -243,17 +274,17 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
         <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2 animate-marquee-track-5">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5">
             {track5.map((movie, idx) => (
-              <MarqueePosterCard key={`t5-a-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t5-a-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track5.map((movie, idx) => (
-              <MarqueePosterCard key={`t5-b-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t5-b-slot-${idx}`} movie={movie} />
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5" aria-hidden="true">
             {track5.map((movie, idx) => (
-              <MarqueePosterCard key={`t5-c-${movie?._id ?? "skel"}-${idx}`} movie={movie} />
+              <MarqueePosterCard key={`t5-c-slot-${idx}`} movie={movie} />
             ))}
           </div>
         </div>
