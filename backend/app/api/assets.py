@@ -267,7 +267,6 @@ def update_asset_metadata(asset_id: str, payload: AssetMetadataUpdate) -> dict[s
                         storage.library_root / "assets" / asset.id / "backdrop_custom.webp",
                         storage.library_root / "assets" / asset.id / "backdrop_custom.png",
                         asset_dir / "tmdb" / "backdrop.jpg",
-                        asset_dir / "thumbnails" / "thumb-atlas-0.webp",
                         asset_dir / "thumbnails" / "backdrop.webp",
                     ]:
                         if candidate.is_file():
@@ -360,7 +359,6 @@ async def upload_asset_poster(asset_id: str, file: UploadFile = File(...)) -> di
                 storage.library_root / "assets" / asset_id / "backdrop_custom.webp",
                 storage.library_root / "assets" / asset_id / "backdrop_custom.png",
                 asset_dir / "tmdb" / "backdrop.jpg",
-                asset_dir / "thumbnails" / "thumb-atlas-0.webp",
                 asset_dir / "thumbnails" / "backdrop.webp",
             ]:
                 if candidate.is_file():

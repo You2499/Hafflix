@@ -335,7 +335,6 @@ def _sync_treatment_to_convex_if_ready(asset_id: str, treatment_url: str) -> Non
                     storage.library_root / "assets" / asset_id / "backdrop_custom.webp",
                     storage.library_root / "assets" / asset_id / "backdrop_custom.png",
                     asset_dir / "tmdb" / "backdrop.jpg",
-                    asset_dir / "thumbnails" / "thumb-atlas-0.webp",
                     asset_dir / "thumbnails" / "backdrop.webp",
                 ]:
                     if candidate.is_file():

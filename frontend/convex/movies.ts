@@ -106,6 +106,7 @@ export const updateMovieTints = mutation({
     assetId: v.string(),
     posterTint: v.optional(v.string()),
     backdropTint: v.optional(v.string()),
+    clearBackdropTint: v.optional(v.boolean()),
     tintColor: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -115,8 +116,19 @@ export const updateMovieTints = mutation({
       .first();
     if (!movie) return { updated: false };
 
-    const patch: { posterTint?: string; backdropTint?: string; tintColor?: string } = {};
     const effectivePoster = args.posterTint ?? args.tintColor;
+
+    if (args.clearBackdropTint && movie.backdropTint !== undefined) {
+      const { backdropTint: _removed, ...rest } = movie;
+      const nextDoc = {
+        ...rest,
+        ...(effectivePoster ? { posterTint: effectivePoster, tintColor: effectivePoster } : {}),
+      };
+      await ctx.db.replace(movie._id, nextDoc);
+      return { id: movie._id, updated: true, clearedBackdropTint: true };
+    }
+
+    const patch: { posterTint?: string; backdropTint?: string; tintColor?: string } = {};
     if (effectivePoster && (!movie.posterTint || movie.posterTint !== effectivePoster)) {
       patch.posterTint = effectivePoster;
     }

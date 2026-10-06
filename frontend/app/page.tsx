@@ -495,19 +495,35 @@ export default function HafflixPage() {
     return publishedMovies.find((m) => m.assetId === heroAsset.id) ?? null;
   }, [heroAsset?.id, publishedMovies]);
 
-  // Primary: 16:9 landscape backdrop tint from Convex (0ms latency, zero canvas computation)
+  // Primary: If the asset has a landscape backdrop, use backdropTint from Convex (0ms latency).
+  // If the asset has only a vertical poster (or no backdrop), use posterTint from Convex.
   // Fallback: client-side adaptive tint sampled from heroArt
-  const heroTint = publishedHero?.backdropTint || clientHeroTint;
-
-  // Seed Convex with newly extracted backdrop tint if missing from earlier pipeline runs
-  useEffect(() => {
-    if (heroAsset?.id && publishedHero && !publishedHero.backdropTint && clientHeroTint) {
-      updateMovieTintsMutation({
-        assetId: heroAsset.id,
-        backdropTint: clientHeroTint,
-      }).catch(() => {});
+  const heroTint = useMemo(() => {
+    if (heroAsset?.backdropUrl && publishedHero?.backdropTint) {
+      return publishedHero.backdropTint;
     }
-  }, [heroAsset?.id, publishedHero, clientHeroTint, updateMovieTintsMutation]);
+    return publishedHero?.posterTint || publishedHero?.tintColor || clientHeroTint;
+  }, [heroAsset?.backdropUrl, publishedHero, clientHeroTint]);
+
+  // Seed Convex with newly extracted tint if missing from earlier pipeline runs
+  useEffect(() => {
+    if (!heroAsset?.id || !publishedHero || !clientHeroTint) return;
+    if (heroAsset.backdropUrl) {
+      if (!publishedHero.backdropTint) {
+        updateMovieTintsMutation({
+          assetId: heroAsset.id,
+          backdropTint: clientHeroTint,
+        }).catch(() => {});
+      }
+    } else {
+      if (!publishedHero.posterTint) {
+        updateMovieTintsMutation({
+          assetId: heroAsset.id,
+          posterTint: clientHeroTint,
+        }).catch(() => {});
+      }
+    }
+  }, [heroAsset?.id, heroAsset?.backdropUrl, publishedHero, clientHeroTint, updateMovieTintsMutation]);
 
   // Billboard cover: the skeleton stays mounted OVER the decoding card and
   // lifts smoothly when the card reports full reveal — skeleton → complete card

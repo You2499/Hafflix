@@ -166,19 +166,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isAdminRoute = pathname?.startsWith("/admin");
 
-  // Pre-hydration check: if already authenticated, keep a clean neutral dark canvas;
-  // otherwise render the Auth portal directly so refresh never flashes any loading screen.
+  // Pre-hydration check: keep a clean neutral dark canvas identical across SSR and initial client paint
+  // so refresh never throws hydration mismatches or flashes the login portal when returning to an active session.
   if (!hydrated) {
-    if (session) {
-      return <div className="fixed inset-0 bg-[#0A0A0A]" />;
-    }
-    return (
-      <AuthContext value={{ session: null, logout, updateSession, isAdmin: false }}>
-        <AnimatePresence initial={false} mode="wait">
-          <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
-        </AnimatePresence>
-      </AuthContext>
-    );
+    return <div className="fixed inset-0 bg-[#0A0A0A]" />;
   }
 
   // Admin routes can be accessed directly without viewer profile selection

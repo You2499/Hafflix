@@ -244,8 +244,9 @@ def tmdb_import(asset_id: str, selection: ImportSelection) -> dict[str, object]:
                 backdrop_path = None
                 for candidate in [
                     storage.library_root / "assets" / asset.id / "backdrop_custom.webp",
+                    storage.library_root / "assets" / asset.id / "backdrop_custom.png",
                     asset_dir / "tmdb" / "backdrop.jpg",
-                    asset_dir / "thumbnails" / "thumb-atlas-0.webp",
+                    asset_dir / "thumbnails" / "backdrop.webp",
                 ]:
                     if candidate.is_file():
                         backdrop_path = candidate
