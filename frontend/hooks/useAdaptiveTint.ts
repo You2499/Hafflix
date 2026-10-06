@@ -53,65 +53,65 @@ export function setCachedTint(src: string, color: string): void {
 
 export function extractTintFromImage(img: HTMLImageElement): string | null {
   try {
-    const cw = 32;
-    const ch = 32;
+    const cw = 48;
+    const ch = 48;
     const canvas = document.createElement("canvas");
     canvas.width = cw;
     canvas.height = ch;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx || !img.naturalWidth || !img.naturalHeight) return null;
-    ctx.drawImage(
-      img,
-      0,
-      img.naturalHeight * 0.25,
-      img.naturalWidth,
-      img.naturalHeight * 0.75,
-      0,
-      0,
-      cw,
-      ch,
-    );
+
+    // Draw the whole poster artwork to sample its authentic atmospheric palette
+    ctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, cw, ch);
     const data = ctx.getImageData(0, 0, cw, ch).data;
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    let n = 0;
-    let vivid: [number, number, number] | null = null;
-    let vividScore = 0;
+
+    // Bucket pixels into 12 hue clusters (30° intervals across the color wheel)
+    const buckets: { r: number; g: number; b: number; s: number; l: number }[][] = Array.from(
+      { length: 12 },
+      () => []
+    );
+
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] < 128) continue;
       const pr = data[i];
       const pg = data[i + 1];
       const pb = data[i + 2];
-      r += pr;
-      g += pg;
-      b += pb;
-      n += 1;
-      const chroma = Math.max(pr, pg, pb) - Math.min(pr, pg, pb);
-      const peak = Math.max(pr, pg, pb);
-      if (chroma > vividScore && peak > 60 && peak < 230) {
-        vividScore = chroma;
-        vivid = [pr, pg, pb];
+      const [h, s, l] = toHsl(pr, pg, pb);
+
+      // Focus on pixels with noticeable chroma, filtering out pure dark shadows and blown whites
+      if (s > 0.10 && l > 0.12 && l < 0.88) {
+        const bIdx = Math.floor(h * 12) % 12;
+        buckets[bIdx].push({ r: pr, g: pg, b: pb, s, l });
       }
     }
-    if (n === 0) return null;
-    const avg: [number, number, number] = [
-      Math.round(r / n),
-      Math.round(g / n),
-      Math.round(b / n),
-    ];
-    const base: [number, number, number] = vivid
-      ? [
-          Math.round(avg[0] * 0.3 + vivid[0] * 0.7),
-          Math.round(avg[1] * 0.3 + vivid[1] * 0.7),
-          Math.round(avg[2] * 0.3 + vivid[2] * 0.7),
-        ]
-      : avg;
-    const [h, s, l] = toHsl(base[0], base[1], base[2]);
+
+    let bestBucket: { r: number; g: number; b: number; s: number; l: number }[] | null = null;
+    let bestScore = -1;
+
+    for (let b = 0; b < 12; b++) {
+      const list = buckets[b];
+      if (list.length === 0) continue;
+      const avgS = list.reduce((acc, p) => acc + p.s, 0) / list.length;
+      // Frequency times saturation weighting selects the poster's signature vivid theme
+      const score = list.length * Math.pow(avgS, 1.25);
+      if (score > bestScore) {
+        bestScore = score;
+        bestBucket = list;
+      }
+    }
+
+    if (!bestBucket || bestBucket.length === 0) return null;
+
+    const rAvg = Math.round(bestBucket.reduce((acc, p) => acc + p.r, 0) / bestBucket.length);
+    const gAvg = Math.round(bestBucket.reduce((acc, p) => acc + p.g, 0) / bestBucket.length);
+    const bAvg = Math.round(bestBucket.reduce((acc, p) => acc + p.b, 0) / bestBucket.length);
+
+    const [h, s, l] = toHsl(rAvg, gAvg, bAvg);
+    // Harmonize for ambient luminous glow: lift saturation for vibrancy, keep lightness balanced
     const [fr, fg, fb] = fromHsl(
       h,
-      Math.min(1, s * 1.8),
-      Math.min(0.62, l * 1.08 + 0.03),
+      Math.min(0.90, Math.max(0.40, s * 1.8)),
+      Math.min(0.55, Math.max(0.38, l))
     );
     return `rgb(${fr}, ${fg}, ${fb})`;
   } catch {

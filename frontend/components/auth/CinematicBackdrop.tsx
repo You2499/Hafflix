@@ -17,32 +17,6 @@ interface MovieItem {
 // Global cache of loaded URLs to eliminate any 1-frame skeleton flicker on re-renders
 const loadedUrlCache = new Set<string>();
 
-// Harmonic Cinema Chromatic Spectrum Anchors guaranteeing vibrant multi-chromatic ambiance
-const CINEMA_FIELD_SPECTRUM = {
-  sapphire: "rgb(24, 119, 242)",  // Electric Sapphire (Cool blue)
-  amber: "rgb(245, 158, 11)",     // Radiant Golden Amber (Warm gold)
-  crimson: "rgb(229, 9, 20)",     // Signature Hafflix Crimson (Brand core)
-  emerald: "rgb(16, 185, 129)",   // Luminous Emerald (Aqua/Teal)
-  violet: "rgb(168, 85, 247)",    // Mystic Violet (Orchid/Purple)
-};
-
-function parseRgbHue(rgbStr: string): number | null {
-  const m = rgbStr.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-  if (!m) return null;
-  const r = parseInt(m[1], 10) / 255;
-  const g = parseInt(m[2], 10) / 255;
-  const b = parseInt(m[3], 10) / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
-  if (d === 0) return 0;
-  let h = 0;
-  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-  else if (max === g) h = ((b - r) / d + 2) / 6;
-  else h = ((r - g) / d + 4) / 6;
-  return Math.round(h * 360);
-}
-
 function toRgba(rgbStr: string, alpha: number): string {
   const m = rgbStr.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
   if (!m) return rgbStr;
@@ -205,44 +179,31 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
   const tint2 = useAdaptiveTint(poster2);
   const tint3 = useAdaptiveTint(poster3);
 
-  const zoneColors = useMemo(() => {
-    let sapphire = CINEMA_FIELD_SPECTRUM.sapphire;
-    let amber = CINEMA_FIELD_SPECTRUM.amber;
-    let crimson = CINEMA_FIELD_SPECTRUM.crimson;
-    let emerald = CINEMA_FIELD_SPECTRUM.emerald;
-    let violet = CINEMA_FIELD_SPECTRUM.violet;
-
-    const availableTints = [tint0, tint1, tint2, tint3].filter(Boolean) as string[];
-    let warmAssigned = false;
-    let coolAssigned = false;
-    let greenAssigned = false;
-    let purpleAssigned = false;
-
-    for (const t of availableTints) {
-      const hue = parseRgbHue(t);
-      if (hue === null) continue;
-
-      if (hue >= 15 && hue <= 65 && !warmAssigned) {
-        amber = t;
-        warmAssigned = true;
-      } else if (hue >= 180 && hue <= 260 && !coolAssigned) {
-        sapphire = t;
-        coolAssigned = true;
-      } else if (hue >= 75 && hue <= 175 && !greenAssigned) {
-        emerald = t;
-        greenAssigned = true;
-      } else if (hue >= 265 && hue <= 340 && !purpleAssigned) {
-        violet = t;
-        purpleAssigned = true;
-      } else if (hue < 15 || hue > 340) {
-        crimson = t;
-      }
-    }
-
-    return { sapphire, amber, crimson, emerald, violet };
+  const posterTints = useMemo(() => {
+    return [tint0, tint1, tint2, tint3].filter(Boolean) as string[];
   }, [tint0, tint1, tint2, tint3]);
 
-  const isBaseWashVisible = uniqueMovies.length > 0;
+  const isBaseWashVisible = posterTints.length > 0;
+
+  const zoneColors = useMemo(() => {
+    if (posterTints.length === 0) return null;
+
+    // Distribute genuine sampled poster colors across the ambient floor:
+    // Every single color pool is 100% selected from the movie posters in the library
+    const colorTopLeft = posterTints[0];
+    const colorTopRight = posterTints[1] || posterTints[0];
+    const colorCenter = posterTints[0];
+    const colorBottomLeft = posterTints[2] || posterTints[0];
+    const colorBottomRight = posterTints[3] || posterTints[1] || posterTints[0];
+
+    return {
+      topLeft: colorTopLeft,
+      topRight: colorTopRight,
+      center: colorCenter,
+      bottomLeft: colorBottomLeft,
+      bottomRight: colorBottomRight,
+    };
+  }, [posterTints]);
 
   // Create 5 distinct staggered rows with constant 10-item geometry (identical velocity in skeleton or filled state)
   const { track1, track2, track3, track4, track5 } = useMemo(() => {
@@ -276,26 +237,28 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#0A0A0A] select-none"
     >
-      {/* 1. Base Background Multi-Chromatic Ambient Tapestry — 120fps hardware-native radial tapestry */}
+      {/* 1. Base Background Multi-Chromatic Ambient Tapestry — 100% sampled from movie posters */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
       >
-        <div
-          className={`absolute inset-0 transition-opacity duration-1000 ease-out ${
-            isBaseWashVisible ? "opacity-100" : "opacity-0"
-          }`}
-          style={{
-            background: [
-              `radial-gradient(circle at 14% 18%, ${toRgba(zoneColors.sapphire, 0.55)} 0%, ${toRgba(zoneColors.sapphire, 0.18)} 40%, transparent 70%)`,
-              `radial-gradient(circle at 86% 18%, ${toRgba(zoneColors.amber, 0.55)} 0%, ${toRgba(zoneColors.amber, 0.18)} 40%, transparent 70%)`,
-              `radial-gradient(circle at 50% 50%, ${toRgba(zoneColors.crimson, 0.45)} 0%, ${toRgba(zoneColors.crimson, 0.20)} 40%, transparent 75%)`,
-              `radial-gradient(circle at 16% 82%, ${toRgba(zoneColors.emerald, 0.50)} 0%, ${toRgba(zoneColors.emerald, 0.16)} 40%, transparent 70%)`,
-              `radial-gradient(circle at 84% 82%, ${toRgba(zoneColors.violet, 0.55)} 0%, ${toRgba(zoneColors.violet, 0.18)} 40%, transparent 70%)`,
-            ].join(", "),
-            transform: "translateZ(0)",
-          }}
-        />
+        {zoneColors && (
+          <div
+            className={`absolute inset-0 transition-opacity duration-1000 ease-out ${
+              isBaseWashVisible ? "opacity-100" : "opacity-0"
+            }`}
+            style={{
+              background: [
+                `radial-gradient(circle at 14% 18%, ${toRgba(zoneColors.topLeft, 0.55)} 0%, ${toRgba(zoneColors.topLeft, 0.16)} 40%, transparent 70%)`,
+                `radial-gradient(circle at 86% 18%, ${toRgba(zoneColors.topRight, 0.55)} 0%, ${toRgba(zoneColors.topRight, 0.16)} 40%, transparent 70%)`,
+                `radial-gradient(circle at 50% 50%, ${toRgba(zoneColors.center, 0.45)} 0%, ${toRgba(zoneColors.center, 0.18)} 40%, transparent 75%)`,
+                `radial-gradient(circle at 16% 82%, ${toRgba(zoneColors.bottomLeft, 0.50)} 0%, ${toRgba(zoneColors.bottomLeft, 0.16)} 40%, transparent 70%)`,
+                `radial-gradient(circle at 84% 82%, ${toRgba(zoneColors.bottomRight, 0.55)} 0%, ${toRgba(zoneColors.bottomRight, 0.16)} 40%, transparent 70%)`,
+              ].join(", "),
+              transform: "translateZ(0)",
+            }}
+          />
+        )}
       </div>
 
       {/* 5 Continuous Poster Marquee Tracks — Hardware Isolated Compositor Plane, Zero Layout Reflow */}

@@ -20,7 +20,7 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
 
   return (
     <motion.main
-      initial={{ opacity: 0 }}
+      initial={isLogout ? { opacity: 0 } : false}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{

@@ -563,31 +563,35 @@ video::cue,
   will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  transform: translate3d(0, 0, 0);
 }
 
 /* Row 1 (Top): Left Drift — 72s */
 .animate-marquee-track-1 {
+  transform: translate3d(0, 0, 0);
   animation: marquee-3set-left 72s linear infinite;
 }
 
 /* Row 2 (Upper-Mid): Right Drift — 88s */
 .animate-marquee-track-2 {
+  transform: translate3d(-33.333333%, 0, 0);
   animation: marquee-3set-right 88s linear infinite;
 }
 
 /* Row 3 (Center): Left Drift — 58s (lively focal speed) */
 .animate-marquee-track-3 {
+  transform: translate3d(0, 0, 0);
   animation: marquee-3set-left 58s linear infinite;
 }
 
 /* Row 4 (Lower-Mid): Right Drift — 104s (stately slow drift) */
 .animate-marquee-track-4 {
+  transform: translate3d(-33.333333%, 0, 0);
   animation: marquee-3set-right 104s linear infinite;
 }
 
 /* Row 5 (Bottom): Left Drift — 82s */
 .animate-marquee-track-5 {
+  transform: translate3d(0, 0, 0);
   animation: marquee-3set-left 82s linear infinite;
 }
 
