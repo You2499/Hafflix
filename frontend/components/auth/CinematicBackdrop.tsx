@@ -133,8 +133,8 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
     return list;
   }, [publishedMovies]);
 
-  // Create 3 distinct staggered rows with constant 6-item geometry (same velocity in skeleton or filled state)
-  const { track1, track2, track3 } = useMemo(() => {
+  // Create 5 distinct staggered rows with constant 6-item geometry (same velocity in skeleton or filled state)
+  const { track1, track2, track3, track4, track5 } = useMemo(() => {
     let baseList: (MovieItem | undefined)[] =
       uniqueMovies.length > 0 ? [...uniqueMovies] : PLACEHOLDER_ITEMS;
 
@@ -152,8 +152,12 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
     const t2 = [...baseList.slice(2), ...baseList.slice(0, 2)];
     // Track 3: Offset by 4
     const t3 = [...baseList.slice(4), ...baseList.slice(0, 4)];
+    // Track 4: Offset by 1
+    const t4 = [...baseList.slice(1), ...baseList.slice(0, 1)];
+    // Track 5: Offset by 3
+    const t5 = [...baseList.slice(3), ...baseList.slice(0, 3)];
 
-    return { track1: t1, track2: t2, track3: t3 };
+    return { track1: t1, track2: t2, track3: t3, track4: t4, track5: t5 };
   }, [uniqueMovies]);
 
   return (
@@ -161,10 +165,10 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#0A0A0A] select-none animate-backdrop-in will-change-[opacity]"
     >
-      {/* 3 Continuous Poster Marquee Tracks — High Visibility, Naturally Hovered Layer */}
-      <div className="absolute inset-0 flex flex-col justify-center gap-3 sm:gap-5 opacity-95 brightness-[0.95] contrast-[1.1] saturate-[1.05] scale-100 sm:scale-105">
-        {/* Track 1: Drift Left (75s) — Seamless twin track loop */}
-        <div className="flex w-max select-none py-2">
+      {/* 5 Continuous Poster Marquee Tracks — High Visibility, Naturally Hovered Layer */}
+      <div className="absolute inset-x-0 -inset-y-10 sm:-inset-y-16 flex flex-col justify-center items-center gap-2.5 sm:gap-4 md:gap-5 opacity-95 brightness-[0.95] contrast-[1.1] saturate-[1.05] scale-[1.02] sm:scale-105 select-none">
+        {/* Track 1: Drift Left (75s) — Top Row (covers area behind header/logo) */}
+        <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5 animate-marquee-left">
             {track1.map((movie, idx) => (
               <MarqueePosterCard key={`t1-a-${movie?._id ?? "placeholder"}-${idx}`} movie={movie} />
@@ -177,8 +181,8 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
           </div>
         </div>
 
-        {/* Track 2: Drift Right (85s) — Seamless twin track loop */}
-        <div className="flex w-max select-none py-2">
+        {/* Track 2: Drift Right (85s) — Upper-Mid Row */}
+        <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5 animate-marquee-right">
             {track2.map((movie, idx) => (
               <MarqueePosterCard key={`t2-a-${movie?._id ?? "placeholder"}-${idx}`} movie={movie} />
@@ -191,8 +195,8 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
           </div>
         </div>
 
-        {/* Track 3: Drift Left (65s) — Seamless twin track loop */}
-        <div className="flex w-max select-none py-2">
+        {/* Track 3: Drift Left (65s) — Center Row */}
+        <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5 animate-marquee-left-fast">
             {track3.map((movie, idx) => (
               <MarqueePosterCard key={`t3-a-${movie?._id ?? "placeholder"}-${idx}`} movie={movie} />
@@ -201,6 +205,34 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5 animate-marquee-left-fast" aria-hidden="true">
             {track3.map((movie, idx) => (
               <MarqueePosterCard key={`t3-b-${movie?._id ?? "placeholder"}-${idx}`} movie={movie} />
+            ))}
+          </div>
+        </div>
+
+        {/* Track 4: Drift Right (92s) — Lower-Mid Row */}
+        <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2">
+          <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5 animate-marquee-right-slow">
+            {track4.map((movie, idx) => (
+              <MarqueePosterCard key={`t4-a-${movie?._id ?? "placeholder"}-${idx}`} movie={movie} />
+            ))}
+          </div>
+          <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5 animate-marquee-right-slow" aria-hidden="true">
+            {track4.map((movie, idx) => (
+              <MarqueePosterCard key={`t4-b-${movie?._id ?? "placeholder"}-${idx}`} movie={movie} />
+            ))}
+          </div>
+        </div>
+
+        {/* Track 5: Drift Left (80s) — Bottom Row (covers screen floor) */}
+        <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2">
+          <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5 animate-marquee-left-slow">
+            {track5.map((movie, idx) => (
+              <MarqueePosterCard key={`t5-a-${movie?._id ?? "placeholder"}-${idx}`} movie={movie} />
+            ))}
+          </div>
+          <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5 animate-marquee-left-slow" aria-hidden="true">
+            {track5.map((movie, idx) => (
+              <MarqueePosterCard key={`t5-b-${movie?._id ?? "placeholder"}-${idx}`} movie={movie} />
             ))}
           </div>
         </div>

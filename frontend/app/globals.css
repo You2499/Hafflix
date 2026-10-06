@@ -568,10 +568,22 @@ video::cue,
   will-change: transform;
 }
 
+.animate-marquee-right-slow {
+  animation: marquee-track-right 92s linear infinite;
+  will-change: transform;
+}
+
+.animate-marquee-left-slow {
+  animation: marquee-track-left 80s linear infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee-left,
   .animate-marquee-right,
-  .animate-marquee-left-fast {
+  .animate-marquee-left-fast,
+  .animate-marquee-right-slow,
+  .animate-marquee-left-slow {
     animation-play-state: paused !important;
   }
 }
