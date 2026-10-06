@@ -31,7 +31,7 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
       style={{ transform: "translateZ(0)" }}
     >
       {/* 1. Dynamic Cinematic Backdrop: 3 continuous high-visibility poster marquee tracks */}
-      <CinematicBackdrop isLogout={isLogout} />
+      <CinematicBackdrop />
 
       {/* 2. Top Hafflix Brand Wordmark */}
       <div className="absolute top-4 left-0 z-20 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pointer-events-none">
