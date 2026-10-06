@@ -254,10 +254,10 @@ export default function HafflixPage() {
     let targetId: string | null = null;
     if (pinned && assetsById.has(pinned)) {
       targetId = pinned;
-    } else if (fromSession) {
-      targetId = fromSession;
     } else if (storedValid) {
       targetId = storedId;
+    } else if (fromSession) {
+      targetId = fromSession;
     } else if (liveHeroId && assetsById.has(liveHeroId)) {
       targetId = liveHeroId;
     }
