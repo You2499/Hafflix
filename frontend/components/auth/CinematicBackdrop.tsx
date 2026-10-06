@@ -275,6 +275,18 @@ function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 export function CinematicBackdrop() {
   const publishedMovies = useQuery(api.movies.listPublished);
   const updateMovieTintsMutation = useMutation(api.movies.updateMovieTints);
+  // iOS WebKit (especially an embedded browser such as WhatsApp's) has a
+  // substantially smaller graphics/process budget than desktop Safari or
+  // Chrome. Start conservatively, then enable the animated poster wall only
+  // on a desktop-class viewport. This prevents the initial page from
+  // decoding and compositing hundreds of poster layers before a user can
+  // even choose a profile.
+  const [backdropMode, setBackdropMode] = useState<"static" | "desktop">("static");
+  useEffect(() => {
+    const constrained = window.matchMedia("(max-width: 767px), (pointer: coarse)").matches;
+    if (!constrained) setBackdropMode("desktop");
+  }, []);
+  const richBackdrop = backdropMode !== "static";
 
   // Filter movies and map directly to official title-treatment-source vertical posters
   const uniqueMovies = useMemo(() => {
@@ -311,6 +323,8 @@ export function CinematicBackdrop() {
     return [];
   }, [publishedMovies]);
 
+  const backdropMovies = uniqueMovies;
+
   // Two-phase reveal state, keyed by movie:
   //   mounted → decoded src handed to the cards (opacity 0)
   //   visible → opacity 1 (set one frame after mount, for all keys at once)
@@ -328,16 +342,18 @@ export function CinematicBackdrop() {
 
   // Only re-run the barrier when the actual artwork set changes — not when
   // Convex re-emits the list (e.g. after a tint seed) with identical URLs.
-  const moviesRef = useRef(uniqueMovies);
-  const artSignature = useMemo(() => uniqueMovies.map(movieKey).join("\n"), [uniqueMovies]);
+  const moviesRef = useRef(backdropMovies);
+  const artSignature = useMemo(() => backdropMovies.map(movieKey).join("\n"), [backdropMovies]);
 
   // Layout effect: refs are current before any passive effect below reads them.
   useLayoutEffect(() => {
     mountedRef.current = mounted;
-    moviesRef.current = uniqueMovies;
-  }, [mounted, uniqueMovies]);
+    moviesRef.current = backdropMovies;
+  }, [backdropMovies, mounted]);
 
   useEffect(() => {
+    if (!richBackdrop) return;
+
     const movies = moviesRef.current;
     const pending = movies.filter((m) => !mountedRef.current.has(movieKey(m)));
     if (pending.length === 0) return;
@@ -374,7 +390,7 @@ export function CinematicBackdrop() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [artSignature, updateMovieTintsMutation]);
+  }, [artSignature, richBackdrop, updateMovieTintsMutation]);
 
   // Mounted → visible on the frame AFTER the mount commit has painted, so the
   // opacity transition always runs (and runs for every card simultaneously).
@@ -397,7 +413,7 @@ export function CinematicBackdrop() {
   // painted-but-transparent before the reveal), refined by any tints
   // extracted during the barrier — always sampled from the actual posters.
   const zoneColors = useMemo(() => {
-    const tints = uniqueMovies
+    const tints = backdropMovies
       .map((m) => resolvedArtCache.get(movieKey(m))?.tint || m.posterTint || m.tintColor)
       .filter(Boolean) as string[];
     if (tints.length === 0) return null;
@@ -412,22 +428,23 @@ export function CinematicBackdrop() {
       bottomRight: tints[n > 4 ? 4 % n : 1 % n],
     };
     // `mounted` changes exactly when new extracted tints land in the cache.
-  }, [uniqueMovies, mounted]);
+  }, [backdropMovies, mounted]);
 
   const tintVisible = visible.size > 0;
 
   // Create 5 distinct staggered rows with constant 10-item geometry (identical velocity in skeleton or filled state)
   const tracks = useMemo(() => {
     let baseList: (MovieItem | undefined)[] =
-      uniqueMovies.length > 0 ? [...uniqueMovies] : PLACEHOLDER_ITEMS;
+      backdropMovies.length > 0 ? [...backdropMovies] : PLACEHOLDER_ITEMS;
 
     // Pad to 10 items so track width is generous across all screens and loops seamlessly
-    if (uniqueMovies.length > 0) {
-      while (baseList.length < 10) {
-        baseList = [...baseList, ...uniqueMovies];
+    const cardCount = 10;
+    if (backdropMovies.length > 0) {
+      while (baseList.length < cardCount) {
+        baseList = [...baseList, ...backdropMovies];
       }
-      if (baseList.length > 10) {
-        baseList = baseList.slice(0, 10);
+      if (baseList.length > cardCount) {
+        baseList = baseList.slice(0, cardCount);
       }
     }
 
@@ -435,7 +452,24 @@ export function CinematicBackdrop() {
       ...t,
       items: [...baseList.slice(t.offset), ...baseList.slice(0, t.offset)],
     }));
-  }, [uniqueMovies]);
+  }, [backdropMovies]);
+
+  // A static, GPU-cheap fallback for phones and embedded WebViews. The
+  // profile UI remains identical; the layered ambient tint preserves the
+  // cinema mood without decoded poster textures or scrolling compositor
+  // planes.
+  if (!richBackdrop) {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#0A0A0A]"
+        style={{
+          background:
+            "radial-gradient(ellipse at 50% -12%, rgba(230,0,35,0.22), transparent 58%), radial-gradient(ellipse at 105% 42%, rgba(116,30,53,0.16), transparent 56%), radial-gradient(ellipse at -8% 100%, rgba(90,20,36,0.18), transparent 54%), #0A0A0A",
+        }}
+      />
+    );
+  }
 
   return (
     <div
@@ -465,7 +499,7 @@ export function CinematicBackdrop() {
 
       {/* 5 Continuous Poster Marquee Tracks — Hardware Isolated Compositor Plane, Zero Layout Reflow */}
       <div
-        className="absolute inset-x-0 -inset-y-10 sm:-inset-y-16 flex flex-col justify-center items-center gap-2.5 sm:gap-4 md:gap-5 opacity-100 select-none"
+          className="absolute inset-x-0 -inset-y-10 sm:-inset-y-16 flex flex-col justify-center items-center gap-2.5 sm:gap-4 md:gap-5 opacity-100 select-none"
         style={{ contain: "layout paint" }}
       >
         {tracks.map((track) => (

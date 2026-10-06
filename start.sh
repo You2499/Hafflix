@@ -34,6 +34,8 @@ fi
 BACKEND_PYTHON="${BACKEND_PYTHON:-$BACKEND_DIR/.venv/bin/python}"
 NEXT_BIN="$FRONTEND_DIR/node_modules/.bin/next"
 LOG_DIR="$BACKEND_DIR/cinema/logs"
+CLOUDFLARED_BIN="${CLOUDFLARED_BIN:-cloudflared}"
+CLOUDFLARE_EDGE_IP_VERSION="${CLOUDFLARE_EDGE_IP_VERSION:-4}"
 
 fail() {
   printf 'start.sh: %s\n' "$1" >&2
@@ -75,6 +77,49 @@ has_binary() {
   else
     command -v "$command_name" >/dev/null 2>&1
   fi
+}
+
+start_public_frontend() {
+  (
+    cd "$FRONTEND_DIR"
+
+    exec env \
+      BACKEND_ORIGIN="$BACKEND_ORIGIN" \
+      NEXT_DIST_DIR=".next-prod" \
+      "$NEXT_BIN" start \
+      --hostname "$PUBLIC_FRONTEND_HOST" \
+      --port "$PUBLIC_FRONTEND_PORT"
+
+  ) >>"$LOG_DIR/public-frontend.log" 2>&1 &
+
+  public_frontend_pid=$!
+}
+
+start_cloudflare_tunnel() {
+  command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1 || return 1
+
+  # This host advertises IPv6 but cannot reach Cloudflare's edge on port
+  # 7844. The HTTP/2-over-IPv4 path is healthy, so pin that route.
+  "$CLOUDFLARED_BIN" tunnel \
+    --no-autoupdate \
+    --protocol http2 \
+    --edge-ip-version "$CLOUDFLARE_EDGE_IP_VERSION" \
+    --url "http://127.0.0.1:${PUBLIC_FRONTEND_PORT}" \
+    >>"$LOG_DIR/cloudflare.log" 2>&1 &
+  cloudflared_pid=$!
+  cloudflared_started_at=$(date +%s)
+}
+
+public_frontend_healthy() {
+  curl -fsS --connect-timeout 2 --max-time 5 \
+    "http://${FRONTEND_HOST}:${PUBLIC_FRONTEND_PORT}/" \
+    -o /dev/null
+}
+
+cloudflare_tunnel_healthy() {
+  local url
+  url=$(grep -o 'https://[^ ]*\.trycloudflare\.com' "$LOG_DIR/cloudflare.log" 2>/dev/null | tail -n 1 || true)
+  [[ -n "$url" ]] && curl -fsSIL --connect-timeout 5 --max-time 15 "$url/" -o /dev/null
 }
 
 WORKER_ENABLED=1
@@ -386,19 +431,7 @@ printf 'start.sh: building production frontend for port %s...\n' "$PUBLIC_FRONTE
 # Production frontend - Port 3001
 # ---------------------------------------------------------------------------
 
-(
-  cd "$FRONTEND_DIR"
-
-  exec env \
-    BACKEND_ORIGIN="$BACKEND_ORIGIN" \
-    NEXT_DIST_DIR=".next-prod" \
-    "$NEXT_BIN" start \
-    --hostname "$PUBLIC_FRONTEND_HOST" \
-    --port "$PUBLIC_FRONTEND_PORT"
-
-) >"$LOG_DIR/public-frontend.log" 2>&1 &
-
-public_frontend_pid=$!
+start_public_frontend
 
 # ---------------------------------------------------------------------------
 # Backend readiness check
@@ -495,15 +528,10 @@ fi
 # ---------------------------------------------------------------------------
 
 cf_url=""
-if command -v cloudflared >/dev/null 2>&1; then
+if command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1; then
   printf 'start.sh: starting Cloudflare Tunnel for port %s...\n' "$PUBLIC_FRONTEND_PORT"
-  cloudflared tunnel \
-    --no-autoupdate \
-    --protocol http2 \
-    --ha-connections 4 \
-    --url "http://127.0.0.1:${PUBLIC_FRONTEND_PORT}" \
-    >"$LOG_DIR/cloudflare.log" 2>&1 &
-  cloudflared_pid=$!
+  : >"$LOG_DIR/cloudflare.log"
+  start_cloudflare_tunnel
 
   # Wait up to 5s for Cloudflare tunnel URL to appear in log
   for _ in {1..10}; do
@@ -556,6 +584,9 @@ printf '\033[38;2;115;115;115m   ───────────────�
 supervise_forever() {
   local mode="${1:-foreground}"
   local reported_dead=" "
+  local public_restart_delay=1
+  local cloudflare_restart_delay=1
+  local cloudflare_health_next=0
 
   while :; do
 
@@ -608,6 +639,21 @@ supervise_forever() {
           ;;
 
         public_frontend)
+          # Next's production launcher may hand off the listener to a child
+          # and exit, making $! unreliable. The reachable HTTP endpoint is
+          # the service contract that actually matters.
+          if public_frontend_healthy; then
+            public_restart_delay=1
+            continue
+          fi
+
+          printf 'start.sh: public_frontend health check failed; restarting in %ss...\n' \
+            "$public_restart_delay" >&2
+          sleep "$public_restart_delay"
+          start_public_frontend
+          public_restart_delay=$((public_restart_delay < 30 ? public_restart_delay * 2 : 30))
+          continue
+
           pid="$public_frontend_pid"
           log="$LOG_DIR/public-frontend.log"
           ;;
@@ -631,6 +677,29 @@ supervise_forever() {
       fi
 
     done
+
+    # A quick tunnel can remain alive while Cloudflare has invalidated its
+    # allocation. Probe the public URL occasionally and replace that stale
+    # connector; never restart the backend, worker, or frontend to do so.
+    if [[ -n "$cloudflared_pid" ]] && command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1; then
+      now=$(date +%s)
+      if ! kill -0 "$cloudflared_pid" 2>/dev/null; then
+        printf 'start.sh: Cloudflare tunnel exited; restarting in %ss...\n' \
+          "$cloudflare_restart_delay" >&2
+        sleep "$cloudflare_restart_delay"
+        start_cloudflare_tunnel
+        cloudflare_restart_delay=$((cloudflare_restart_delay < 30 ? cloudflare_restart_delay * 2 : 30))
+        cloudflare_health_next=$((now + 30))
+      elif (( now >= cloudflared_started_at + 30 && now >= cloudflare_health_next )); then
+        cloudflare_health_next=$((now + 30))
+        if cloudflare_tunnel_healthy; then
+          cloudflare_restart_delay=1
+        else
+          printf 'start.sh: Cloudflare tunnel is unhealthy; replacing connector...\n' >&2
+          kill -TERM "$cloudflared_pid" 2>/dev/null || true
+        fi
+      fi
+    fi
 
     sleep 1
 

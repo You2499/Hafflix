@@ -18,6 +18,7 @@ LIVE_DIR="$FRONTEND_DIR/.next-prod"
 STAGE_DIR="$FRONTEND_DIR/.next-prod-next"
 PREV_DIR="$FRONTEND_DIR/.next-prod-prev"
 NEXT_BIN="$FRONTEND_DIR/node_modules/.bin/next"
+DETACH_PYTHON="${DETACH_PYTHON:-/usr/bin/python3}"
 
 printf '\n\033[38;2;251;28;20m'
 cat << 'EOF'
@@ -56,14 +57,21 @@ wait_for_port() {
 launch_3001() {
   (
     cd "$FRONTEND_DIR"
-    nohup env \
-      BACKEND_ORIGIN="$BACKEND_ORIGIN" \
-      NEXT_DIST_DIR=".next-prod" \
+    # Next's launcher can outlive its immediate shell. Give it its own
+    # session so the port-3001 service survives after this rebuild script
+    # exits (macOS does not ship a standalone `setsid` command).
+    "$DETACH_PYTHON" -c '
+import os
+import sys
+os.setsid()
+os.execvpe(sys.argv[1], sys.argv[1:], os.environ)
+' env \
+      "BACKEND_ORIGIN=$BACKEND_ORIGIN" \
+      "NEXT_DIST_DIR=.next-prod" \
       "$NEXT_BIN" start \
       --hostname "::" \
       --port "$PUBLIC_PORT" \
       >>"$LOG_DIR/public-frontend.log" 2>&1 &
-    disown || true
   )
 }
 
