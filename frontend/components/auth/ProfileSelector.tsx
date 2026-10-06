@@ -20,11 +20,11 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
 
   return (
     <motion.main
-      initial={isLogout ? { opacity: 0 } : false}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
+      initial={isLogout ? { opacity: 0, scale: 0.99 } : false}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.99 }}
       transition={{
-        duration: isLogout ? 0.45 : 0.3,
+        duration: 0.28,
         ease: [0.16, 1, 0.3, 1],
       }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto sm:overflow-hidden bg-[#0A0A0A] text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
