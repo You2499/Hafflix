@@ -23,82 +23,48 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
 
   const displaySrc = fallbackUrl || movie?.posterUrl || null;
   const isFallback = Boolean(movie && fallbackUrl && fallbackUrl !== movie.posterUrl);
-  const tint = useAdaptiveTint(movie?.posterUrl ?? null);
 
-  const [imageLoaded, setImageLoaded] = useState(() =>
+  const [loaded, setLoaded] = useState(() =>
     Boolean(displaySrc && loadedUrlCache.has(displaySrc))
   );
-  const [tintTimedOut, setTintTimedOut] = useState(false);
 
   // Sync state if movie prop changes
   useEffect(() => {
     setFallbackUrl(null);
-    setTintTimedOut(false);
     if (movie?.posterUrl) {
       if (loadedUrlCache.has(movie.posterUrl)) {
-        setImageLoaded(true);
+        setLoaded(true);
       } else {
-        setImageLoaded(false);
+        setLoaded(false);
       }
     } else {
-      setImageLoaded(false);
+      setLoaded(false);
     }
   }, [movie?.posterUrl]);
 
-  // If the browser already has the image cached/complete in memory, mark image loaded
+  // If the browser already has the image cached/complete in memory, reveal immediately
   useEffect(() => {
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
       if (displaySrc) loadedUrlCache.add(displaySrc);
-      setImageLoaded(true);
+      setLoaded(true);
     }
   }, [displaySrc]);
-
-  // Safety fallback: if image loaded but tint takes longer than 1.8s, allow reveal with brand fallback
-  useEffect(() => {
-    if (imageLoaded && !tint) {
-      const timer = setTimeout(() => {
-        setTintTimedOut(true);
-      }, 1800);
-      return () => clearTimeout(timer);
-    }
-  }, [imageLoaded, tint]);
-
-  const effectiveTint = tint || (tintTimedOut ? "rgb(250, 26, 18)" : null);
-
-  // LOCKSTEP REQUIREMENT: Reveal occurs IF AND ONLY IF both the image has loaded AND tint is ready.
-  // The skeleton loading CSS stays at 100% opacity until both are ready.
-  const isReady = Boolean(movie && displaySrc && imageLoaded && effectiveTint);
 
   return (
     <div
       aria-hidden="true"
       className="relative aspect-[2/3] w-32 sm:w-44 md:w-52 shrink-0 select-none transform-gpu -translate-y-1 sm:-translate-y-1.5"
     >
-      {/* 1. Emitted Atmospheric Color Bloom — Projects wide ambient light into background floor in lockstep with image */}
-      {effectiveTint && (
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute -inset-14 sm:-inset-20 -z-10 rounded-full transition-opacity duration-700 ease-out will-change-[opacity,transform] ${
-            isReady ? "opacity-55 sm:opacity-65" : "opacity-0"
-          }`}
-          style={{
-            background: `radial-gradient(circle, ${effectiveTint} 0%, ${effectiveTint} 35%, transparent 75%)`,
-            filter: "blur(40px)",
-            transform: "translateZ(0)",
-          }}
-        />
-      )}
-
-      {/* 2. Elevated Physical Poster Card Plaque */}
+      {/* Elevated Physical Poster Card Plaque — Pristine opaque artwork, ZERO color wash */}
       <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-white/[0.14] border-t-white/[0.28] border-b-white/[0.06] bg-[#161616] shadow-[0_22px_48px_rgba(0,0,0,0.92),0_8px_20px_rgba(0,0,0,0.65)] ring-1 ring-inset ring-white/[0.08]">
-        {/* Spotlight Blurred Skeleton Base: Dissolves out ONLY when both image & tint are ready */}
+        {/* Spotlight Blurred Skeleton Base: Dissolves out cleanly once image loads */}
         <div
           className={`absolute inset-0 hx-skel bg-[#1C1C1C] rounded-[12px] pointer-events-none transition-opacity duration-500 ease-out ${
-            isReady ? "opacity-0" : "opacity-100"
+            loaded ? "opacity-0" : "opacity-100"
           }`}
         />
 
-        {/* Base Poster Artwork — reveals with silk-smooth cross-dissolve in lockstep with tint */}
+        {/* Base Poster Artwork — reveals with silk-smooth cross-dissolve over the skeleton */}
         {movie && displaySrc && (
           <img
             ref={imgRef}
@@ -108,7 +74,7 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
             decoding="async"
             onLoad={() => {
               if (displaySrc) loadedUrlCache.add(displaySrc);
-              setImageLoaded(true);
+              setLoaded(true);
             }}
             onError={() => {
               if (movie.fallbackUrl && displaySrc !== movie.fallbackUrl) {
@@ -116,13 +82,13 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
               }
             }}
             className={`absolute inset-0 h-full w-full object-cover pointer-events-none transition-opacity duration-500 ease-out ${
-              isReady ? "opacity-100" : "opacity-0"
+              loaded ? "opacity-100" : "opacity-0"
             }`}
           />
         )}
 
         {/* Fallback Scrim & Title if primary theatrical poster falls back to landscape backdrop */}
-        {isFallback && isReady && (
+        {isFallback && loaded && (
           <>
             <div
               className="pointer-events-none absolute inset-0"
@@ -275,7 +241,7 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
       </div>
 
       {/* 5 Continuous Poster Marquee Tracks — Complete Edge-to-Edge Coverage, Zero Empty Slots */}
-      <div className="absolute inset-x-0 -inset-y-10 sm:-inset-y-16 flex flex-col justify-center items-center gap-2.5 sm:gap-4 md:gap-5 opacity-95 brightness-[0.95] contrast-[1.1] saturate-[1.05] scale-[1.02] sm:scale-105 select-none">
+      <div className="absolute inset-x-0 -inset-y-10 sm:-inset-y-16 flex flex-col justify-center items-center gap-2.5 sm:gap-4 md:gap-5 opacity-100 brightness-[0.95] contrast-[1.1] saturate-[1.05] scale-[1.02] sm:scale-105 select-none">
         {/* Track 1: Drift Left (72s) — Top Row */}
         <div className="flex shrink-0 w-max select-none py-1.5 sm:py-2 animate-marquee-track-1">
           <div className="flex shrink-0 items-center gap-3 sm:gap-5 pr-3 sm:pr-5">
