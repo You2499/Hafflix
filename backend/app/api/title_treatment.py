@@ -319,7 +319,30 @@ def _sync_treatment_to_convex_if_ready(asset_id: str, treatment_url: str) -> Non
                     poster_path = candidate
                     break
 
-            tint_color = extract_tint_from_image_path(poster_path)
+            poster_tint = extract_tint_from_image_path(poster_path)
+
+            backdrop_path = None
+            if getattr(asset, "backdrop_url", None):
+                b_url = asset.backdrop_url.split("?")[0]
+                prefix = f"/media/{asset_id}/"
+                if b_url.startswith(prefix):
+                    cand = asset_dir / b_url[len(prefix):]
+                    if cand.is_file():
+                        backdrop_path = cand
+
+            if not backdrop_path:
+                for candidate in [
+                    storage.library_root / "assets" / asset_id / "backdrop_custom.webp",
+                    storage.library_root / "assets" / asset_id / "backdrop_custom.png",
+                    asset_dir / "tmdb" / "backdrop.jpg",
+                    asset_dir / "thumbnails" / "thumb-atlas-0.webp",
+                    asset_dir / "thumbnails" / "backdrop.webp",
+                ]:
+                    if candidate.is_file():
+                        backdrop_path = candidate
+                        break
+
+            backdrop_tint = extract_tint_from_image_path(backdrop_path)
             source_url = (
                 media_file_url(asset_id, poster_path.name, poster_path)
                 if (poster_path and "title-treatment-source" in poster_path.name)
@@ -337,7 +360,9 @@ def _sync_treatment_to_convex_if_ready(asset_id: str, treatment_url: str) -> Non
                 backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
                 duration_seconds=asset.duration_seconds or 0.0,
                 quality_badges=badges,
-                tint_color=tint_color,
+                tint_color=poster_tint,
+                poster_tint=poster_tint,
+                backdrop_tint=backdrop_tint,
                 title_treatment_url=treatment_url,
                 title_treatment_source_url=source_url,
             )

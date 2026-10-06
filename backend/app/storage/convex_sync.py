@@ -31,6 +31,7 @@ _CONVEX_SYNC_SECRET = os.getenv(
 )
 _ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/sync-movie"
 _DELETE_ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/delete-movie"
+_UPDATE_TINTS_ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/update-movie-tints"
 _TIMEOUT_SECONDS = 10
 
 
@@ -65,6 +66,25 @@ def delete_movie_from_convex(asset_id: str) -> None:
     thread.start()
 
 
+def update_movie_tints_in_convex(
+    asset_id: str,
+    *,
+    poster_tint: str | None = None,
+    backdrop_tint: str | None = None,
+) -> None:
+    """Fire-and-forget push of pre-calculated tints to Convex.
+
+    Runs in a daemon thread so the caller is never blocked.
+    """
+    thread = threading.Thread(
+        target=_do_update_tints,
+        args=(asset_id, poster_tint, backdrop_tint),
+        daemon=True,
+        name="convex-tints-sync",
+    )
+    thread.start()
+
+
 def build_sync_payload(
     asset_id: str,
     title: str,
@@ -78,11 +98,14 @@ def build_sync_payload(
     duration_seconds: float = 0.0,
     quality_badges: dict[str, Any] | None = None,
     tint_color: str | None = None,
+    poster_tint: str | None = None,
+    backdrop_tint: str | None = None,
     title_treatment_url: str | None = None,
     title_treatment_source_url: str | None = None,
 ) -> dict[str, Any]:
     """Build a Convex-compatible upsertMovie payload from Asset fields."""
     badges = quality_badges or {}
+    effective_poster_tint = poster_tint or tint_color
     return {
         "assetId": asset_id,
         "title": title,
@@ -93,7 +116,9 @@ def build_sync_payload(
         "posterUrl": poster_url,
         "backdropUrl": backdrop_url,
         "durationSeconds": round(duration_seconds, 2),
-        "tintColor": tint_color,
+        "tintColor": tint_color or effective_poster_tint,
+        "posterTint": effective_poster_tint,
+        "backdropTint": backdrop_tint,
         "titleTreatmentUrl": title_treatment_url,
         "titleTreatmentSourceUrl": title_treatment_source_url,
         "qualityBadges": {
@@ -180,6 +205,53 @@ def _do_delete(asset_id: str) -> None:
     except Exception:
         log.warning(
             "[CONVEX_SYNC] Failed to delete '%s' from Convex (network/timeout)",
+            asset_id,
+            exc_info=True,
+        )
+
+
+def _do_update_tints(
+    asset_id: str,
+    poster_tint: str | None,
+    backdrop_tint: str | None,
+) -> None:
+    """Blocking POST to Convex update-movie-tints endpoint — called from a daemon thread."""
+    try:
+        payload: dict[str, Any] = {"assetId": asset_id}
+        if poster_tint:
+            payload["posterTint"] = poster_tint
+            payload["tintColor"] = poster_tint
+        if backdrop_tint:
+            payload["backdropTint"] = backdrop_tint
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            _UPDATE_TINTS_ENDPOINT,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {_CONVEX_SYNC_SECRET}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            log.info(
+                "[CONVEX_SYNC] Updated tints for movie '%s' in Convex → %s %s",
+                asset_id,
+                resp.status,
+                body[:200],
+            )
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")[:300]
+        log.warning(
+            "[CONVEX_SYNC] HTTP %d updating tints for '%s' in Convex: %s",
+            exc.code,
+            asset_id,
+            body,
+        )
+    except Exception:
+        log.warning(
+            "[CONVEX_SYNC] Failed to update tints for '%s' in Convex (network/timeout)",
             asset_id,
             exc_info=True,
         )

@@ -219,6 +219,67 @@ def tmdb_import(asset_id: str, selection: ImportSelection) -> dict[str, object]:
                 warnings.append("backdrop: TMDB has no backdrop for this title")
         asset.updated_at = utc_now()
         session.commit()
+
+        if asset.state == "READY":
+            try:
+                from app.storage.convex_sync import build_sync_payload, sync_movie_to_convex
+                from app.analysis.tint_extractor import extract_tint_from_image_path
+                from app.storage.filesystem import LibraryStorage
+                storage = LibraryStorage(settings.library_root)
+                asset_dir = storage.library_root / "assets" / asset.id
+
+                poster_path = None
+                for candidate in [
+                    asset_dir / "title-treatment-source.webp",
+                    asset_dir / "title-treatment-source.png",
+                    storage.library_root / "assets" / asset.id / "poster_custom.webp",
+                    storage.library_root / "assets" / asset.id / "poster_custom.png",
+                    asset_dir / "tmdb" / "poster.jpg",
+                    asset_dir / "thumbnails" / "poster.webp",
+                ]:
+                    if candidate.is_file():
+                        poster_path = candidate
+                        break
+
+                backdrop_path = None
+                for candidate in [
+                    storage.library_root / "assets" / asset.id / "backdrop_custom.webp",
+                    asset_dir / "tmdb" / "backdrop.jpg",
+                    asset_dir / "thumbnails" / "thumb-atlas-0.webp",
+                ]:
+                    if candidate.is_file():
+                        backdrop_path = candidate
+                        break
+
+                poster_tint = extract_tint_from_image_path(poster_path)
+                backdrop_tint = extract_tint_from_image_path(backdrop_path)
+                treatment_path = asset_dir / "title-treatment.png"
+                treatment_url = (
+                    media_file_url(asset.id, "title-treatment.png", treatment_path)
+                    if treatment_path.is_file()
+                    else None
+                )
+                badges = json.loads(asset.quality_badges_json or "{}")
+                payload = build_sync_payload(
+                    asset_id=asset.id,
+                    title=asset.title,
+                    synopsis=asset.synopsis,
+                    release_year=asset.release_year,
+                    runtime_min=asset.runtime_min if hasattr(asset, "runtime_min") else None,
+                    genres=[],
+                    poster_url=asset.poster_url,
+                    backdrop_url=asset.backdrop_url,
+                    duration_seconds=asset.duration_seconds or 0.0,
+                    quality_badges=badges,
+                    tint_color=poster_tint,
+                    poster_tint=poster_tint,
+                    backdrop_tint=backdrop_tint,
+                    title_treatment_url=treatment_url,
+                )
+                sync_movie_to_convex(payload)
+            except Exception:
+                pass
+
         return {"applied": applied, "warnings": warnings}
 
 

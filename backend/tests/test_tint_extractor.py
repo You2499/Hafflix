@@ -40,3 +40,48 @@ def test_extract_tint_nonexistent_file():
 def test_delete_movie_from_convex_does_not_raise():
     # Should run in background daemon thread and not raise
     delete_movie_from_convex("test-asset-delete-id")
+
+
+def test_build_sync_payload_with_dual_tints():
+    from app.storage.convex_sync import update_movie_tints_in_convex
+
+    payload = build_sync_payload(
+        asset_id="dual-tint-asset",
+        title="Dune",
+        poster_tint="rgb(180, 90, 40)",
+        backdrop_tint="rgb(40, 110, 160)",
+        title_treatment_url="/media/dual-tint-asset/title-treatment.png",
+    )
+    assert payload["assetId"] == "dual-tint-asset"
+    assert payload["posterTint"] == "rgb(180, 90, 40)"
+    assert payload["backdropTint"] == "rgb(40, 110, 160)"
+    # Backwards-compatible alias for existing consumers
+    assert payload["tintColor"] == "rgb(180, 90, 40)"
+
+    # Calling update_movie_tints_in_convex should run without error in daemon thread
+    update_movie_tints_in_convex(
+        "dual-tint-asset",
+        poster_tint="rgb(180, 90, 40)",
+        backdrop_tint="rgb(40, 110, 160)",
+    )
+
+
+def test_extract_distinct_tints_for_poster_and_backdrop(tmp_path: Path):
+    poster_path = tmp_path / "poster.webp"
+    # Warm amber portrait
+    img_poster = Image.new("RGB", (100, 150), color=(210, 110, 30))
+    img_poster.save(poster_path)
+
+    backdrop_path = tmp_path / "backdrop.webp"
+    # Deep cyan landscape
+    img_backdrop = Image.new("RGB", (192, 108), color=(30, 140, 180))
+    img_backdrop.save(backdrop_path)
+
+    poster_tint = extract_tint_from_image_path(poster_path)
+    backdrop_tint = extract_tint_from_image_path(backdrop_path)
+
+    assert poster_tint is not None
+    assert backdrop_tint is not None
+    assert poster_tint != backdrop_tint
+    assert "rgb" in poster_tint
+    assert "rgb" in backdrop_tint

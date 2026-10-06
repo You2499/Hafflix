@@ -105,6 +105,7 @@ export default function HafflixPage() {
   const recordSpotlightPick = useMutation(api.spotlight.recordPick);
   const pruneMissingPicks = useMutation(api.spotlight.pruneMissing);
   const removeWatchlistRow = useMutation(api.watchlist.remove);
+  const updateMovieTintsMutation = useMutation(api.movies.updateMovieTints);
   // Finished titles sit out of the billboard; freshness comes from Convex
   // publish timestamps (set once on first sync, preserved on edits);
   // nearly-finished resumes carry urgency ("finish it before it's gone").
@@ -486,7 +487,27 @@ export default function HafflixPage() {
     library.length > 0 && heroAsset
       ? (heroAsset.backdropUrl || heroAsset.posterUrl || null)
       : null;
-  const heroTint = useAdaptiveTint(heroArt);
+  const clientHeroTint = useAdaptiveTint(heroArt);
+
+  // Look up pre-extracted backdrop tint from Convex for 0ms instant bloom
+  const publishedHero = useMemo(() => {
+    if (!heroAsset?.id || !publishedMovies) return null;
+    return publishedMovies.find((m) => m.assetId === heroAsset.id) ?? null;
+  }, [heroAsset?.id, publishedMovies]);
+
+  // Primary: 16:9 landscape backdrop tint from Convex (0ms latency, zero canvas computation)
+  // Fallback: client-side adaptive tint sampled from heroArt
+  const heroTint = publishedHero?.backdropTint || clientHeroTint;
+
+  // Seed Convex with newly extracted backdrop tint if missing from earlier pipeline runs
+  useEffect(() => {
+    if (heroAsset?.id && publishedHero && !publishedHero.backdropTint && clientHeroTint) {
+      updateMovieTintsMutation({
+        assetId: heroAsset.id,
+        backdropTint: clientHeroTint,
+      }).catch(() => {});
+    }
+  }, [heroAsset?.id, publishedHero, clientHeroTint, updateMovieTintsMutation]);
 
   // Billboard cover: the skeleton stays mounted OVER the decoding card and
   // lifts smoothly when the card reports full reveal — skeleton → complete card

@@ -14,6 +14,8 @@ export default defineSchema({
     backdropUrl: v.optional(v.string()),
     durationSeconds: v.number(),
     tintColor: v.optional(v.string()),
+    posterTint: v.optional(v.string()),
+    backdropTint: v.optional(v.string()),
     titleTreatmentUrl: v.optional(v.string()),
     titleTreatmentSourceUrl: v.optional(v.string()),
     qualityBadges: v.object({

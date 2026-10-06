@@ -154,6 +154,32 @@ class LibraryStorage:
             return None
         return media_file_url(asset_id, matches[0].name, matches[0])
 
+    def replace_custom_backdrop(self, asset_id: str, ext: str) -> Path:
+        """Delete stale `backdrop_custom.*` leftovers before a backdrop write.
+
+        Uploads with different extensions (`.jpg` then `.webp`) otherwise
+        pile up orphan files — only the DB-pointed one is ever served.
+        Returns the target path `backdrop_custom<ext>`.
+        """
+        asset_dir = self.library_root / "assets" / asset_id
+        asset_dir.mkdir(parents=True, exist_ok=True)
+        for stale in asset_dir.glob("backdrop_custom.*"):
+            if stale.name != f"backdrop_custom{ext}" and stale.is_file():
+                with suppress(OSError):
+                    stale.unlink()
+        return asset_dir / f"backdrop_custom{ext}"
+
+    def custom_backdrop_url(self, asset_id: str) -> str | None:
+        """Public URL of the user-uploaded backdrop, or None."""
+        matches = sorted(
+            path
+            for path in (self.library_root / "assets" / asset_id).glob("backdrop_custom.*")
+            if path.is_file()
+        )
+        if not matches:
+            return None
+        return media_file_url(asset_id, matches[0].name, matches[0])
+
     def get_spotlight_asset_id(self) -> str | None:
         """Returns the asset ID pinned for the homepage billboard spotlight, or None."""
         path = self.library_root / "state" / "spotlight.json"
