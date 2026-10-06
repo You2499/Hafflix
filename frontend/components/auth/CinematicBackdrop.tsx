@@ -21,28 +21,34 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
   const [loaded, setLoaded] = useState(() =>
     Boolean(movie?.posterUrl && loadedUrlCache.has(movie.posterUrl))
   );
-  const [src, setSrc] = useState(movie?.posterUrl ?? "");
+  const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const isFallback = Boolean(movie && src && src !== movie.posterUrl);
+
+  const displaySrc = fallbackUrl || movie?.posterUrl || null;
+  const isFallback = Boolean(movie && fallbackUrl && fallbackUrl !== movie.posterUrl);
   const tint = useAdaptiveTint(movie?.posterUrl ?? null);
 
   // Sync state if movie prop changes
   useEffect(() => {
+    setFallbackUrl(null);
     if (movie?.posterUrl) {
-      setSrc(movie.posterUrl);
       if (loadedUrlCache.has(movie.posterUrl)) {
         setLoaded(true);
+      } else {
+        setLoaded(false);
       }
+    } else {
+      setLoaded(false);
     }
   }, [movie?.posterUrl]);
 
   // If the browser already has the image cached/complete in memory, reveal immediately
   useEffect(() => {
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
-      if (src) loadedUrlCache.add(src);
+      if (displaySrc) loadedUrlCache.add(displaySrc);
       setLoaded(true);
     }
-  }, [src]);
+  }, [displaySrc]);
 
   return (
     <div
@@ -74,20 +80,20 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
         />
 
         {/* Base Poster Artwork — reveals with a silk-smooth cross-dissolve over the skeleton */}
-        {movie && (
+        {movie && displaySrc && (
           <img
             ref={imgRef}
-            src={src}
+            src={displaySrc}
             alt={movie.title}
             loading="eager"
             decoding="async"
             onLoad={() => {
-              if (src) loadedUrlCache.add(src);
+              if (displaySrc) loadedUrlCache.add(displaySrc);
               setLoaded(true);
             }}
             onError={() => {
-              if (src !== movie.fallbackUrl && movie.fallbackUrl) {
-                setSrc(movie.fallbackUrl);
+              if (movie.fallbackUrl && displaySrc !== movie.fallbackUrl) {
+                setFallbackUrl(movie.fallbackUrl);
               }
             }}
             className={`absolute inset-0 h-full w-full object-cover pointer-events-none transition-opacity duration-500 ease-out ${
@@ -107,7 +113,7 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
               }}
             />
             <div className="absolute inset-x-2 bottom-3 z-10 flex flex-col items-center justify-end pointer-events-none">
-              {movie?.titleTreatmentUrl ? (
+              {movie?.titleTreatmentUrl && movie.titleTreatmentUrl.trim() !== "" ? (
                 <img
                   src={movie.titleTreatmentUrl}
                   alt=""
