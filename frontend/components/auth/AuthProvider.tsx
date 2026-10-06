@@ -31,14 +31,20 @@ export const useAuth = () => useContext(AuthContext);
 const SESSION_KEY = "hafflix:session";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // Synchronously initialize session from localStorage so refresh never blinks or shows loading screen
+  // Synchronously initialize session from sessionStorage (with automatic legacy localStorage migration)
   const [session, setSession] = useState<AuthSession | null>(() => {
     if (typeof window === "undefined") return null;
     try {
-      const stored = localStorage.getItem(SESSION_KEY);
+      const stored = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as AuthSession;
         if (parsed.userId && parsed.username) {
+          try {
+            sessionStorage.setItem(SESSION_KEY, stored);
+            localStorage.removeItem(SESSION_KEY);
+          } catch {
+            // Ignore
+          }
           return parsed;
         }
       }
@@ -63,18 +69,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!e.newValue) {
           setIsLoggedOut(true);
           setSession(null);
+          try {
+            sessionStorage.removeItem(SESSION_KEY);
+          } catch {
+            // Ignore
+          }
           return;
         }
         const parsed = JSON.parse(e.newValue) as AuthSession;
         if (parsed.userId && parsed.username) {
           setSession(parsed);
+          try {
+            sessionStorage.setItem(SESSION_KEY, e.newValue);
+          } catch {
+            // Ignore
+          }
         } else {
           setIsLoggedOut(true);
           setSession(null);
+          try {
+            sessionStorage.removeItem(SESSION_KEY);
+          } catch {
+            // Ignore
+          }
         }
       } catch {
         setIsLoggedOut(true);
         setSession(null);
+        try {
+          sessionStorage.removeItem(SESSION_KEY);
+        } catch {
+          // Ignore
+        }
       }
     };
     window.addEventListener("storage", onStorage);
@@ -91,7 +117,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     setSession(newSession);
     try {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
+      localStorage.removeItem(SESSION_KEY);
     } catch {
       // Ignore
     }
@@ -108,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsLoggedOut(true);
     setSession(null);
     try {
+      sessionStorage.removeItem(SESSION_KEY);
       localStorage.removeItem(SESSION_KEY);
     } catch {
       // Ignore
@@ -126,7 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!prev) return null;
       const next = { ...prev, ...patch };
       try {
-        localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
       } catch {
         // Ignore
       }

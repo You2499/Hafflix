@@ -13,6 +13,9 @@ export default defineSchema({
     posterUrl: v.optional(v.string()),
     backdropUrl: v.optional(v.string()),
     durationSeconds: v.number(),
+    tintColor: v.optional(v.string()),
+    titleTreatmentUrl: v.optional(v.string()),
+    titleTreatmentSourceUrl: v.optional(v.string()),
     qualityBadges: v.object({
       resolution: v.optional(v.string()),
       tierKey: v.optional(v.string()),

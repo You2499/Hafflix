@@ -134,6 +134,13 @@ def delete_asset(asset_id: str) -> dict[str, str]:
         session.delete(asset)
         session.commit()
 
+        # Delete from Convex in background (fire-and-forget)
+        try:
+            from app.storage.convex_sync import delete_movie_from_convex
+            delete_movie_from_convex(asset_id)
+        except Exception:
+            pass
+
     return {"status": "deleted", "asset_id": asset_id}
 
 
@@ -226,9 +233,34 @@ def update_asset_metadata(asset_id: str, payload: AssetMetadataUpdate) -> dict[s
         if asset.state == "READY":
             try:
                 from app.storage.convex_sync import build_sync_payload, sync_movie_to_convex
+                from app.analysis.tint_extractor import extract_tint_from_image_path
                 import json as _json
 
+                storage = LibraryStorage(settings.library_root)
                 badges = _json.loads(asset.quality_badges_json or "{}")
+
+                # Resolve best available poster on disk for tint extraction
+                poster_path = None
+                asset_dir = storage.library_root / "assets" / asset.id
+                for candidate in [
+                    asset_dir / "title-treatment-source.webp",
+                    asset_dir / "title-treatment-source.png",
+                    storage.library_root / "assets" / asset.id / "poster_custom.webp",
+                    storage.library_root / "assets" / asset.id / "poster_custom.png",
+                    asset_dir / "thumbnails" / "poster.webp",
+                ]:
+                    if candidate.is_file():
+                        poster_path = candidate
+                        break
+
+                tint_color = extract_tint_from_image_path(poster_path)
+                treatment_path = asset_dir / "title-treatment.png"
+                treatment_url = (
+                    media_file_url(asset.id, "title-treatment.png", treatment_path)
+                    if treatment_path.is_file()
+                    else None
+                )
+
                 sync_payload = build_sync_payload(
                     asset_id=asset.id,
                     title=asset.title,
@@ -240,6 +272,8 @@ def update_asset_metadata(asset_id: str, payload: AssetMetadataUpdate) -> dict[s
                     backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
                     duration_seconds=asset.duration_seconds or 0.0,
                     quality_badges=badges,
+                    tint_color=tint_color,
+                    title_treatment_url=treatment_url,
                 )
                 sync_movie_to_convex(sync_payload)
             except Exception:
@@ -282,9 +316,43 @@ async def upload_asset_poster(asset_id: str, file: UploadFile = File(...)) -> di
         asset.updated_at = utc_now()
         session.commit()
 
+        # Extract dominant tint from the newly uploaded poster
+        from app.analysis.tint_extractor import extract_tint_from_image_path
+        tint_color = extract_tint_from_image_path(target_file)
+
+        # If already published, sync updated poster & tint to Convex immediately
+        if asset.state == "READY":
+            try:
+                from app.storage.convex_sync import build_sync_payload, sync_movie_to_convex
+                badges = json.loads(asset.quality_badges_json or "{}")
+                treatment_path = storage.library_root / "assets" / asset_id / "title-treatment.png"
+                treatment_url = (
+                    media_file_url(asset_id, "title-treatment.png", treatment_path)
+                    if treatment_path.is_file()
+                    else None
+                )
+                sync_payload = build_sync_payload(
+                    asset_id=asset.id,
+                    title=asset.title,
+                    synopsis=asset.synopsis,
+                    release_year=asset.release_year,
+                    runtime_min=asset.runtime_min if hasattr(asset, "runtime_min") else None,
+                    genres=[],
+                    poster_url=poster_url,
+                    backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
+                    duration_seconds=asset.duration_seconds or 0.0,
+                    quality_badges=badges,
+                    tint_color=tint_color,
+                    title_treatment_url=treatment_url,
+                )
+                sync_movie_to_convex(sync_payload)
+            except Exception:
+                pass
+
         return {
             "success": True,
             "posterUrl": poster_url,
             "assetId": asset_id,
+            "tintColor": tint_color,
         }
 

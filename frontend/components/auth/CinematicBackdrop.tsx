@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState, useEffect } from "react";
-import { useQuery } from "convex/react";
+import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import {
   getCachedTint,
@@ -16,6 +16,7 @@ interface MovieItem {
   posterUrl: string;
   fallbackUrl?: string;
   titleTreatmentUrl?: string;
+  tintColor?: string;
 }
 
 // Global caches across mounts / sessions so returning from logout is 100% warm & instant
@@ -55,10 +56,15 @@ function preloadAndDecode(src: string): Promise<HTMLImageElement | null> {
 }
 
 async function resolveMovieAssets(movie: MovieItem): Promise<{ src: string; tint: string | null }> {
+  // If Convex already provided tintColor, cache it immediately
+  if (movie.tintColor) {
+    setCachedTint(movie.posterUrl, movie.tintColor);
+  }
+
   // Check if we already have a validated working src and tint in cache
   const cachedSrc = validatedPosterSrcCache.get(movie._id);
   if (cachedSrc) {
-    const cachedTint = getCachedTint(cachedSrc);
+    const cachedTint = movie.tintColor || getCachedTint(cachedSrc);
     return { src: cachedSrc, tint: cachedTint };
   }
 
@@ -66,7 +72,7 @@ async function resolveMovieAssets(movie: MovieItem): Promise<{ src: string; tint
   const primaryImg = await preloadAndDecode(movie.posterUrl);
   if (primaryImg) {
     validatedPosterSrcCache.set(movie._id, movie.posterUrl);
-    let tint = getCachedTint(movie.posterUrl);
+    let tint = movie.tintColor || getCachedTint(movie.posterUrl);
     if (!tint) {
       tint = extractTintFromImage(primaryImg);
       if (tint) setCachedTint(movie.posterUrl, tint);
@@ -79,7 +85,7 @@ async function resolveMovieAssets(movie: MovieItem): Promise<{ src: string; tint
     const fallbackImg = await preloadAndDecode(movie.fallbackUrl);
     if (fallbackImg) {
       validatedPosterSrcCache.set(movie._id, movie.fallbackUrl);
-      let tint = getCachedTint(movie.fallbackUrl);
+      let tint = movie.tintColor || getCachedTint(movie.fallbackUrl);
       if (!tint) {
         tint = extractTintFromImage(fallbackImg);
         if (tint) setCachedTint(movie.fallbackUrl, tint);
@@ -90,7 +96,7 @@ async function resolveMovieAssets(movie: MovieItem): Promise<{ src: string; tint
 
   // 3. Fallback
   validatedPosterSrcCache.set(movie._id, movie.posterUrl);
-  return { src: movie.posterUrl, tint: null };
+  return { src: movie.posterUrl, tint: movie.tintColor || null };
 }
 
 interface MarqueePosterCardProps {
@@ -188,6 +194,7 @@ interface CinematicBackdropProps {
 
 export function CinematicBackdrop({ isLogout: _isLogout = false }: CinematicBackdropProps) {
   const publishedMovies = useQuery(api.movies.listPublished);
+  const updateMovieTintMutation = useMutation(api.movies.updateMovieTint);
 
   // Filter movies and map directly to official title-treatment-source.webp vertical posters
   const uniqueMovies = useMemo(() => {
@@ -204,7 +211,8 @@ export function CinematicBackdrop({ isLogout: _isLogout = false }: CinematicBack
             title: m.title,
             posterUrl: `/media/${m.assetId}/title-treatment-source.webp`,
             fallbackUrl: m.posterUrl || `/media/${m.assetId}/poster_custom.webp`,
-            titleTreatmentUrl: `/media/${m.assetId}/title-treatment.png`,
+            titleTreatmentUrl: m.titleTreatmentUrl || `/media/${m.assetId}/title-treatment.png`,
+            tintColor: m.tintColor,
           });
         }
       }
@@ -256,6 +264,17 @@ export function CinematicBackdrop({ isLogout: _isLogout = false }: CinematicBack
         setPosterTints(validTints);
       }
 
+      // Seed Convex with newly extracted tints so future visits have 0ms latency
+      results.forEach((res, idx) => {
+        const movie = uniqueMovies[idx];
+        if (movie && !movie.tintColor && res.tint) {
+          updateMovieTintMutation({
+            assetId: movie.assetId,
+            tintColor: res.tint,
+          }).catch(() => {});
+        }
+      });
+
       globalBackdropReady = true;
       cachedUniqueMovies = uniqueMovies;
       setIsBackdropReady(true);
@@ -265,7 +284,7 @@ export function CinematicBackdrop({ isLogout: _isLogout = false }: CinematicBack
       cancelled = true;
       clearTimeout(timeoutId);
     };
-  }, [uniqueMovies]);
+  }, [uniqueMovies, updateMovieTintMutation]);
 
   const zoneColors = useMemo(() => {
     if (posterTints.length === 0) return null;

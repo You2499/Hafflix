@@ -112,4 +112,57 @@ http.route({
   }),
 });
 
+/**
+ * OPTIONS handler for delete-movie CORS preflight.
+ */
+http.route({
+  path: "/api/delete-movie",
+  method: "OPTIONS",
+  handler: httpAction(async () => {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }),
+});
+
+/**
+ * Authenticated webhook endpoint for deleting a movie by assetId from Convex.
+ */
+http.route({
+  path: "/api/delete-movie",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const authHeader = request.headers.get("Authorization");
+    const secret = process.env.CONVEX_SYNC_SECRET || "hafflix-cinema-convex-sync-secret-2026";
+
+    if (!authHeader || authHeader !== `Bearer ${secret}`) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+
+    try {
+      const body = (await request.json()) as { assetId?: string };
+      if (!body.assetId) {
+        return new Response(JSON.stringify({ error: "assetId required" }), {
+          status: 400,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+        });
+      }
+      const res = await ctx.runMutation(api.movies.deleteByAssetId, {
+        assetId: body.assetId,
+      });
+      return new Response(JSON.stringify({ ok: true, res }), {
+        status: 200,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Delete sync failed";
+      return new Response(JSON.stringify({ error: message }), {
+        status: 400,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+  }),
+});
+
 export default http;

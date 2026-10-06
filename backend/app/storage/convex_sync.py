@@ -30,6 +30,7 @@ _CONVEX_SYNC_SECRET = os.getenv(
     "hafflix-cinema-convex-sync-secret-2026",
 )
 _ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/sync-movie"
+_DELETE_ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/delete-movie"
 _TIMEOUT_SECONDS = 10
 
 
@@ -50,6 +51,20 @@ def sync_movie_to_convex(payload: dict[str, Any]) -> None:
     thread.start()
 
 
+def delete_movie_from_convex(asset_id: str) -> None:
+    """Fire-and-forget deletion of a movie from Convex when removed from the library.
+
+    Runs in a daemon thread so the caller is never blocked.
+    """
+    thread = threading.Thread(
+        target=_do_delete,
+        args=(asset_id,),
+        daemon=True,
+        name="convex-delete",
+    )
+    thread.start()
+
+
 def build_sync_payload(
     asset_id: str,
     title: str,
@@ -62,6 +77,9 @@ def build_sync_payload(
     backdrop_url: str | None = None,
     duration_seconds: float = 0.0,
     quality_badges: dict[str, Any] | None = None,
+    tint_color: str | None = None,
+    title_treatment_url: str | None = None,
+    title_treatment_source_url: str | None = None,
 ) -> dict[str, Any]:
     """Build a Convex-compatible upsertMovie payload from Asset fields."""
     badges = quality_badges or {}
@@ -75,6 +93,9 @@ def build_sync_payload(
         "posterUrl": poster_url,
         "backdropUrl": backdrop_url,
         "durationSeconds": round(duration_seconds, 2),
+        "tintColor": tint_color,
+        "titleTreatmentUrl": title_treatment_url,
+        "titleTreatmentSourceUrl": title_treatment_source_url,
         "qualityBadges": {
             "resolution": badges.get("resolution"),
             "tierKey": badges.get("tier_key"),
@@ -123,5 +144,42 @@ def _do_sync(payload: dict[str, Any]) -> None:
         log.warning(
             "[CONVEX_SYNC] Failed to sync '%s' to Convex (network/timeout)",
             payload.get("title", "?"),
+            exc_info=True,
+        )
+
+
+def _do_delete(asset_id: str) -> None:
+    """Blocking POST to Convex delete endpoint — called from a daemon thread."""
+    try:
+        data = json.dumps({"assetId": asset_id}).encode("utf-8")
+        req = urllib.request.Request(
+            _DELETE_ENDPOINT,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {_CONVEX_SYNC_SECRET}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            log.info(
+                "[CONVEX_SYNC] Deleted movie '%s' from Convex → %s %s",
+                asset_id,
+                resp.status,
+                body[:200],
+            )
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")[:300]
+        log.warning(
+            "[CONVEX_SYNC] HTTP %d deleting '%s' from Convex: %s",
+            exc.code,
+            asset_id,
+            body,
+        )
+    except Exception:
+        log.warning(
+            "[CONVEX_SYNC] Failed to delete '%s' from Convex (network/timeout)",
+            asset_id,
             exc_info=True,
         )

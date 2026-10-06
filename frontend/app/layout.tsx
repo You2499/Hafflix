@@ -35,7 +35,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             everyone else gets the brand wash. No bundle, no hydration. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var s=null;try{s=localStorage.getItem("hafflix:session")}catch(e){}if(s){document.documentElement.setAttribute("data-had-session","1")}}catch(e){}`,
+            __html: `try{var s=null;try{s=sessionStorage.getItem("hafflix:session")||localStorage.getItem("hafflix:session")}catch(e){}if(s){document.documentElement.setAttribute("data-had-session","1")}}catch(e){}`,
           }}
         />
         <MotionProvider><ConvexClientProvider><AuthGate>{children}</AuthGate></ConvexClientProvider></MotionProvider>

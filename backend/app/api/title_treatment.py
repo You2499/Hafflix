@@ -285,11 +285,65 @@ def save(asset_id: str, params: TitleParams) -> SaveResponse:
         json.dumps(meta, indent=2), encoding="utf-8"
     )
     shutil.rmtree(_token_dir(params.token), ignore_errors=True)
+    treatment_url = media_file_url(asset_id, TITLE_FILENAME, target)
+    _sync_treatment_to_convex_if_ready(asset_id, treatment_url)
     return SaveResponse(
-        url=media_file_url(asset_id, TITLE_FILENAME, target),
+        url=treatment_url,
         width=image.width,
         height=image.height,
     )
+
+
+def _sync_treatment_to_convex_if_ready(asset_id: str, treatment_url: str) -> None:
+    try:
+        with SessionLocal() as session:
+            asset = session.get(Asset, asset_id)
+            if not asset or asset.state != "READY":
+                return
+            from app.storage.convex_sync import build_sync_payload, sync_movie_to_convex
+            from app.analysis.tint_extractor import extract_tint_from_image_path
+            from app.storage.filesystem import LibraryStorage
+            storage = LibraryStorage(settings.library_root)
+            asset_dir = storage.library_root / "assets" / asset_id
+
+            # Best available poster on disk for tint
+            poster_path = None
+            for candidate in [
+                asset_dir / "title-treatment-source.webp",
+                asset_dir / "title-treatment-source.png",
+                asset_dir / "poster_custom.webp",
+                asset_dir / "poster_custom.png",
+                asset_dir / "thumbnails" / "poster.webp",
+            ]:
+                if candidate.is_file():
+                    poster_path = candidate
+                    break
+
+            tint_color = extract_tint_from_image_path(poster_path)
+            source_url = (
+                media_file_url(asset_id, poster_path.name, poster_path)
+                if (poster_path and "title-treatment-source" in poster_path.name)
+                else None
+            )
+            badges = json.loads(asset.quality_badges_json or "{}")
+            sync_payload = build_sync_payload(
+                asset_id=asset.id,
+                title=asset.title,
+                synopsis=asset.synopsis,
+                release_year=asset.release_year,
+                runtime_min=asset.runtime_min if hasattr(asset, "runtime_min") else None,
+                genres=[],
+                poster_url=asset.poster_url,
+                backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
+                duration_seconds=asset.duration_seconds or 0.0,
+                quality_badges=badges,
+                tint_color=tint_color,
+                title_treatment_url=treatment_url,
+                title_treatment_source_url=source_url,
+            )
+            sync_movie_to_convex(sync_payload)
+    except Exception:
+        pass
 
 
 @router.post("/{asset_id}/title-treatment/save-png", response_model=SaveResponse)
@@ -358,8 +412,10 @@ def save_png(
     (asset_dir / TITLE_META_FILENAME).write_text(
         json.dumps(meta, indent=2), encoding="utf-8"
     )
+    treatment_url = media_file_url(asset_id, TITLE_FILENAME, target)
+    _sync_treatment_to_convex_if_ready(asset_id, treatment_url)
     return SaveResponse(
-        url=media_file_url(asset_id, TITLE_FILENAME, target),
+        url=treatment_url,
         width=overlay.width,
         height=overlay.height,
     )

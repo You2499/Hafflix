@@ -9,7 +9,7 @@ export function useWatchlist() {
 
   useEffect(() => {
     try {
-      const stored = localStorage.getItem(WATCHLIST_KEY);
+      const stored = sessionStorage.getItem(WATCHLIST_KEY) || localStorage.getItem(WATCHLIST_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) setIds(parsed.filter((v): v is string => typeof v === "string"));
@@ -23,7 +23,7 @@ export function useWatchlist() {
     setIds((prev) => {
       const next = prev.includes(assetId) ? prev.filter((id) => id !== assetId) : [...prev, assetId];
       try {
-        localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
+        sessionStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
       } catch {
         // ignore quota errors
       }

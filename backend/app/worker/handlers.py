@@ -2308,7 +2308,37 @@ class ProductionHandlers:
         # ── Convex metadata sync (best-effort, fire-and-forget) ──────────
         try:
             from app.storage.convex_sync import build_sync_payload, sync_movie_to_convex
+            from app.analysis.tint_extractor import extract_tint_from_image_path
+            from app.storage.filesystem import LibraryStorage, media_file_url
             import json as _json
+
+            storage = LibraryStorage(settings.library_root)
+            asset_dir = storage.library_root / "assets" / asset.id
+            poster_path = None
+            for candidate in [
+                asset_dir / "title-treatment-source.webp",
+                asset_dir / "title-treatment-source.png",
+                storage.library_root / "assets" / asset.id / "poster_custom.webp",
+                storage.library_root / "assets" / asset.id / "poster_custom.png",
+                asset_dir / "thumbnails" / "poster.webp",
+            ]:
+                if candidate.is_file():
+                    poster_path = candidate
+                    break
+
+            tint_color = extract_tint_from_image_path(poster_path)
+            treatment_path = asset_dir / "title-treatment.png"
+            treatment_url = (
+                media_file_url(asset.id, "title-treatment.png", treatment_path)
+                if treatment_path.is_file()
+                else None
+            )
+            treatment_source_path = poster_path if (poster_path and "title-treatment-source" in poster_path.name) else None
+            treatment_source_url = (
+                media_file_url(asset.id, treatment_source_path.name, treatment_source_path)
+                if treatment_source_path
+                else None
+            )
 
             badges = _json.loads(asset.quality_badges_json or "{}")
             payload = build_sync_payload(
@@ -2322,9 +2352,12 @@ class ProductionHandlers:
                 backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
                 duration_seconds=asset.duration_seconds or 0.0,
                 quality_badges=badges,
+                tint_color=tint_color,
+                title_treatment_url=treatment_url,
+                title_treatment_source_url=treatment_source_url,
             )
             sync_movie_to_convex(payload)
-            context.log("[PUBLISH] Convex movie sync dispatched (background)", "INFO")
+            context.log(f"[PUBLISH] Convex movie sync dispatched (tint: {tint_color})", "INFO")
         except Exception:
             context.log("[PUBLISH] Convex sync dispatch failed (non-blocking)", "WARNING")
 

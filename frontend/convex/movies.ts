@@ -55,6 +55,9 @@ export const upsertMovie = mutation({
     posterUrl: v.optional(v.string()),
     backdropUrl: v.optional(v.string()),
     durationSeconds: v.number(),
+    tintColor: v.optional(v.string()),
+    titleTreatmentUrl: v.optional(v.string()),
+    titleTreatmentSourceUrl: v.optional(v.string()),
     qualityBadges: qualityBadgesValidator,
   },
   handler: async (ctx, args) => {
@@ -73,6 +76,9 @@ export const upsertMovie = mutation({
       posterUrl: args.posterUrl,
       backdropUrl: args.backdropUrl,
       durationSeconds: args.durationSeconds,
+      tintColor: args.tintColor,
+      titleTreatmentUrl: args.titleTreatmentUrl,
+      titleTreatmentSourceUrl: args.titleTreatmentSourceUrl,
       qualityBadges: args.qualityBadges,
       publishedAt: existing?.publishedAt ?? Date.now(),
     };
@@ -84,6 +90,27 @@ export const upsertMovie = mutation({
       const id = await ctx.db.insert("movies", payload);
       return { id, action: "inserted" };
     }
+  },
+});
+
+/**
+ * Seed or update adaptive tint color for a movie in Convex.
+ */
+export const updateMovieTint = mutation({
+  args: {
+    assetId: v.string(),
+    tintColor: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const movie = await ctx.db
+      .query("movies")
+      .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+      .first();
+    if (movie && (!movie.tintColor || movie.tintColor !== args.tintColor)) {
+      await ctx.db.patch(movie._id, { tintColor: args.tintColor });
+      return { id: movie._id, updated: true };
+    }
+    return { updated: false };
   },
 });
 
