@@ -3,7 +3,7 @@
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
+import { useAdaptiveTint, useAdaptiveTints } from "@/hooks/useAdaptiveTint";
 
 interface MovieItem {
   _id: string;
@@ -168,40 +168,27 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
     return list;
   }, [publishedMovies]);
 
-  // Sample catalog movie tints to dynamically project into corresponding chromatic fields
-  const poster0 = uniqueMovies[0]?.posterUrl ?? null;
-  const poster1 = uniqueMovies[1]?.posterUrl ?? null;
-  const poster2 = uniqueMovies[2]?.posterUrl ?? null;
-  const poster3 = uniqueMovies[3]?.posterUrl ?? null;
+  // Extract poster URLs from all unique movies currently in the library
+  const posterUrls = useMemo(() => {
+    return uniqueMovies.map((m) => m.posterUrl);
+  }, [uniqueMovies]);
 
-  const tint0 = useAdaptiveTint(poster0);
-  const tint1 = useAdaptiveTint(poster1);
-  const tint2 = useAdaptiveTint(poster2);
-  const tint3 = useAdaptiveTint(poster3);
-
-  const posterTints = useMemo(() => {
-    return [tint0, tint1, tint2, tint3].filter(Boolean) as string[];
-  }, [tint0, tint1, tint2, tint3]);
+  // Reactively sample adaptive tints from all published posters in real time
+  const posterTints = useAdaptiveTints(posterUrls);
 
   const isBaseWashVisible = posterTints.length > 0;
 
   const zoneColors = useMemo(() => {
     if (posterTints.length === 0) return null;
 
-    // Distribute genuine sampled poster colors across the ambient floor:
-    // Every single color pool is 100% selected from the movie posters in the library
-    const colorTopLeft = posterTints[0];
-    const colorTopRight = posterTints[1] || posterTints[0];
-    const colorCenter = posterTints[0];
-    const colorBottomLeft = posterTints[2] || posterTints[0];
-    const colorBottomRight = posterTints[3] || posterTints[1] || posterTints[0];
-
+    const n = posterTints.length;
+    // Map whatever movie posters exist into the 5 atmospheric floor zones
     return {
-      topLeft: colorTopLeft,
-      topRight: colorTopRight,
-      center: colorCenter,
-      bottomLeft: colorBottomLeft,
-      bottomRight: colorBottomRight,
+      topLeft: posterTints[0],
+      topRight: posterTints[1 % n],
+      center: posterTints[n > 2 ? 2 % n : 0],
+      bottomLeft: posterTints[n > 3 ? 3 % n : 0],
+      bottomRight: posterTints[n > 4 ? 4 % n : (1 % n)],
     };
   }, [posterTints]);
 

@@ -178,3 +178,46 @@ export function useAdaptiveTint(src: string | null): string | null {
 
   return tint;
 }
+
+/**
+ * Reactively samples and caches distinct characteristic colors across an arbitrary list
+ * of poster image URLs. Automatically adapts whenever movies are added, deleted, or reordered.
+ */
+export function useAdaptiveTints(srcList: string[]): string[] {
+  const [tints, setTints] = useState<string[]>(() => {
+    return srcList.map((s) => cache.get(s)).filter(Boolean) as string[];
+  });
+
+  const key = srcList.join("|");
+
+  useEffect(() => {
+    if (srcList.length === 0) {
+      setTints([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    // Immediate synchronous cache lookup
+    const initialHits = srcList.map((s) => cache.get(s)).filter(Boolean) as string[];
+    if (initialHits.length > 0) {
+      setTints(initialHits);
+    }
+
+    // Resolve all poster tints in parallel
+    Promise.all(srcList.map((s) => fetchAdaptiveTint(s))).then((results) => {
+      if (!cancelled) {
+        const valid = results.filter(Boolean) as string[];
+        if (valid.length > 0) {
+          setTints(valid);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+
+  return tints;
+}
