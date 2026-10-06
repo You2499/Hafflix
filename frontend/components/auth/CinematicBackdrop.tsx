@@ -3,7 +3,7 @@
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useAdaptiveTint, extractTintFromImage, setCachedTint } from "@/hooks/useAdaptiveTint";
+import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
 
 interface MovieItem {
   _id: string;
@@ -17,130 +17,98 @@ interface MovieItem {
 // Global cache of loaded URLs to eliminate any 1-frame skeleton flicker on re-renders
 const loadedUrlCache = new Set<string>();
 
-const CINEMA_FALLBACK_PALETTES = [
-  "rgb(244, 114, 45)",  // Radiant Amber
-  "rgb(56, 140, 248)",  // Electric Sapphire
-  "rgb(239, 45, 86)",   // Vibrant Crimson
-  "rgb(20, 184, 166)",  // Luminous Emerald/Teal
-  "rgb(168, 85, 247)",  // Radiant Violet
-  "rgb(245, 158, 11)",  // Golden Topaz
-  "rgb(244, 63, 134)",  // Neon Rose
-  "rgb(14, 165, 233)",  // Cyan
-];
-
-function getDeterministicMovieTint(movie?: MovieItem): string {
-  if (!movie) return "rgb(244, 114, 45)";
-  const str = movie.assetId || movie.title || "";
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  const idx = Math.abs(hash) % CINEMA_FALLBACK_PALETTES.length;
-  return CINEMA_FALLBACK_PALETTES[idx];
-}
-
 function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
-  const [loaded, setLoaded] = useState(() =>
-    Boolean(movie?.posterUrl && loadedUrlCache.has(movie.posterUrl))
-  );
   const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   const displaySrc = fallbackUrl || movie?.posterUrl || null;
   const isFallback = Boolean(movie && fallbackUrl && fallbackUrl !== movie.posterUrl);
-  const adaptiveTint = useAdaptiveTint(displaySrc);
-  const effectiveTint = adaptiveTint || (movie ? getDeterministicMovieTint(movie) : null);
+  const tint = useAdaptiveTint(movie?.posterUrl ?? null);
+
+  const [imageLoaded, setImageLoaded] = useState(() =>
+    Boolean(displaySrc && loadedUrlCache.has(displaySrc))
+  );
+  const [tintTimedOut, setTintTimedOut] = useState(false);
 
   // Sync state if movie prop changes
   useEffect(() => {
     setFallbackUrl(null);
+    setTintTimedOut(false);
     if (movie?.posterUrl) {
       if (loadedUrlCache.has(movie.posterUrl)) {
-        setLoaded(true);
+        setImageLoaded(true);
       } else {
-        setLoaded(false);
+        setImageLoaded(false);
       }
     } else {
-      setLoaded(false);
+      setImageLoaded(false);
     }
   }, [movie?.posterUrl]);
 
-  // If the browser already has the image cached/complete in memory, reveal immediately
+  // If the browser already has the image cached/complete in memory, mark image loaded
   useEffect(() => {
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
       if (displaySrc) loadedUrlCache.add(displaySrc);
-      setLoaded(true);
+      setImageLoaded(true);
     }
   }, [displaySrc]);
+
+  // Safety fallback: if image loaded but tint takes longer than 1.8s, allow reveal with brand fallback
+  useEffect(() => {
+    if (imageLoaded && !tint) {
+      const timer = setTimeout(() => {
+        setTintTimedOut(true);
+      }, 1800);
+      return () => clearTimeout(timer);
+    }
+  }, [imageLoaded, tint]);
+
+  const effectiveTint = tint || (tintTimedOut ? "rgb(250, 26, 18)" : null);
+
+  // LOCKSTEP REQUIREMENT: Reveal occurs IF AND ONLY IF both the image has loaded AND tint is ready.
+  // The skeleton loading CSS stays at 100% opacity until both are ready.
+  const isReady = Boolean(movie && displaySrc && imageLoaded && effectiveTint);
 
   return (
     <div
       aria-hidden="true"
       className="relative aspect-[2/3] w-32 sm:w-44 md:w-52 shrink-0 select-none transform-gpu -translate-y-1 sm:-translate-y-1.5"
     >
-      {/* 1. Emitted Atmospheric Color Blooms — Rich dual-layer light spill that paints the background floor */}
+      {/* 1. Emitted Atmospheric Color Bloom — Projects wide ambient light into background floor in lockstep with image */}
       {effectiveTint && (
-        <>
-          {/* Layer A: Broad Volumetric Atmosphere Floor Flood (spills ~160px out, clashing with neighboring rows) */}
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute -inset-20 sm:-inset-32 md:-inset-40 -z-10 rounded-full transition-opacity duration-700 ease-out will-change-[opacity,transform] ${
-              loaded ? "opacity-80 sm:opacity-90" : "opacity-35"
-            }`}
-            style={{
-              background: `radial-gradient(circle at center, ${effectiveTint} 0%, ${effectiveTint} 35%, ${effectiveTint} 55%, transparent 85%)`,
-              filter: "blur(54px)",
-              transform: "translateZ(0)",
-            }}
-          />
-
-          {/* Layer B: Intense Silhouette Backlight Halation (concentrated radiant aura directly framing the card) */}
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute -inset-8 sm:-inset-14 md:-inset-16 -z-10 rounded-full transition-opacity duration-700 ease-out will-change-[opacity,transform] ${
-              loaded ? "opacity-95 sm:opacity-100" : "opacity-45"
-            }`}
-            style={{
-              background: `radial-gradient(circle at center, ${effectiveTint} 15%, ${effectiveTint} 50%, transparent 85%)`,
-              filter: "blur(26px)",
-              transform: "translateZ(0)",
-            }}
-          />
-        </>
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute -inset-14 sm:-inset-20 -z-10 rounded-full transition-opacity duration-700 ease-out will-change-[opacity,transform] ${
+            isReady ? "opacity-55 sm:opacity-65" : "opacity-0"
+          }`}
+          style={{
+            background: `radial-gradient(circle, ${effectiveTint} 0%, ${effectiveTint} 35%, transparent 75%)`,
+            filter: "blur(40px)",
+            transform: "translateZ(0)",
+          }}
+        />
       )}
 
       {/* 2. Elevated Physical Poster Card Plaque */}
       <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-white/[0.14] border-t-white/[0.28] border-b-white/[0.06] bg-[#161616] shadow-[0_22px_48px_rgba(0,0,0,0.92),0_8px_20px_rgba(0,0,0,0.65)] ring-1 ring-inset ring-white/[0.08]">
-        {/* Spotlight Blurred Skeleton Base: Clean blurred box that dissolves out without DOM unmounts */}
+        {/* Spotlight Blurred Skeleton Base: Dissolves out ONLY when both image & tint are ready */}
         <div
           className={`absolute inset-0 hx-skel bg-[#1C1C1C] rounded-[12px] pointer-events-none transition-opacity duration-500 ease-out ${
-            loaded ? "opacity-0" : "opacity-100"
+            isReady ? "opacity-0" : "opacity-100"
           }`}
         />
 
-        {/* Base Poster Artwork — reveals with a silk-smooth cross-dissolve over the skeleton */}
+        {/* Base Poster Artwork — reveals with silk-smooth cross-dissolve in lockstep with tint */}
         {movie && displaySrc && (
           <img
             ref={imgRef}
             src={displaySrc}
-            crossOrigin="anonymous"
             alt={movie.title}
             loading="eager"
             decoding="async"
             onLoad={() => {
               if (displaySrc) loadedUrlCache.add(displaySrc);
-              if (imgRef.current && displaySrc) {
-                try {
-                  const directTint = extractTintFromImage(imgRef.current);
-                  if (directTint) {
-                    setCachedTint(displaySrc, directTint);
-                  }
-                } catch {
-                  // Ignore canvas read error
-                }
-              }
-              setLoaded(true);
+              setImageLoaded(true);
             }}
             onError={() => {
               if (movie.fallbackUrl && displaySrc !== movie.fallbackUrl) {
@@ -148,13 +116,13 @@ function MarqueePosterCard({ movie }: { movie?: MovieItem }) {
               }
             }}
             className={`absolute inset-0 h-full w-full object-cover pointer-events-none transition-opacity duration-500 ease-out ${
-              loaded ? "opacity-100" : "opacity-0"
+              isReady ? "opacity-100" : "opacity-0"
             }`}
           />
         )}
 
         {/* Fallback Scrim & Title if primary theatrical poster falls back to landscape backdrop */}
-        {isFallback && loaded && (
+        {isFallback && isReady && (
           <>
             <div
               className="pointer-events-none absolute inset-0"
@@ -217,6 +185,18 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
     return list;
   }, [publishedMovies]);
 
+  // Sample catalog movie tints to project onto the base background floor
+  const primaryPoster = uniqueMovies[0]?.posterUrl ?? null;
+  const secondaryPoster = uniqueMovies[1]?.posterUrl ?? null;
+  const tertiaryPoster = uniqueMovies[2]?.posterUrl ?? null;
+
+  const primaryTint = useAdaptiveTint(primaryPoster);
+  const secondaryTint = useAdaptiveTint(secondaryPoster);
+  const tertiaryTint = useAdaptiveTint(tertiaryPoster);
+
+  const brandWashCore = "rgb(250, 26, 18)";
+  const isBaseWashVisible = Boolean(uniqueMovies.length > 0 && (primaryTint || secondaryTint));
+
   // Create 5 distinct staggered rows with constant 10-item geometry (identical velocity in skeleton or filled state)
   const { track1, track2, track3, track4, track5 } = useMemo(() => {
     let baseList: (MovieItem | undefined)[] =
@@ -249,6 +229,51 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#0A0A0A] select-none animate-backdrop-in will-change-[opacity]"
     >
+      {/* 1. Base Background Ambient Wash Floor — Spotlight-grade expansive atmospheric bloom */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+      >
+        {/* Primary Ambient Bloom: Diffusion curve matching Spotlight / ProfileSelector */}
+        <div
+          className="absolute inset-0 transition-opacity duration-700 ease-out"
+          style={{
+            backgroundColor: primaryTint || brandWashCore,
+            opacity: isBaseWashVisible ? 0.65 : 0,
+            maskImage:
+              "radial-gradient(130% 95% at 50% 50%, black 0%, rgba(0,0,0,0.45) 45%, transparent 78%)",
+            WebkitMaskImage:
+              "radial-gradient(130% 95% at 50% 50%, black 0%, rgba(0,0,0,0.45) 45%, transparent 78%)",
+          }}
+        />
+
+        {/* Secondary Clashing Chromatic Atmospheric Bloom (Upper-Left field) */}
+        {secondaryTint && (
+          <div
+            className="absolute -top-[15%] -left-[15%] w-[90vw] h-[90vh] rounded-full transition-opacity duration-700 ease-out"
+            style={{
+              background: `radial-gradient(circle at center, ${secondaryTint} 0%, transparent 68%)`,
+              opacity: isBaseWashVisible ? 0.45 : 0,
+              filter: "blur(64px)",
+              transform: "translateZ(0)",
+            }}
+          />
+        )}
+
+        {/* Tertiary Clashing Chromatic Atmospheric Bloom (Lower-Right field) */}
+        {tertiaryTint && (
+          <div
+            className="absolute -bottom-[15%] -right-[15%] w-[90vw] h-[90vh] rounded-full transition-opacity duration-700 ease-out"
+            style={{
+              background: `radial-gradient(circle at center, ${tertiaryTint} 0%, transparent 68%)`,
+              opacity: isBaseWashVisible ? 0.45 : 0,
+              filter: "blur(64px)",
+              transform: "translateZ(0)",
+            }}
+          />
+        )}
+      </div>
+
       {/* 5 Continuous Poster Marquee Tracks — Complete Edge-to-Edge Coverage, Zero Empty Slots */}
       <div className="absolute inset-x-0 -inset-y-10 sm:-inset-y-16 flex flex-col justify-center items-center gap-2.5 sm:gap-4 md:gap-5 opacity-95 brightness-[0.95] contrast-[1.1] saturate-[1.05] scale-[1.02] sm:scale-105 select-none">
         {/* Track 1: Drift Left (72s) — Top Row */}
@@ -347,18 +372,18 @@ export function CinematicBackdrop({ isLogout = false }: CinematicBackdropProps) 
         </div>
       </div>
 
-      {/* Soft Center Vignette: Focuses the eye on the foreground auth modal while allowing the ambient light to flood through */}
+      {/* Cinematic Center Vignette: Balances auth card contrast while letting ambient light breathe */}
       <div
         className="absolute inset-0 z-10 pointer-events-none"
         style={{
           background:
-            "radial-gradient(circle at center, rgba(10,10,10,0.45) 0%, rgba(10,10,10,0.22) 360px, rgba(10,10,10,0.06) 650px, rgba(10,10,10,0.35) 100%)",
+            "radial-gradient(circle at center, rgba(10,10,10,0.40) 0%, rgba(10,10,10,0.18) 360px, rgba(10,10,10,0.32) 720px, rgba(10,10,10,0.65) 100%)",
         }}
       />
 
       {/* Top & Bottom Linear Edge Fades into Canvas Floor */}
-      <div className="absolute inset-x-0 top-0 h-24 sm:h-36 z-10 bg-gradient-to-b from-[#0A0A0A] via-[#0A0A0A]/60 to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 h-24 sm:h-36 z-10 bg-gradient-to-t from-[#0A0A0A] via-[#0A0A0A]/60 to-transparent" />
+      <div className="absolute inset-x-0 top-0 h-24 sm:h-36 z-10 bg-gradient-to-b from-[#0A0A0A] via-[#0A0A0A]/50 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-24 sm:h-36 z-10 bg-gradient-to-t from-[#0A0A0A] via-[#0A0A0A]/50 to-transparent" />
     </div>
   );
 }
