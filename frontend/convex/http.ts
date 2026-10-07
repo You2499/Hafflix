@@ -226,4 +226,67 @@ http.route({
   }),
 });
 
+/**
+ * OPTIONS handler for set-credits CORS preflight.
+ */
+http.route({
+  path: "/api/set-credits",
+  method: "OPTIONS",
+  handler: httpAction(async () => {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }),
+});
+
+/**
+ * Authenticated webhook endpoint for admin credit-roll marking.
+ */
+http.route({
+  path: "/api/set-credits",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const authHeader = request.headers.get("Authorization");
+    const secret = process.env.CONVEX_SYNC_SECRET || "hafflix-cinema-convex-sync-secret-2026";
+
+    if (!authHeader || authHeader !== `Bearer ${secret}`) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+
+    try {
+      const body = (await request.json()) as {
+        assetId?: string;
+        creditsStart?: number;
+        hasPostCredits?: boolean;
+        postCreditsAt?: number;
+        postCreditStingers?: Array<{ start: number; end?: number }>;
+      };
+      if (!body.assetId) {
+        return new Response(JSON.stringify({ error: "assetId required" }), {
+          status: 400,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+        });
+      }
+      const res = await ctx.runMutation(api.movies.setCredits, {
+        assetId: body.assetId,
+        creditsStart: body.creditsStart,
+        hasPostCredits: body.hasPostCredits ?? false,
+        postCreditsAt: body.postCreditsAt,
+        postCreditStingers: body.postCreditStingers,
+      });
+      return new Response(JSON.stringify({ ok: true, res }), {
+        status: 200,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Set credits failed";
+      return new Response(JSON.stringify({ error: message }), {
+        status: 400,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+  }),
+});
+
 export default http;

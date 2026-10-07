@@ -13,6 +13,7 @@ import {
   RotateCw,
 } from "lucide-react";
 import { SeekTimeline } from "./SeekTimeline";
+import type { TimelineMarker } from "./SeekTimeline";
 import { VerticalVolumeControl } from "./VerticalVolumeControl";
 import { SubtitleMenu, type SubtitleTrackOption } from "./SubtitleMenu";
 import { QualityMenu, type LockedQuality, type QualityLevel } from "./QualityMenu";
@@ -43,6 +44,19 @@ interface PlayerOSDProps {
   isStalled?: boolean;
   onVisibilityChange?: (visible: boolean) => void;
   onToggleStats?: () => void;
+  /** Overlay hosts (admin preview): close the overlay instead of leaving. */
+  onBackClick?: () => void;
+  /** Inline embeds (admin section): no leaving to do, hide the back slot. */
+  hideBack?: boolean;
+  /** Visible ticks on the seek bar (click seeks; scrubs snap to them). */
+  timelineMarkers?: TimelineMarker[];
+  /** Preview-only capture: writes the live playhead into the admin form. */
+  onCaptureTime?: (seconds: number, kind: "credits" | "stinger") => void;
+  /** Show the stinger capture alongside the credits capture. */
+  showStingerCapture?: boolean;
+  /** Minimal transport (admin preview): no title cluster, keyboard help
+      or quality menu — play, seek, volume, timecode, capture only. */
+  minimalTransport?: boolean;
 }
 
 function formatTime(seconds: number): string {
@@ -78,6 +92,12 @@ export function PlayerOSD({
   family,
   onVisibilityChange,
   onToggleStats,
+  onBackClick,
+  hideBack,
+  timelineMarkers,
+  onCaptureTime,
+  showStingerCapture,
+  minimalTransport,
 }: PlayerOSDProps) {
   const [isVisible, setIsVisible] = useState(true);
   // Only one popup menu at a time — opening one closes the other.
@@ -326,6 +346,8 @@ export function PlayerOSD({
 
   const handleSeek = (timeSeconds: number) => {
     if (!video) return;
+    // Manual scrub takes over: drop any pending exact-seek correction.
+    exactSeekRef.current = null;
     // Debounce rapid back-to-back seeks (J/L spam, scrub flick): each
     // currentTime set aborts in-flight fragments; without a seeked gate
     // the landing error stacks per cycle.
@@ -341,8 +363,58 @@ export function PlayerOSD({
     armHideTimer();
   };
 
-  const toggleFullscreen = () => {
+  // Exact marker jumps: bypass the scrub debounce and correct landing
+  // drift once. currentTime sets land on keyframes, so the first 'seeked'
+  // may settle up to a segment away; a single corrective set converges to
+  // the browser's best precision for the marked second.
+  const exactSeekRef = useRef<{
+    target: number;
+    retries: number;
+    timer: number | null;
+    settled: () => void;
+  } | null>(null);
+  const handleSeekExact = (timeSeconds: number) => {
     if (!video) return;
+    const target = Math.max(0, timeSeconds);
+    const prev = exactSeekRef.current;
+    if (prev?.timer) window.clearTimeout(prev.timer);
+    if (prev) video.removeEventListener("seeked", prev.settled);
+    const st: { target: number; retries: number; timer: number | null; settled: () => void } = {
+      target,
+      retries: 0,
+      timer: null,
+      settled: () => {
+        const cur = exactSeekRef.current;
+        if (cur !== st || !video) return;
+        if (Math.abs(video.currentTime - target) > 0.4 && cur.retries < 1) {
+          cur.retries += 1;
+          try {
+            video.currentTime = target;
+          } catch {
+            // ignore seek failures during source swap
+          }
+          return;
+        }
+        if (st.timer) window.clearTimeout(st.timer);
+        video.removeEventListener("seeked", st.settled);
+        if (exactSeekRef.current === st) exactSeekRef.current = null;
+      },
+    };
+    exactSeekRef.current = st;
+    st.timer = window.setTimeout(() => {
+      video.removeEventListener("seeked", st.settled);
+      if (exactSeekRef.current === st) exactSeekRef.current = null;
+    }, 4000);
+    video.addEventListener("seeked", st.settled);
+    try {
+      video.currentTime = target;
+    } catch {
+      // ignore seek failures during source swap
+    }
+    armHideTimer();
+  };
+
+  const toggleFullscreen = () => {    if (!video) return;
     type WebkitVideo = HTMLVideoElement & {
       webkitEnterFullscreen?: () => void;
       webkitExitFullscreen?: () => void;
@@ -446,19 +518,31 @@ export function PlayerOSD({
         }`}
       />
 
-      {/* Top Bar (Back Button) */}
+      {/* Top Bar (Back Button — hidden in inline preview embeds) */}
       <div
         className={`relative z-10 flex items-center justify-between px-6 pt-5 transition-opacity duration-150 ease-out ${
           isVisible || !isPlaying ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
-        <Link
-          href="/"
-          className="sr-focusable inline-flex items-center gap-1.5 rounded-[8px] bg-[#141414] border border-[#333333] px-3.5 py-1.5 font-sans text-xs font-medium text-white/90 transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          <span>Back to browse</span>
-        </Link>
+        {!hideBack &&
+          (onBackClick ? (
+            <button
+              type="button"
+              onClick={onBackClick}
+              className="sr-focusable inline-flex items-center gap-1.5 rounded-[8px] bg-[#141414] border border-[#333333] px-3.5 py-1.5 font-sans text-xs font-medium text-white/90 transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span>Close preview</span>
+            </button>
+          ) : (
+            <Link
+              href="/"
+              className="sr-focusable inline-flex items-center gap-1.5 rounded-[8px] bg-[#141414] border border-[#333333] px-3.5 py-1.5 font-sans text-xs font-medium text-white/90 transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span>Back to browse</span>
+            </Link>
+          ))}
       </div>
 
       {/* Center Play/Pause Floating Button */}
@@ -497,6 +581,9 @@ export function PlayerOSD({
           buffered={bufferedRanges}
           thumbnailVttUrl={thumbnailVttUrl}
           onSeek={handleSeek}
+          onSeekExact={handleSeekExact}
+          sceneTimes={timelineMarkers?.map((m) => m.time)}
+          markers={timelineMarkers}
         />
 
         <div className="relative mt-3 flex items-center justify-between gap-4 text-white">
@@ -545,13 +632,37 @@ export function PlayerOSD({
             </span>
           </div>
 
-          {/* Center Cluster: Clean Title */}
-          <div className="pointer-events-none absolute left-1/2 top-1/2 hidden max-w-[36%] -translate-x-1/2 -translate-y-1/2 truncate text-center font-sans text-sm font-semibold text-white/90 sm:block">
-            {title}
-          </div>
+          {/* Center Cluster: Clean Title (omitted in minimal transport) */}
+          {!minimalTransport && (
+            <div className="pointer-events-none absolute left-1/2 top-1/2 hidden max-w-[36%] -translate-x-1/2 -translate-y-1/2 truncate text-center font-sans text-sm font-semibold text-white/90 sm:block">
+              {title}
+            </div>
+          )}
 
-          {/* Right Cluster: Subtitles, Quality, Stats, Help, Fullscreen */}
+          {/* Right Cluster: Preview capture, Subtitles, Quality, Stats, Help, Fullscreen */}
           <div className="flex items-center gap-1">
+            {onCaptureTime && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onCaptureTime(currentTime, "credits")}
+                  className="sr-focusable mr-1 flex items-center gap-1.5 rounded-[6px] border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 font-sans text-[11px] font-semibold text-emerald-300 transition-colors outline-none hover:bg-emerald-500/20"
+                >
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  Mark credits
+                </button>
+                {showStingerCapture && (
+                  <button
+                    type="button"
+                    onClick={() => onCaptureTime(currentTime, "stinger")}
+                    className="sr-focusable mr-1 flex items-center gap-1.5 rounded-[6px] border border-violet-500/40 bg-violet-500/10 px-2.5 py-1.5 font-sans text-[11px] font-semibold text-violet-300 transition-colors outline-none hover:bg-violet-500/20"
+                  >
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-violet-400" />
+                    Mark stinger
+                  </button>
+                )}
+              </>
+            )}
             {subtitleTracks.length > 0 && (
               <SubtitleMenu
                 tracks={subtitleTracks}
@@ -564,29 +675,33 @@ export function PlayerOSD({
               />
             )}
 
-            <QualityMenu
-              currentFamily={(family as MediaFamily | null) ?? null}
-              familyLevels={familyLevels}
-              availableFamilies={availableFamilies}
-              locked={lockedQuality}
-              pending={pendingQuality}
-              onSelectAuto={onSelectAuto}
-              onSelectLevel={onSelectQualityLevel}
-              open={openMenu === "quality"}
-              onToggle={() => setOpenMenu((prev) => (prev === "quality" ? null : "quality"))}
-              onClose={() => setOpenMenu(null)}
-            />
+            {!minimalTransport && (
+              <QualityMenu
+                currentFamily={(family as MediaFamily | null) ?? null}
+                familyLevels={familyLevels}
+                availableFamilies={availableFamilies}
+                locked={lockedQuality}
+                pending={pendingQuality}
+                onSelectAuto={onSelectAuto}
+                onSelectLevel={onSelectQualityLevel}
+                open={openMenu === "quality"}
+                onToggle={() => setOpenMenu((prev) => (prev === "quality" ? null : "quality"))}
+                onClose={() => setOpenMenu(null)}
+              />
+            )}
 
 
-            {/* Keyboard shortcuts HUD toggle */}
-            <button
-              type="button"
-              onClick={() => setShowKeyboardHelp(true)}
-              className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
-              aria-label="Keyboard shortcuts"
-            >
-              <HelpCircle className="h-4 w-4" />
-            </button>
+            {/* Keyboard shortcuts HUD toggle (omitted in minimal transport) */}
+            {!minimalTransport && (
+              <button
+                type="button"
+                onClick={() => setShowKeyboardHelp(true)}
+                className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
+                aria-label="Keyboard shortcuts"
+              >
+                <HelpCircle className="h-4 w-4" />
+              </button>
+            )}
 
             {/* Fullscreen */}
             <button

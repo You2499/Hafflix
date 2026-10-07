@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.db import Asset, CastMember, SessionLocal
-from app.domain.models import CastPayload, LibraryAsset, QualityBadges, TitleDisplay
+from app.domain.models import CastPayload, LibraryAsset, QualityBadges, StingerMark, TitleDisplay
 from app.storage.filesystem import LibraryStorage, media_file_url
 
 router = APIRouter(prefix="/api/v3/library", tags=["library"])
@@ -79,6 +79,31 @@ def _treatment_display(asset_dir: Path) -> TitleDisplay | None:
     if scale == 1.0 and x is None and y is None and w is None:
         return None
     return TitleDisplay(scale=scale, x=x, y=y, w=w)
+
+
+def _stinger_marks(raw_json: str | None) -> list[StingerMark]:
+    """Parse stored stinger spans for the library payload (never raises)."""
+    try:
+        raw = json.loads(raw_json or "[]")
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    marks: list[StingerMark] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        start = item.get("start_seconds")
+        if not isinstance(start, (int, float)) or float(start) < 0:
+            continue
+        end = item.get("end_seconds")
+        marks.append(
+            StingerMark(
+                start_seconds=float(start),
+                end_seconds=float(end) if isinstance(end, (int, float)) and float(end) >= 0 else None,
+            )
+        )
+    return sorted(marks, key=lambda mark: mark.start_seconds)
 
 
 @router.get("", response_model=list[LibraryAsset])
@@ -208,6 +233,9 @@ def library() -> list[LibraryAsset]:
                     backdrop_url=backdrop,
                     cast=cast_payloads,
                     is_spotlight=(row.id == spotlight_id),
+                    credits_start_seconds=row.credits_start_seconds,
+                    has_post_credits=bool(row.has_post_credits),
+                    post_credit_stingers=_stinger_marks(row.post_credit_stingers_json),
                 )
             )
         if healed:

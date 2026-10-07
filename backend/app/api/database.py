@@ -791,6 +791,15 @@ def purge_single_asset(asset_id: str, delete_disk: bool = Query(default=True)) -
         session.delete(asset)
         session.commit()
 
+        # Delete from Convex (movies row + watchlist/continue/history/
+        # spotlight cascade) in background (fire-and-forget) — without this
+        # the title ghosts across every Convex-backed surface.
+        try:
+            from app.storage.convex_sync import delete_movie_from_convex
+            delete_movie_from_convex(asset_id)
+        except Exception:
+            pass
+
     return {"status": "purged", "asset_id": asset_id, "title": title}
 
 

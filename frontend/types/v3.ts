@@ -44,6 +44,9 @@ export type LibraryAsset = {
   backdropUrl?: string | null;
   cast?: CastMember[];
   isSpotlight?: boolean;
+  creditsStartSeconds?: number | null;
+  hasPostCredits?: boolean;
+  postCreditStingers?: Array<{ startSeconds: number; endSeconds?: number | null }>;
 };
 
 export type ProcessingStage =

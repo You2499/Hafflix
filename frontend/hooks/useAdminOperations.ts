@@ -462,23 +462,9 @@ export function useAdminOperations() {
     [refreshData, refreshStages]
   );
 
-  const deleteMovie = useCallback(
-    async (assetId: string, title: string) => {
-      try {
-        const res = await fetch(`/api/v3/assets/${assetId}`, { method: "DELETE" });
-        if (res.ok) {
-          setStatusMessage(`Permanently deleted "${title}".`);
-          await refreshData();
-          await refreshLocalFiles();
-        } else {
-          setStatusMessage(`Failed to delete "${title}".`);
-        }
-      } catch {
-        setStatusMessage("Error communicating with delete endpoint.");
-      }
-    },
-    [refreshData, refreshLocalFiles]
-  );
+  // Title deletion lives exclusively in the Database tab ("Delete Title",
+  // DELETE /api/v3/database/assets): SQLite + disk + full Convex cascade
+  // through one audited path. No delete control exists on the Library tab.
 
   const clearCompletedJobs = useCallback(async () => {
     try {
@@ -557,7 +543,6 @@ export function useAdminOperations() {
       cancelJob,
       retryJob,
       resumeJob,
-      deleteMovie,
       clearCompletedJobs,
       setSpotlight,
     }),
@@ -586,7 +571,6 @@ export function useAdminOperations() {
       cancelJob,
       retryJob,
       resumeJob,
-      deleteMovie,
       clearCompletedJobs,
       setSpotlight,
     ]

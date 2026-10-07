@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Check, Film, History, Play, Trash2, X } from "lucide-react";
+import { History, RotateCcw, Trash2, X } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
@@ -30,13 +30,19 @@ function formatDuration(seconds: number): string {
 function getDateGroupLabel(timestamp: number): string {
   const date = new Date(timestamp);
   const now = new Date();
-  const diffDays = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const DAY_MS = 24 * 60 * 60 * 1000;
 
-  if (diffDays === 0 && date.getDate() === now.getDate()) return "Today";
-  if (diffDays <= 1) return "Yesterday";
-  if (diffDays < 7) return "This Week";
-  if (diffDays < 30) return "Earlier this Month";
-  return "Older";
+  if (timestamp >= startOfToday) return "Today";
+  if (timestamp >= startOfToday - DAY_MS) return "Yesterday";
+  // Older entries head under their calendar date — no buckets, no times.
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleDateString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
 }
 
 export function ViewingHistoryModal({
@@ -54,28 +60,30 @@ export function ViewingHistoryModal({
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
 
-  // Group items by date bucket
+  // Group items by date header, most recent group first. Labels are
+  // dynamic calendar dates (not fixed buckets), so groups sort by their
+  // latest watched timestamp.
   const grouped = useMemo(() => {
     if (!historyItems) return [];
-    const groups: { label: string; items: typeof historyItems }[] = [];
-    const map = new Map<string, typeof historyItems>();
+    const map = new Map<string, { label: string; latest: number; items: typeof historyItems }>();
 
     for (const item of historyItems) {
       const label = getDateGroupLabel(item.watchedAt);
-      const existing = map.get(label) || [];
-      existing.push(item);
-      map.set(label, existing);
-    }
-
-    const order = ["Today", "Yesterday", "This Week", "Earlier this Month", "Older"];
-    for (const label of order) {
-      const items = map.get(label);
-      if (items && items.length > 0) {
-        groups.push({ label, items });
+      const existing = map.get(label);
+      if (existing) {
+        existing.items.push(item);
+        existing.latest = Math.max(existing.latest, item.watchedAt);
+      } else {
+        map.set(label, { label, latest: item.watchedAt, items: [item] });
       }
     }
 
-    return groups;
+    return [...map.values()]
+      .map((group) => ({
+        ...group,
+        items: [...group.items].sort((a, b) => b.watchedAt - a.watchedAt),
+      }))
+      .sort((a, b) => b.latest - a.latest);
   }, [historyItems]);
 
   const handleClearAll = async () => {
@@ -138,7 +146,7 @@ export function ViewingHistoryModal({
                   onClick={() => setConfirmClear(true)}
                   className="rounded-[6px] border border-[#333333] px-3 py-1.5 font-sans text-xs font-medium text-[#A3A3A3] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
                 >
-                  Clear History
+                  Clear All History
                 </button>
               ) : (
                 <div className="flex items-center gap-2">
@@ -196,15 +204,18 @@ export function ViewingHistoryModal({
             </p>
           </div>
         ) : (
-          /* Grouped Chronological History List */
+          /* Grouped history — borderless rows; the hover wash alone
+             creates separation, no divider lines. Poster, title + runtime,
+             Watch Again and Delete all share one row. No timestamps
+             anywhere; the group header carries the date. */
           <div className="space-y-8">
             {grouped.map((group) => (
-              <div key={group.label} className="space-y-3 pt-2 first:pt-0">
+              <div key={group.label} className="space-y-1 pt-2 first:pt-0">
                 <span className="block font-sans text-xs font-semibold uppercase tracking-wider text-[#8E8E8E]">
                   {group.label}
                 </span>
 
-                <div className="space-y-2.5">
+                <div>
                   {group.items.map((item) => {
                     const localAsset = assetsById.get(item.assetId);
                     const asset: LibraryAsset = localAsset ?? {
@@ -230,11 +241,8 @@ export function ViewingHistoryModal({
                       },
                     };
 
-                    const watchDate = new Date(item.watchedAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    });
-
+                    // Vertical treatment-source poster first, pipeline/TMDB
+                    // poster only as fallback — same artwork order as Watchlist.
                     const artSrc =
                       asset.titleTreatmentSourceUrl ??
                       (asset.id ? `/media/${asset.id}/title-treatment-source.webp` : asset.posterUrl);
@@ -246,61 +254,48 @@ export function ViewingHistoryModal({
                           onClose();
                           onOpenDetails(asset);
                         }}
-                        className="group flex items-center justify-between gap-4 rounded-[10px] border border-[#242424] bg-[#161616] p-3.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-[#333333] hover:bg-[#1C1C1C] hover:shadow-[0_12px_28px_rgba(0,0,0,0.7)] transform-gpu cursor-pointer"
+                        className="group flex cursor-pointer items-center gap-4 rounded-[10px] px-3 py-2.5 transition-colors duration-200 ease-out hover:bg-white/[0.06]"
                       >
-                        {/* Thumbnail — original treatment-source poster (skeleton-backed) */}
-                        <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="relative aspect-video h-14 sm:h-16 shrink-0 overflow-hidden rounded-[8px] bg-[#141414] border border-[#262626]">
-                            {artSrc ? (
-                              <SkeletonImage
-                                src={artSrc}
-                                alt={asset.title}
-                                sizes="120px"
-                                toneClassName="bg-[#1C1C1C]"
+                        {/* Vertical poster */}
+                        <div className="relative aspect-[2/3] h-24 w-16 shrink-0 overflow-hidden rounded-[8px] bg-[#141414] ring-1 ring-white/[0.06]">
+                          {artSrc ? (
+                            <SkeletonImage
+                              src={artSrc}
+                              alt={asset.title}
+                              sizes="80px"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center bg-[#1A1A1A] p-2 text-[#525252]">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src="/hafflix-logo.png"
+                                alt=""
+                                draggable={false}
+                                className="max-h-5 max-w-full object-contain opacity-75"
                               />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center p-2">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src="/hafflix-logo.png"
-                                  alt=""
-                                  draggable={false}
-                                  className="max-h-5 max-w-full object-contain opacity-75"
-                                />
-                              </div>
-                            )}
-
-                            {/* Completed Status Checkmark Overlay */}
-                            <div className="absolute bottom-1 right-1 flex items-center justify-center rounded-[4px] bg-black/80 px-1 py-0.5 backdrop-blur-sm">
-                              <Check className="h-3 w-3 text-emerald-400 stroke-[2.5]" />
                             </div>
-                          </div>
-
-                          <div className="min-w-0">
-                            <h4 className="truncate font-sans text-sm sm:text-base font-semibold text-white group-hover:text-white/95">
-                              {asset.title}
-                            </h4>
-                            <div className="mt-1 flex flex-wrap items-center gap-2 font-sans text-xs text-[#8E8E8E]">
-                              {asset.releaseYear && <span>{asset.releaseYear}</span>}
-                              {asset.releaseYear && <span>·</span>}
-                              <span>{formatDuration(item.duration_seconds)}</span>
-                              <span>·</span>
-                              <span className="tnum font-mono text-[11px] text-[#737373]">
-                                {watchDate}
-                              </span>
-                            </div>
-                          </div>
+                          )}
                         </div>
 
-                        {/* Right CTAs */}
+                        {/* Title + runtime */}
+                        <div className="min-w-0 flex-1">
+                          <h4 className="truncate font-sans text-sm sm:text-base font-semibold text-white">
+                            {asset.title}
+                          </h4>
+                          <p className="mt-1 font-sans text-xs text-[#8E8E8E]">
+                            {formatDuration(item.duration_seconds)}
+                          </p>
+                        </div>
+
+                        {/* Watch Again + Delete — same row */}
                         <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
                             onClick={(e) => handlePlayAgain(e, asset)}
                             className="sr-focusable flex h-8 items-center gap-1.5 rounded-[6px] bg-white px-3 font-sans text-xs font-semibold text-black transition-colors hover:bg-[#E8E8E8]"
                           >
-                            <Play className="h-3 w-3 fill-black" />
-                            <span className="hidden sm:inline">Rewatch</span>
+                            <RotateCcw className="h-3 w-3" />
+                            <span className="hidden sm:inline">Watch Again</span>
                           </button>
 
                           <button

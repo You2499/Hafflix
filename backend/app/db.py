@@ -109,6 +109,20 @@ class Asset(Base):
     tmdb_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     imdb_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     backdrop_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Credit-roll awareness (admin-marked, analysis-suggested): reaching
+    # credits_start_seconds counts as story-complete — unless has_post_credits
+    # is set, in which case only the true timeline end completes the title
+    # (Marvel stingers live past the credits).
+    credits_start_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    has_post_credits: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Optional second timestamp: where the post-credit stinger sits. Purely
+    # recorded truth for the admin (jump target); the completion rule only
+    # needs has_post_credits + the timeline end.
+    post_credits_at_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Stinger list (JSON array of seconds): multiple post-credit scenes per
+    # title. Canonical store; the single column above is legacy (read once
+    # as a migration source, then ignored).
+    post_credit_stingers_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
@@ -425,6 +439,7 @@ SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, autoflush=Fals
 def initialize_database() -> None:
     Base.metadata.create_all(_engine)
     _ensure_tmdb_columns()
+    _ensure_credits_columns()
     _repair_library_root()
 
 
@@ -448,6 +463,31 @@ def _ensure_tmdb_columns() -> None:
         "ALTER TABLE assets ADD COLUMN imdb_id VARCHAR(32)",
         "ALTER TABLE assets ADD COLUMN backdrop_url TEXT",
         "CREATE INDEX IF NOT EXISTS ix_assets_tmdb_id ON assets (tmdb_id)",
+    ]
+    with _engine.begin() as connection:
+        for statement in statements:
+            try:
+                connection.execute(sqlalchemy.text(statement))
+            except Exception:
+                continue
+
+
+def _ensure_credits_columns() -> None:
+    """Idempotent additive migration for credit-roll awareness.
+
+    Same pattern as the TMDB backfill: ``create_all`` never adds columns to
+    existing tables, so ALTER past them without touching any row. Unmarked
+    titles keep NULL/False, which the completion rules treat as "unknown"
+    (legacy positional behavior).
+    """
+
+    import sqlalchemy
+
+    statements = [
+        "ALTER TABLE assets ADD COLUMN credits_start_seconds FLOAT",
+        "ALTER TABLE assets ADD COLUMN has_post_credits BOOLEAN NOT NULL DEFAULT 0",
+        "ALTER TABLE assets ADD COLUMN post_credits_at_seconds FLOAT",
+        "ALTER TABLE assets ADD COLUMN post_credit_stingers_json TEXT NOT NULL DEFAULT '[]'",
     ]
     with _engine.begin() as connection:
         for statement in statements:

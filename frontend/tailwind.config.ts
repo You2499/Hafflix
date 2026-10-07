@@ -156,18 +156,23 @@ const config: Config = {
         ],
         display: ["Hafflix Sans", "-apple-system", "system-ui", "sans-serif"],
         mono: [
-          "ui-monospace",
-          "SFMono-Regular",
-          "Menlo",
-          "Consolas",
-          "monospace",
+          // Deliberately the sans stack: no system mono anywhere in the app —
+          // IDs, logs, timecodes and numerals all set in Hafflix Sans
+          // (tnum keeps figures tabular where alignment matters).
+          "Hafflix Sans",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "SF Pro Text",
+          "system-ui",
+          "sans-serif",
         ],
         terminal: [
-          "ui-monospace",
-          "SFMono-Regular",
-          "Menlo",
-          "Consolas",
-          "monospace",
+          "Hafflix Sans",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "SF Pro Text",
+          "system-ui",
+          "sans-serif",
         ],
       },
       fontSize: {

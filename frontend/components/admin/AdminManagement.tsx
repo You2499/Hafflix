@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { IngestPanel } from "./IngestPanel";
 import { LiveProcessingDashboard } from "./LiveProcessingDashboard";
 import { QueueManager } from "./QueueManager";
 import { LibraryManager } from "./LibraryManager";
 import { MetadataManager } from "./MetadataManager";
+import { CreditRollSection } from "./CreditRollSection";
 import { DatabaseManager } from "./DatabaseManager";
 import { UsersManager } from "./UsersManager";
 import { useAdminOperations } from "@/hooks/useAdminOperations";
@@ -40,6 +41,10 @@ export function AdminManagement() {
   const activeTab = normalizeTab(rawTab);
 
   const ops = useAdminOperations();
+
+  // Shared title selection: the Metadata dropdown owns picking; the credit
+  // section below follows the same title instead of adding a second picker.
+  const [selectedTitleId, setSelectedTitleId] = useState<string | null>(null);
 
   const { selectedJobId, setSelectedJobId } = ops;
   useEffect(() => {
@@ -124,10 +129,10 @@ export function AdminManagement() {
           <LibraryManager
             library={ops.library}
             isLoading={ops.isLoading}
-            onDeleteMovie={ops.deleteMovie}
             onSetSpotlight={ops.setSpotlight}
           />
-          <MetadataManager />
+          <MetadataManager selectedAssetId={selectedTitleId} onSelectAssetId={setSelectedTitleId} />
+          <CreditRollSection library={ops.library} selectedId={selectedTitleId} />
         </div>
       )}
 

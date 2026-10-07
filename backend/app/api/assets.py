@@ -72,6 +72,374 @@ def _force_rmtree(path: Path) -> None:
         shutil.rmtree(path, onerror=_remove_readonly)
 
 
+def _analyze_tail(
+    scenes: list[tuple[float, float, float]],
+) -> dict[str, Any] | None:
+    """Shared core: credits region + inner stinger spans.
+
+    Walks the timeline backwards from the end. Low-complexity scenes extend
+    the credits region; each high burst is tolerated only while stinger-
+    sized (<=180s) and recorded as a span — the first longer burst is the
+    film proper and stops the walk (its content is NOT a span). Only
+    bursts at or after the final credits_start survive, so a long film
+    tail can never masquerade as a stinger. Requires >=60s of dead air
+    including a near-dead member.
+    """
+    if len(scenes) < 3:
+        return None
+    ordered = sorted(scenes, key=lambda item: item[0])
+    ranked = sorted(item[2] for item in ordered)
+    # Capped adaptive threshold: the 10th percentile adapts to generally
+    # quiet films, but anything above 0.12 reads as content — an uncapped
+    # percentile once swallowed half of Insidious (p10 = 0.19) as "dead".
+    threshold = min(max(0.08, ranked[max(0, int(0.10 * (len(ranked) - 1)))]), 0.12)
+    run_start: float | None = None
+    dead_total = 0.0
+    run_min = float("inf")
+    burst: list[float] | None = None
+    bursts: list[list[float]] = []
+    for start, end, complexity in reversed(ordered):
+        duration = max(0.0, end - start)
+        if complexity <= threshold:
+            run_start = start
+            dead_total += duration
+            run_min = min(run_min, complexity)
+            if burst is not None:
+                if burst[1] - burst[0] >= 3.0:
+                    bursts.append(burst)
+                burst = None
+        else:
+            if burst is None:
+                burst = [start, end]
+            else:
+                burst[0] = start
+            if burst[1] - burst[0] > 180.0:
+                burst = None
+                break
+    if run_start is None or dead_total < 60.0 or run_min > 0.10:
+        return None
+    # Cliff guard: the boundary into the run must be a real drop into dead
+    # air, not a gentle slope. A uniformly quiet film walks the whole
+    # timeline (run reaches scene zero) or slopes in — both reject, which
+    # is the safe direction (no suggestion beats a wrong one).
+    first_start = ordered[0][0]
+    if run_start <= first_start:
+        return None
+    prev_complexity: float | None = None
+    for start, end, complexity in ordered:
+        if start >= run_start:
+            break
+        prev_complexity = complexity
+    if prev_complexity is None or not (
+        prev_complexity > threshold and prev_complexity > 3.0 * max(run_min, 1e-6)
+    ):
+        return None
+    spans = [
+        {"start_seconds": round(b[0], 2), "end_seconds": round(b[1], 2)}
+        for b in bursts
+        if b[0] >= run_start
+    ]
+    return {
+        "threshold": threshold,
+        "run_start": run_start,
+        "run_duration": round(dead_total, 2),
+        "run_min": run_min,
+        "spans": spans,
+    }
+
+
+def _suggest_credits_start(
+    scenes: list[tuple[float, float, float]],
+) -> dict[str, Any]:
+    """Suggest a credit-roll start from analyzed scene complexity.
+
+    Pure analysis over existing COMPLEXITY-stage rows — no worker, no source
+    file needed (sources are pruned after publish). Credit rolls read as a
+    long uncut trailing run at collapsed complexity (Insidious: one 491s
+    scene at 0.0003 vs 0.12–0.68 elsewhere). Transparent and tunable:
+    threshold is the 10th percentile floored at 0.08 and capped at 0.12,
+    a valid run needs >=60s with a near-dead (<=0.10) member plus a real
+    cliff into it (gentle slopes and whole-film runs reject).
+    """
+    if len(scenes) < 3:
+        return {
+            "suggested_start_seconds": None,
+            "confidence": "none",
+            "reason": "fewer than 3 analyzed scenes",
+            "tail_run_seconds": 0.0,
+            "scenes_analyzed": len(scenes),
+            "post_credit_candidate_seconds": None,
+            "stinger_spans": [],
+        }
+    ordered = sorted(scenes, key=lambda item: item[0])
+    analysis = _analyze_tail(scenes)
+    if analysis is None:
+        return {
+            "suggested_start_seconds": None,
+            "confidence": "none",
+            "reason": "no sustained low-complexity tail run found",
+            "tail_run_seconds": 0.0,
+            "scenes_analyzed": len(ordered),
+            "post_credit_candidate_seconds": None,
+            "stinger_spans": [],
+        }
+    run_start = analysis["run_start"]
+    run_duration = analysis["run_duration"]
+    run_min = analysis["run_min"]
+    threshold = analysis["threshold"]
+    spans = analysis["spans"]
+    confidence = "high" if (run_duration >= 180.0 or run_min <= 0.02) else "medium"
+    post_credit_candidate: float | None = spans[0]["start_seconds"] if spans else None
+    return {
+        "suggested_start_seconds": round(run_start, 2),
+        "confidence": confidence,
+        "reason": (
+            f"trailing {run_duration:.0f}s at min complexity {run_min:.4f} "
+            f"(threshold {threshold:.3f})"
+        ),
+        "tail_run_seconds": round(run_duration, 2),
+        "scenes_analyzed": len(ordered),
+        "post_credit_candidate_seconds": post_credit_candidate,
+        "stinger_spans": spans,
+    }
+
+
+def _match_span_ends(
+    scenes: list[tuple[float, float, float]],
+    starts: list[dict[str, float | None]],
+) -> list[dict[str, float | None]]:
+    """Resolve each admin-marked stinger start to its end.
+
+    A manually provided end always wins; only starts without one fall
+    through to span derivation (open-ended when no span covers them).
+    """
+    analysis = _analyze_tail(scenes)
+    spans = analysis["spans"] if analysis else []
+    resolved: list[dict[str, float | None]] = []
+    for row in starts:
+        start = row["start_seconds"]
+        end = row["end_seconds"]
+        if end is None:
+            for span in spans:
+                if span["start_seconds"] <= start <= span["end_seconds"]:
+                    end = span["end_seconds"]
+                    break
+        resolved.append({"start_seconds": start, "end_seconds": end})
+    return resolved
+
+
+def _stingers_of(asset: Asset) -> list[dict[str, float | None]]:
+    """Canonical stinger list as [{start_seconds, end_seconds|null}].
+
+    Reads post_credit_stingers_json in object or legacy-number form; when
+    empty, a legacy single post_credits_at_seconds value is surfaced once
+    (open-ended) so early markings are preserved into the next save.
+    """
+    import json
+
+    def _coerce(item: Any) -> dict[str, float | None] | None:
+        if isinstance(item, (int, float)) and float(item) >= 0:
+            return {"start_seconds": float(item), "end_seconds": None}
+        if isinstance(item, dict) and isinstance(item.get("start_seconds"), (int, float)):
+            start = float(item["start_seconds"])
+            end = item.get("end_seconds")
+            if start < 0:
+                return None
+            return {
+                "start_seconds": start,
+                "end_seconds": float(end) if isinstance(end, (int, float)) and float(end) >= 0 else None,
+            }
+        return None
+
+    try:
+        raw = json.loads(asset.post_credit_stingers_json or "[]")
+        if isinstance(raw, list):
+            values = [row for row in (_coerce(item) for item in raw) if row is not None]
+            if values:
+                return sorted(values, key=lambda row: row["start_seconds"])
+    except (ValueError, TypeError):
+        pass
+    if asset.post_credits_at_seconds is not None and asset.post_credits_at_seconds >= 0:
+        return [{"start_seconds": float(asset.post_credits_at_seconds), "end_seconds": None}]
+    return []
+
+
+def _analyzed_scenes(
+    session, asset_id: str
+) -> tuple[dict[str, Any], list[tuple[float, float, float]]]:
+    """Latest version's scenes plus suggestion (single loader for GET/PUT)."""
+    versions = list(
+        session.scalars(
+            select(AssetVersion)
+            .where(AssetVersion.asset_id == asset_id)
+            .order_by(AssetVersion.version.desc())
+        )
+    )
+    suggestion: dict[str, Any] = {
+        "suggested_start_seconds": None,
+        "confidence": "none",
+        "reason": "no analyzed scenes on any version",
+        "tail_run_seconds": 0.0,
+        "scenes_analyzed": 0,
+        "post_credit_candidate_seconds": None,
+        "stinger_spans": [],
+    }
+    for version in versions:
+        rows = list(
+            session.scalars(
+                select(Scene)
+                .where(Scene.asset_version_id == version.id)
+                .order_by(Scene.ordinal)
+            )
+        )
+        if not rows:
+            continue
+        triples = [(row.start_seconds, row.end_seconds, row.complexity) for row in rows]
+        return _suggest_credits_start(triples), triples
+    return suggestion, []
+
+
+def _credits_payload(
+    session, asset: Asset, suggestion: dict[str, Any]
+) -> dict[str, Any]:
+    """Full credits state shape shared by GET and PUT (PUT must return the
+    suggestion too — the admin UI reads state.suggestion off every response
+    and a missing key crashes the panel)."""
+    return {
+        "asset_id": asset.id,
+        "credits_start_seconds": asset.credits_start_seconds,
+        "has_post_credits": bool(asset.has_post_credits),
+        "post_credit_stingers": _stingers_of(asset),
+        "suggestion": suggestion,
+    }
+
+
+@router.get("/{asset_id}/credits")
+def get_asset_credits(asset_id: str) -> dict[str, Any]:
+    """Current credit marking plus the analysis suggestion for the admin UI."""
+    with SessionLocal() as session:
+        asset = session.get(Asset, asset_id)
+        if asset is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Asset {asset_id} not found",
+            )
+        suggestion, _ = _analyzed_scenes(session, asset_id)
+        return _credits_payload(session, asset, suggestion)
+
+
+@router.put("/{asset_id}/credits")
+def set_asset_credits(asset_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Admin credit-roll marking: timestamp + post-credits flag.
+
+    Persists to SQLite and mirrors to Convex (movies row, which drives the
+    smart completion rules). Passing null credits_start_seconds clears the
+    marking; has_post_credits without a timestamp is stored but inert.
+    """
+    raw_start = payload.get("credits_start_seconds", None)
+    raw_flag = payload.get("has_post_credits", False)
+    raw_stingers = payload.get("post_credit_stingers", None)
+
+    def _parse_second(value: Any, name: str) -> float | None:
+        if value is None:
+            return None
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"{name} must be a number or null",
+            )
+        if parsed < 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"{name} must be non-negative",
+            )
+        return parsed
+
+    def _parse_stingers(value: Any) -> list[dict[str, float | None]]:
+        # Accepts numbers (bare starts) or {start_seconds, end_seconds?}
+        # objects. Manual ends are preserved verbatim; only starts without
+        # one fall through to span derivation.
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="post_credit_stingers must be an array",
+            )
+        parsed: list[dict[str, float | None]] = []
+        for item in value:
+            if isinstance(item, dict):
+                start = _parse_second(item.get("start_seconds"), "post_credit_stingers[]")
+                raw_end = item.get("end_seconds")
+                end = _parse_second(raw_end, "post_credit_stingers[].end_seconds") if raw_end not in (None, "") else None
+            else:
+                start = _parse_second(item, "post_credit_stingers[]")
+                end = None
+            if start is None:
+                continue
+            parsed.append({"start_seconds": start, "end_seconds": end})
+        parsed.sort(key=lambda row: row["start_seconds"])
+        return parsed
+
+    credits_start = _parse_second(raw_start, "credits_start_seconds")
+    stingers = _parse_stingers(raw_stingers)
+    has_post_credits = bool(raw_flag)
+
+    with SessionLocal() as session:
+        asset = session.get(Asset, asset_id)
+        if asset is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Asset {asset_id} not found",
+            )
+        if credits_start is not None and asset.duration_seconds:
+            if credits_start > asset.duration_seconds:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="credits_start_seconds exceeds asset duration",
+                )
+        if asset.duration_seconds:
+            for row in stingers:
+                for key in ("start_seconds", "end_seconds"):
+                    value = row.get(key)
+                    if isinstance(value, (int, float)) and value > asset.duration_seconds:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="post_credit_stingers exceeds asset duration",
+                        )
+        # Resolve each marked start to its derived span end (open-ended when
+        # the start sits in no detected span).
+        _, triples = _analyzed_scenes(session, asset_id)
+        resolved = _match_span_ends(triples, stingers)
+        asset.credits_start_seconds = credits_start
+        asset.has_post_credits = has_post_credits
+        asset.post_credit_stingers_json = json.dumps(resolved)
+        # Legacy single column is write-dead: always cleared so its
+        # fallback in _stingers_of can never resurrect stale marks.
+        asset.post_credits_at_seconds = None
+        asset.updated_at = utc_now()
+        session.commit()
+
+    try:
+        from app.storage.convex_sync import set_credits_in_convex
+
+        set_credits_in_convex(asset_id, credits_start, has_post_credits, resolved or None)
+    except Exception:
+        pass
+
+    with SessionLocal() as session:
+        asset = session.get(Asset, asset_id)
+        if asset is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Asset {asset_id} not found",
+            )
+        suggestion, _ = _analyzed_scenes(session, asset_id)
+        return _credits_payload(session, asset, suggestion)
+
+
 @router.delete("/{asset_id}")
 def delete_asset(asset_id: str) -> dict[str, str]:
     with SessionLocal() as session:

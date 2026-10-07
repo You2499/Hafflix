@@ -1,4 +1,5 @@
 import { mutation, query } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 
@@ -10,6 +11,59 @@ const movieSnapshotValidator = v.object({
   runtimeMin: v.optional(v.number()),
   synopsis: v.optional(v.string()),
 });
+
+/**
+ * Credit-aware story completion shared by save + list.
+ * - Player-reported `ended` always completes.
+ * - Credits marked, no post-credits: reaching creditsStart completes.
+ * - Credits marked + stingers: completion keys off the LAST stinger end —
+ *   closing past a watched stinger rips the title out even with trailing
+ *   credits left; an open-ended stinger (no derived end) behaves like the
+ *   legacy timeline-end rule. Parking mid-credits with a stinger ahead
+ *   never completes.
+ * - Unmarked titles keep the legacy positional rule (95% / 30s tail).
+ */
+function isStoryComplete(args: {
+  position_seconds: number;
+  duration_seconds: number;
+  ended: boolean;
+  creditsStart?: number | null;
+  hasPostCredits?: boolean;
+  stingers?: Array<{ start: number; end?: number }>;
+}): boolean {
+  const { position_seconds, duration_seconds, ended } = args;
+  if (ended) return true;
+  if (!(duration_seconds > 0) || position_seconds < 0) return false;
+  if (typeof args.creditsStart === "number" && args.creditsStart >= 0) {
+    if (args.hasPostCredits) {
+      const tail = Math.max(duration_seconds - 1.0, 0);
+      const ends = (args.stingers ?? [])
+        .filter((s) => s.start >= 0)
+        .map((s) => (typeof s.end === "number" && s.end >= s.start ? s.end : tail));
+      const lastEnd = ends.length > 0 ? Math.max(...ends) : tail;
+      return position_seconds >= lastEnd;
+    }
+    return position_seconds >= args.creditsStart;
+  }
+  const remaining = Math.max(0, duration_seconds - position_seconds);
+  const fraction = position_seconds / duration_seconds;
+  return fraction >= 0.95 || remaining < 30.0;
+}
+
+async function creditsForAsset(ctx: MutationCtx | QueryCtx, assetId: string) {
+  const movie = await ctx.db
+    .query("movies")
+    .withIndex("by_assetId", (q) => q.eq("assetId", assetId))
+    .first();
+  return {
+    creditsStart:
+      typeof movie?.creditsStart === "number" ? (movie.creditsStart as number) : null,
+    hasPostCredits: movie?.hasPostCredits === true,
+    stingers: (movie?.postCreditStingers ?? []).filter(
+      (s): s is { start: number; end?: number } => typeof s?.start === "number",
+    ),
+  };
+}
 
 /**
  * Save or update watch progress.
@@ -31,16 +85,19 @@ export const saveProgress = mutation({
       return;
     }
 
-    // Mathematical Completion Latching:
-    // 1. Explicit completion flag
-    // 2. 95%+ of video watched
-    // 3. Less than 30s remaining
-    const remaining = Math.max(0, duration_seconds - position_seconds);
-    const fraction = duration_seconds > 0 ? position_seconds / duration_seconds : 0;
+    // Completion latching: explicit flag, else credit-aware story rule
+    // (legacy 95% / 30s tail when the title carries no credits marking).
+    const credits = await creditsForAsset(ctx, assetId);
     const isCompleted =
       args.completed === true ||
-      fraction >= 0.95 ||
-      (duration_seconds > 0 && remaining < 30.0);
+      isStoryComplete({
+        position_seconds,
+        duration_seconds,
+        ended: false,
+        creditsStart: credits.creditsStart,
+        hasPostCredits: credits.hasPostCredits,
+        stingers: credits.stingers,
+      });
 
     const existing = await ctx.db
       .query("continue_watching")
@@ -85,6 +142,16 @@ export const saveProgress = mutation({
 
     // Only record to viewing history when the movie is fully completed
     if (isCompleted) {
+      // Completion retires the title from the watchlist too — a finished
+      // film must not linger as queued. Idempotent: repeat saves re-delete
+      // nothing.
+      const queued = await ctx.db
+        .query("watchlist")
+        .withIndex("by_user_asset", (q) =>
+          q.eq("userId", userId).eq("assetId", assetId)
+        )
+        .collect();
+      await Promise.all(queued.map((row) => ctx.db.delete(row._id)));
       const historyItem = await ctx.db
         .query("viewing_history")
         .withIndex("by_user_asset", (q) =>
@@ -127,6 +194,8 @@ export const saveProgress = mutation({
 /**
  * List active resumable titles for Continue Watching shelf.
  * Invariants: Not completed, position > 30s, remaining >= 30s, fraction < 95%.
+ * Credit-marked titles use story completion instead, so a Marvel title
+ * parked mid-credits stays resumable until its true end.
  */
 export const list = query({
   args: {
@@ -138,16 +207,33 @@ export const list = query({
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
       .collect();
 
-    return items
-      .filter((item) => {
-        if (item.completed) return false;
-        if (item.position_seconds <= 30.0) return false;
-        const remaining = item.duration_seconds - item.position_seconds;
-        if (item.duration_seconds > 0 && remaining < 30.0) return false;
-        if (item.duration_seconds > 0 && item.position_seconds / item.duration_seconds >= 0.95) return false;
-        return true;
-      })
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const visible = [];
+    for (const item of items) {
+      if (item.completed) continue;
+      if (item.position_seconds <= 30.0) continue;
+      const credits = await creditsForAsset(ctx, item.assetId);
+      if (credits.creditsStart !== null) {
+        if (
+          isStoryComplete({
+            position_seconds: item.position_seconds,
+            duration_seconds: item.duration_seconds,
+            ended: false,
+            creditsStart: credits.creditsStart,
+            hasPostCredits: credits.hasPostCredits,
+            stingers: credits.stingers,
+          })
+        ) {
+          continue;
+        }
+        visible.push(item);
+        continue;
+      }
+      const remaining = item.duration_seconds - item.position_seconds;
+      if (item.duration_seconds > 0 && remaining < 30.0) continue;
+      if (item.duration_seconds > 0 && item.position_seconds / item.duration_seconds >= 0.95) continue;
+      visible.push(item);
+    }
+    return visible.sort((a, b) => b.updatedAt - a.updatedAt);
   },
 });
 

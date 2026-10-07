@@ -129,3 +129,44 @@ def test_watch_telemetry_is_append_only_and_scoped(session_factory, monkeypatch)
         assert rows[0].user_id == "viewer-a"
         assert rows[0].payload_json == '{"family":"h264-sdr"}'
         assert rows[1].user_id == "viewer-b"
+
+
+def test_is_story_complete_legacy_without_credits_marking() -> None:
+    rule = watch_api.is_story_complete
+    # Unmarked titles keep the legacy positional rule.
+    assert rule(position_seconds=10.0, duration_seconds=100.0, ended=False, credits_start_seconds=None, has_post_credits=False) is False
+    assert rule(position_seconds=96.0, duration_seconds=100.0, ended=False, credits_start_seconds=None, has_post_credits=False) is True
+    assert rule(position_seconds=85.0, duration_seconds=100.0, ended=False, credits_start_seconds=None, has_post_credits=False) is True
+    assert rule(position_seconds=50.0, duration_seconds=100.0, ended=True, credits_start_seconds=None, has_post_credits=False) is True
+
+
+def test_is_story_complete_credits_without_post_credits() -> None:
+    rule = watch_api.is_story_complete
+    # Reaching the marked credits start completes a normal movie.
+    assert rule(position_seconds=5871.0, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=False) is False
+    assert rule(position_seconds=5871.25, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=False) is True
+    assert rule(position_seconds=6000.0, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=False) is True
+
+
+def test_is_story_complete_post_credits_stays_resumable() -> None:
+    rule = watch_api.is_story_complete
+    # Marvel case: parked mid-credits with a stinger ahead never completes.
+    assert rule(position_seconds=6000.0, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=True) is False
+    assert rule(position_seconds=6360.0, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=True) is False
+    # Only the true timeline end (or player ended) completes it.
+    assert rule(position_seconds=6361.5, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=True) is True
+    assert rule(position_seconds=6000.0, duration_seconds=6362.0, ended=True, credits_start_seconds=5871.25, has_post_credits=True) is True
+
+
+def test_is_story_complete_stinger_end_rips_title_out() -> None:
+    rule = watch_api.is_story_complete
+    stingers = [{"start_seconds": 5999.0, "end_seconds": 6100.0}]
+    # Inside the stinger: stays resumable.
+    assert rule(position_seconds=6045.0, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=True, stingers=stingers) is False
+    # Past the stinger end with trailing credits left: completed anyway.
+    assert rule(position_seconds=6100.0, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=True, stingers=stingers) is True
+    assert rule(position_seconds=6200.0, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=True, stingers=stingers) is True
+    # Open-ended stinger falls back to the timeline-end rule.
+    open_ended = [{"start_seconds": 5999.0, "end_seconds": None}]
+    assert rule(position_seconds=6100.0, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=True, stingers=open_ended) is False
+    assert rule(position_seconds=6361.5, duration_seconds=6362.0, ended=False, credits_start_seconds=5871.25, has_post_credits=True, stingers=open_ended) is True

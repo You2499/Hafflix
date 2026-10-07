@@ -172,7 +172,67 @@ export const updateMovieTint = mutation({
 });
 
 /**
- * Delete a movie by its assetId (for pruning deleted test assets).
+ * Set or clear credit-roll marking for a title (admin credit section).
+ * creditsStart undefined clears the marking; hasPostCredits always stored.
+ */
+export const setCredits = mutation({
+  args: {
+    assetId: v.string(),
+    creditsStart: v.optional(v.number()),
+    hasPostCredits: v.boolean(),
+    postCreditsAt: v.optional(v.number()),
+    postCreditStingers: v.optional(
+      v.array(v.object({ start: v.number(), end: v.optional(v.number()) })),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const movie = await ctx.db
+      .query("movies")
+      .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+      .first();
+    if (!movie) return { updated: false };
+    if (args.creditsStart !== undefined) {
+      if (!(args.creditsStart >= 0)) throw new Error("creditsStart must be non-negative");
+      const stingers = (args.postCreditStingers ?? []).filter((s) => s.start >= 0);
+      if (stingers.length !== (args.postCreditStingers ?? []).length) {
+        throw new Error("postCreditStingers must hold non-negative seconds");
+      }
+      for (const s of stingers) {
+        if (s.end !== undefined && !(s.end >= s.start)) {
+          throw new Error("stinger end must not precede its start");
+        }
+      }
+      // Conditional spread: an absent list leaves any stored value alone.
+      await ctx.db.patch(movie._id, {
+        creditsStart: args.creditsStart,
+        hasPostCredits: args.hasPostCredits,
+        ...(args.postCreditStingers !== undefined
+          ? {
+              postCreditStingers: [...stingers]
+                .sort((a, b) => a.start - b.start)
+                .map((s) => ({ start: s.start, ...(s.end !== undefined ? { end: s.end } : {}) })),
+            }
+          : {}),
+      });
+    } else {
+      // Clearing: drop all credit fields, keep the flag as passed.
+      const next = { ...movie, hasPostCredits: args.hasPostCredits };
+      delete next.creditsStart;
+      delete next.postCreditsAt;
+      delete next.postCreditStingers;
+      await ctx.db.replace(movie._id, next);
+    }
+    return { updated: true };
+  },
+});
+
+/**
+ * Delete a movie by its assetId — full cascade across every per-title
+ * collection, so a purged title vanishes from the shelf, rails, resume,
+ * history, rotation and pins instead of haunting viewers as ghost rows
+ * with stale snapshots. Invoked by the backend purge webhook
+ * (DELETE /api/v3/database/assets), which is the single supported
+ * title-deletion path.
  */
 export const deleteByAssetId = mutation({
   args: {
@@ -185,9 +245,34 @@ export const deleteByAssetId = mutation({
       .first();
     if (movie) {
       await ctx.db.delete(movie._id);
-      return { deleted: true };
     }
-    return { deleted: false };
+
+    let removed = 0;
+    const tables = [
+      "watchlist",
+      "continue_watching",
+      "viewing_history",
+      "spotlight_picks",
+      "spotlight_state",
+    ] as const;
+    for (const table of tables) {
+      const rows = await ctx.db
+        .query(table)
+        .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+        .collect();
+      await Promise.all(rows.map((row) => ctx.db.delete(row._id)));
+      removed += rows.length;
+    }
+
+    // A pin pointing at the purged title would headline a dead asset for
+    // every viewer — clear it back to auto-curation instead.
+    const pin = await ctx.db.query("spotlight_pin").first();
+    let pinCleared = false;
+    if (pin && pin.assetId === args.assetId) {
+      await ctx.db.patch(pin._id, { assetId: undefined, updatedAt: Date.now() });
+      pinCleared = true;
+    }
+    return { deleted: Boolean(movie), removedRows: removed, pinCleared };
   },
 });
 

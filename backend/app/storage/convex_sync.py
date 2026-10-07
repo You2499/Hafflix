@@ -31,6 +31,7 @@ _CONVEX_SYNC_SECRET = os.getenv(
 )
 _ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/sync-movie"
 _DELETE_ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/delete-movie"
+_SET_CREDITS_ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/set-credits"
 _UPDATE_TINTS_ENDPOINT = f"{_CONVEX_SITE_URL.rstrip('/')}/api/update-movie-tints"
 _TIMEOUT_SECONDS = 10
 
@@ -62,6 +63,25 @@ def delete_movie_from_convex(asset_id: str) -> None:
         args=(asset_id,),
         daemon=True,
         name="convex-delete",
+    )
+    thread.start()
+
+
+def set_credits_in_convex(
+    asset_id: str,
+    credits_start_seconds: float | None,
+    has_post_credits: bool,
+    post_credit_stingers: list[dict[str, Any]] | None = None,
+) -> None:
+    """Fire-and-forget push of admin credit-roll marking to Convex.
+
+    Runs in a daemon thread so the caller is never blocked.
+    """
+    thread = threading.Thread(
+        target=_do_set_credits,
+        args=(asset_id, credits_start_seconds, has_post_credits, post_credit_stingers),
+        daemon=True,
+        name="convex-credits",
     )
     thread.start()
 
@@ -210,8 +230,68 @@ def _do_delete(asset_id: str) -> None:
         )
 
 
-def _do_update_tints(
+def _do_set_credits(
     asset_id: str,
+    credits_start_seconds: float | None,
+    has_post_credits: bool,
+    post_credit_stingers: list[dict[str, Any]] | None = None,
+) -> None:
+    """Blocking POST to Convex set-credits endpoint — called from a daemon thread."""
+    try:
+        payload: dict[str, Any] = {
+            "assetId": asset_id,
+            "hasPostCredits": bool(has_post_credits),
+        }
+        if credits_start_seconds is not None:
+            payload["creditsStart"] = float(credits_start_seconds)
+        if post_credit_stingers:
+            payload["postCreditStingers"] = [
+                {
+                    "start": float(item["start_seconds"]),
+                    **(
+                        {"end": float(item["end_seconds"])}
+                        if isinstance(item.get("end_seconds"), (int, float))
+                        else {}
+                    ),
+                }
+                for item in post_credit_stingers
+                if isinstance(item, dict)
+            ]
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            _SET_CREDITS_ENDPOINT,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {_CONVEX_SYNC_SECRET}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            log.info(
+                "[CONVEX_SYNC] Set credits for '%s' → %s %s",
+                asset_id,
+                resp.status,
+                body[:200],
+            )
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")[:300]
+        log.warning(
+            "[CONVEX_SYNC] HTTP %d setting credits for '%s': %s",
+            exc.code,
+            asset_id,
+            body,
+        )
+    except Exception:
+        log.warning(
+            "[CONVEX_SYNC] Failed to set credits for '%s' (network/timeout)",
+            asset_id,
+            exc_info=True,
+        )
+
+
+def _do_update_tints(    asset_id: str,
     poster_tint: str | None,
     backdrop_tint: str | None,
 ) -> None:

@@ -65,7 +65,7 @@
 
   --font-sans: "Hafflix Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   --font-display: "Hafflix Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  --font-terminal: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-terminal: "Hafflix Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -229,6 +229,13 @@ html body input[type="search"]::selection {
   will-change: opacity;
 }
 
+/* Admin credit-preview modal: constrain the fullscreen player shell into
+   the modal frame. Plain CSS (not arbitrary variants) so class-generation
+   risk is zero regardless of scanner coverage. */
+.preview-player-frame > main {
+  height: 100%;
+  width: 100%;
+}
 /* Persistent top brand mark: the desktop auth portal owns its brand (left
    showcase), so the top mark stays off while the portal is up — active only
    beside the logged-in masthead. Attribute-driven (not JS viewport state)

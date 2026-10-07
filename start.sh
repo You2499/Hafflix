@@ -626,6 +626,19 @@ supervise_forever() {
   local cloudflare_restart_delay=1
   local cloudflare_health_next=0
 
+  # Rebuild hold: ./rebuild owns :3001 and the tunnel allocation while
+  # $LOG_DIR/.rebuild-hold exists. Restarting either mid-swap double-binds
+  # the port and rotates the public URL. Stale locks (>10 min, e.g. a
+  # kill -9 mid-rebuild) are ignored so supervision always resumes.
+  rebuild_hold_active() {
+    local hold="$LOG_DIR/.rebuild-hold"
+    [[ -f "$hold" ]] || return 1
+    local mtime now
+    mtime=$(stat -f %m "$hold" 2>/dev/null || echo 0)
+    now=$(date +%s)
+    (( now - mtime < 600 ))
+  }
+
   while :; do
 
     for process in backend worker frontend public_frontend; do
@@ -685,6 +698,11 @@ supervise_forever() {
             continue
           fi
 
+          if rebuild_hold_active; then
+            # Rebuild is swapping :3001 itself — hands off, no restart.
+            continue
+          fi
+
           printf 'start.sh: public_frontend health check failed; restarting in %ss...\n' \
             "$public_restart_delay" >&2
           sleep "$public_restart_delay"
@@ -719,7 +737,9 @@ supervise_forever() {
     # Under `set -e` a failed restart helper must not kill this loop: the
     # binary can vanish mid-run (uninstall, PATH change) and the right
     # response is to keep supervising, not to exit.
-    if [[ -n "$cloudflared_pid" ]] && command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1; then
+    # Skipped entirely while a rebuild hold is active — the tunnel must not
+    # be replaced mid-swap or the public URL rotates under a live deploy.
+    if [[ -n "$cloudflared_pid" ]] && command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1 && ! rebuild_hold_active; then
       now=$(date +%s)
       if ! kill -0 "$cloudflared_pid" 2>/dev/null; then
         printf 'start.sh: Cloudflare tunnel exited; restarting in %ss...\n' \

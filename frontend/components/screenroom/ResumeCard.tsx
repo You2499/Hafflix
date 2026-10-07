@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Film, Play, X } from "lucide-react";
+import { Play, X } from "lucide-react";
 import type { LibraryAsset } from "@/types/v3";
 import { treatmentOverlayStyle } from "@/lib/treatment";
 import { useDecodedImgRef } from "@/lib/img-ready";
@@ -13,6 +13,8 @@ export interface ResumeState {
   percent: number;
   remaining: string;
   resumeAt: number;
+  /** Next unwatched stinger jump (credit-marked titles parked in credits). */
+  stingerJump?: { label: string; at: number } | null;
 }
 
 interface ResumeCardProps {
@@ -35,7 +37,7 @@ interface ResumeCardProps {
  * L6: Hover quick play button and dismiss button
  */
 export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, eager }: ResumeCardProps) {
-  const { asset, percent, remaining, resumeAt } = item;
+  const { asset, percent, remaining, resumeAt, stingerJump } = item;
   const [posterLoaded, setPosterLoaded] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
   const [treatmentLoaded, setTreatmentLoaded] = useState(false);
@@ -131,11 +133,24 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
           </div>
         )}
 
-        {/* Layer 4: Remaining Duration Badge (Bottom-Right) */}
-        <div className="absolute right-2.5 bottom-2.5 z-20 pointer-events-none">
-          <span className="rounded-[6px] bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-medium text-white/90 backdrop-blur-sm ring-1 ring-inset ring-white/10 tnum">
-            {remaining}
-          </span>
+        {/* Layer 4: Remaining Duration Badge (Bottom-Right) — or the red
+            stinger jump when parked in credits with stingers ahead. */}
+        <div className="absolute right-2.5 bottom-2.5 z-20">
+          {stingerJump ? (
+            <button
+              type="button"
+              onClick={() => onPlay(asset, stingerJump.at)}
+              disabled={busy}
+              aria-label={`${stingerJump.label} of ${asset.title}`}
+              className="sr-focusable rounded-[6px] bg-[#E60023] px-2.5 py-0.5 font-sans text-caption-md font-semibold text-white tnum shadow-lg transition-colors disabled:cursor-wait hover:bg-[#CC001F]"
+            >
+              {stingerJump.label}
+            </button>
+          ) : (
+            <span className="rounded-[6px] bg-black/80 px-2.5 py-0.5 font-sans text-caption-md font-medium text-white/90 backdrop-blur-sm ring-1 ring-inset ring-white/10 tnum pointer-events-none">
+              {remaining}
+            </span>
+          )}
         </div>
 
         {/* Layer 6: Quick Play Action on hover */}
@@ -169,7 +184,7 @@ export function ResumeCard({ item, onOpenDetails, onPlay, playingId, onRemove, e
         aria-valuenow={percent}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-label={`${remaining} left`}
+        aria-label={stingerJump ? stingerJump.label : `${remaining} left`}
       >
         <div
           className="h-full rounded-full bg-[#E60023] transition-all duration-150 ease-linear"

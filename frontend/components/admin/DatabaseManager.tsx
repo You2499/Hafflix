@@ -670,6 +670,38 @@ export function DatabaseManager({
   const [showCleanOrphansConfirm, setShowCleanOrphansConfirm] = useState(false);
   const [cleanTarget, setCleanTarget] = useState<{ id: string; title: string } | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<{ id: string; title: string } | null>(null);
+  // Credits marking of the purge target (null = unchecked): purging destroys
+  // scene analysis, so an unmarked title can never be detected afterwards.
+  const [purgeCredits, setPurgeCredits] = useState<
+    { marked: boolean; label: string } | null
+  >(null);
+
+  useEffect(() => {
+    if (!purgeTarget) {
+      setPurgeCredits(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<{ credits_start_seconds: number | null; has_post_credits: boolean }>(
+      `/api/v3/assets/${purgeTarget.id}/credits`,
+    )
+      .then((res) => {
+        if (cancelled) return;
+        setPurgeCredits({
+          marked: res.credits_start_seconds != null,
+          label:
+            res.credits_start_seconds != null
+              ? `Credits marked${res.has_post_credits ? " + post-credits" : ""}.`
+              : "Credits NOT marked.",
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setPurgeCredits(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [purgeTarget]);
 
   const fetchAll = useCallback(async () => {
     try {
@@ -1513,7 +1545,17 @@ export function DatabaseManager({
       <ConfirmationModal
         isOpen={!!purgeTarget}
         title={purgeTarget ? `Delete "${purgeTarget.title}"?` : "Delete title?"}
-        description={purgeTarget ? `Deletes all files and records for "${purgeTarget.title}".` : "Deletes all files and records."}
+        description={
+          purgeTarget
+            ? `Deletes all files and records for "${purgeTarget.title}". Scene analysis is destroyed with it — ${
+                purgeCredits
+                  ? purgeCredits.marked
+                    ? `${purgeCredits.label} Detection data goes too.`
+                    : "Credits are NOT marked: mark them first or Credit Roll Detection can never run for this title."
+                  : "Checking credits marking…"
+              }`
+            : "Deletes all files and records."
+        }
         details={purgeTarget ? `Asset ID: ${purgeTarget.id}` : undefined}
         confirmLabel="Delete"
         variant="danger"
@@ -1525,7 +1567,7 @@ export function DatabaseManager({
       <ConfirmationModal
         isOpen={showResetConfirm}
         title="Reset database?"
-        description="Deletes all titles, jobs, and logs. Cannot be undone."
+        description="Deletes all titles, jobs, and logs. Scene analysis is destroyed: Credit Roll Detection will not work until titles are re-processed. Cannot be undone."
         confirmLabel="Reset"
         variant="danger"
         isLoading={!!actionLoading}

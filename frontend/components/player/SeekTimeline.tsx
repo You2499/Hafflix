@@ -13,6 +13,12 @@ interface CueData {
   h: number;
 }
 
+export interface TimelineMarker {
+  time: number;
+  color: string;
+  label: string;
+}
+
 interface SeekTimelineProps {
   currentTime: number;
   duration: number;
@@ -20,6 +26,10 @@ interface SeekTimelineProps {
   thumbnailVttUrl?: string | null;
   onSeek: (timeSeconds: number) => void;
   sceneTimes?: number[];
+  /** Exact jumps (marker clicks): bypasses scrub debounce/snap. */
+  onSeekExact?: (timeSeconds: number) => void;
+  /** Visible ticks on the track (click seeks). Snaps magnetically like scenes. */
+  markers?: TimelineMarker[];
 }
 
 function parseVttTime(timeStr: string): number {
@@ -93,6 +103,8 @@ export function SeekTimeline({
   thumbnailVttUrl,
   onSeek,
   sceneTimes = [],
+  onSeekExact,
+  markers = [],
 }: SeekTimelineProps) {
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const [cues, setCues] = useState<CueData[]>([]);
@@ -433,6 +445,30 @@ export function SeekTimeline({
           className="absolute top-0 h-full rounded-full bg-[#E60023]"
           style={{ width: `${currentPercent}%` }}
         />
+
+        {/* Marker ticks — click seeks straight to them */}
+        {duration > 0 &&
+          markers.map((marker, i) => {
+            if (!Number.isFinite(marker.time) || marker.time < 0 || marker.time > duration) {
+              return null;
+            }
+            return (
+              <button
+                key={`${marker.label}-${i}`}
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const exact = Math.max(0, Math.min(marker.time, duration));
+                  if (onSeekExact) onSeekExact(exact);
+                  else onSeekRef.current(exact);
+                }}
+                aria-label={`Seek to ${marker.label}`}
+                className="absolute top-1/2 z-10 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-black/60 transition-transform hover:scale-125"
+                style={{ left: `${(marker.time / duration) * 100}%`, backgroundColor: marker.color }}
+              />
+            );
+          })}
 
         {/* Playhead Thumb */}
         <div

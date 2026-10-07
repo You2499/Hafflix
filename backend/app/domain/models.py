@@ -74,6 +74,11 @@ class CastPayload(ApiModel):
     order: int = 0
 
 
+class StingerMark(ApiModel):
+    start_seconds: float
+    end_seconds: float | None = None
+
+
 class LibraryAsset(ApiModel):
     id: str
     title: str
@@ -93,6 +98,9 @@ class LibraryAsset(ApiModel):
     backdrop_url: str | None = None
     cast: list[CastPayload] = Field(default_factory=list)
     is_spotlight: bool = False
+    credits_start_seconds: float | None = None
+    has_post_credits: bool = False
+    post_credit_stingers: list[StingerMark] = Field(default_factory=list)
 
 
 class AssetMetadataUpdate(ApiModel):

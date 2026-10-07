@@ -2,12 +2,11 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Film, Info, Play, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Copy, Info, Play, Sparkles, X } from "lucide-react";
 import { QualityBadges } from "../library/QualityBadges";
 import type { LibraryAsset } from "@/types/v3";
 import { formatDuration } from "@/lib/formatters";
 import { apiFetch } from "@/lib/api-client";
-import { ConfirmationModal } from "./ConfirmationModal";
 import { SkeletonTable } from "@/components/primitives/Skeleton";
 
 interface SyncHealth {
@@ -18,21 +17,17 @@ interface SyncHealth {
 
 interface LibraryManagerProps {
   library: LibraryAsset[];
-  onDeleteMovie: (assetId: string, title: string) => Promise<void>;
   onSetSpotlight?: (assetId: string | null) => Promise<void>;
   isLoading?: boolean;
 }
 
 export const LibraryManager: React.FC<LibraryManagerProps> = ({
   library,
-  onDeleteMovie,
   onSetSpotlight,
   isLoading = false,
 }) => {
   const [inspectingAsset, setInspectingAsset] = useState<LibraryAsset | null>(null);
-  const [deletingAsset, setDeletingAsset] = useState<LibraryAsset | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [linkReachable, setLinkReachable] = useState<Record<string, boolean>>({});
   // A/V sync health per title (sample-exact spread across packaged tracks).
   // Fetched once per library change — never polled — with the backend's
@@ -105,16 +100,10 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     };
   }, [inspectorLinks]);
 
-  const handleConfirmDelete = async () => {
-    if (!deletingAsset) return;
-    setIsDeleting(true);
-    try {
-      await onDeleteMovie(deletingAsset.id, deletingAsset.title);
-      setDeletingAsset(null);
-    } finally {
-      setIsDeleting(false);
-    }
-  };
+  // Title deletion lives exclusively in the Database tab ("Delete Title",
+  // DELETE /api/v3/database/assets) so SQLite, disk and the full Convex
+  // cascade go through one audited path. There is intentionally no delete
+  // control on this tab.
 
   const activeSpotlightAsset = library.find((a) => a.isSpotlight);
 
@@ -295,14 +284,6 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         <Info className="h-3 w-3" />
                         <span>Streams</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingAsset(asset)}
-                        aria-label={`Delete ${asset.title}`}
-                        className="sr-focusable rounded-[8px] p-2 text-[#A8A8A8] transition-colors duration-150 ease-out hover:bg-[#FF4D4D]/10 hover:text-[#FF5C5C]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
                     </div>
                   </td>
                 </tr>
@@ -386,15 +367,6 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
         </div>
       )}
 
-      <ConfirmationModal
-        isOpen={deletingAsset != null}
-        title={deletingAsset ? `Delete "${deletingAsset.title}"?` : "Delete title?"}
-        description="This removes all files and records. This can’t be undone."
-        confirmLabel="Delete"
-        isLoading={isDeleting}
-        onConfirm={() => void handleConfirmDelete()}
-        onCancel={() => setDeletingAsset(null)}
-      />
     </div>
   );
 };

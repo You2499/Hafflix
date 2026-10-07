@@ -29,6 +29,7 @@ import type { BrowserCapability, MediaFamily, PlaybackSource } from "@/types/v3"
 import { FAMILY_PREFERENCE, familyDecodable } from "@/core/playback/MediaFamilySelector";
 import { getProbedCapability } from "@/lib/capability";
 import { PlayerOSD } from "./PlayerOSD";
+import type { TimelineMarker } from "./SeekTimeline";
 import type { SubtitleTrackOption } from "./SubtitleMenu";
 import type { QualityLevel } from "./QualityMenu";
 import { SubtitleOverlay } from "./SubtitleOverlay";
@@ -41,7 +42,32 @@ const SAVE_INTERVAL_SECONDS = 20;
 // until then — never placeholder bitrates (a previous fallback ladder
 // overstated low rungs 2-3x vs real HEVC manifests).
 
-export function PlayerShell({ source }: { source: PlaybackSource }) {
+export function PlayerShell({
+  source,
+  preview,
+  initialPositionSeconds,
+  onPreviewClose,
+  previewMarkers,
+  onPreviewCapture,
+  showStingerCapture,
+}: {
+  source: PlaybackSource;
+  /**
+   * Preview mode (admin credit marking): the full engine, ABR, OSD,
+   * subtitles and quality menu — but zero persistence surface. No
+   * progress writes (Convex or local), no telemetry, no unload beacons,
+   * no body scroll lock, no resume hydration; starts at
+   * initialPositionSeconds instead. Scrubbing a preview can never pollute
+   * Continue Watching or viewing history.
+   */
+  preview?: boolean;
+  initialPositionSeconds?: number | null;
+  onPreviewClose?: () => void;
+  /** Seek-bar ticks + in-player capture (admin credit marking only). */
+  previewMarkers?: TimelineMarker[];
+  onPreviewCapture?: (seconds: number, kind: "credits" | "stinger") => void;
+  showStingerCapture?: boolean;
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const convex = useConvex();
   const saveProgressMutation = useMutation(api.continueWatching.saveProgress);
@@ -192,13 +218,16 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     const prevOverscroll = document.documentElement.style.overscrollBehavior;
+    // Preview overlays manage their own scroll context — never steal the
+    // admin page's scroll.
+    if (preview) return;
     document.body.style.overflow = "hidden";
     document.documentElement.style.overscrollBehavior = "none";
     return () => {
       document.body.style.overflow = prevOverflow;
       document.documentElement.style.overscrollBehavior = prevOverscroll;
     };
-  }, []);
+  }, [preview]);
 
   useEffect(() => {
     let disposed = false;
@@ -221,6 +250,7 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     const autoSwitchCountRef: { current: number } = { current: 0 };
 
     const telemetry = (event: string) => {
+      if (preview) return;
       void recordPlaybackTelemetry(
         source.assetId,
         sessionId,
@@ -230,6 +260,8 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     };
 
     const persist = (force = false) => {
+      // Preview mode never writes: no Convex save, no local row, no beacon.
+      if (preview) return;
       if (!hydrated) return; // Never overwrite prior progress before hydration
       if (!Number.isFinite(video.duration) || video.duration <= 0) return;
       // Never clobber a real row with a ~zero position: opening then
@@ -301,8 +333,10 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
       }
     };
 
-    window.addEventListener("beforeunload", sendBeaconProgress);
-    window.addEventListener("pagehide", sendBeaconProgress);
+    if (!preview) {
+      window.addEventListener("beforeunload", sendBeaconProgress);
+      window.addEventListener("pagehide", sendBeaconProgress);
+    }
 
     const onLoadedMetadata = () => {
       if (resumePosition !== null && video.duration > 0) {
@@ -817,27 +851,43 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
     video.addEventListener("stalled", onWaiting);
 
     // Hydrate watch progress from Convex with 5-second rewind context.
-    void convex
-      .query(api.continueWatching.getProgress, {
-        userId: viewerId,
-        assetId: source.assetId,
-      })
-      .then((progress) => {
-        if (disposed) return;
-        hydrated = true;
-        if (progress && !progress.completed && progress.position_seconds > 0) {
-          resumePosition = Math.max(0, Math.floor(progress.position_seconds - 5));
-        } else if (urlResumeAt !== null) {
-          resumePosition = urlResumeAt;
+    // Preview mode never hydrates viewer progress (it must not read the
+    // admin's own resume point either): start at the requested offset and
+    // mark hydrated immediately so nothing is ever gated on a fetch.
+    if (preview) {
+      hydrated = true;
+      const startAt =
+        initialPositionSeconds != null && Number.isFinite(initialPositionSeconds)
+          ? Math.max(0, initialPositionSeconds)
+          : (urlResumeAt ?? null);
+      resumePosition = startAt;
+      if (resumePosition !== null) {
+        if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+          onLoadedMetadata();
         }
-        if (resumePosition !== null) {
-          if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-            onLoadedMetadata();
+      }
+    } else {
+      void convex
+        .query(api.continueWatching.getProgress, {
+          userId: viewerId,
+          assetId: source.assetId,
+        })
+        .then((progress) => {
+          if (disposed) return;
+          hydrated = true;
+          if (progress && !progress.completed && progress.position_seconds > 0) {
+            resumePosition = Math.max(0, Math.floor(progress.position_seconds - 5));
+          } else if (urlResumeAt !== null) {
+            resumePosition = urlResumeAt;
           }
-        }
-      })
-      .catch(() => {
-        if (!disposed) {
+          if (resumePosition !== null) {
+            if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+              onLoadedMetadata();
+            }
+          }
+        })
+        .catch(() => {
+          if (disposed) return;
           void fetchWatchProgress(source.assetId)
             .then((progress) => {
               if (disposed) return;
@@ -854,18 +904,17 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
               }
             })
             .catch(() => {
-              if (!disposed) {
-                hydrated = true;
-                if (urlResumeAt !== null) {
-                  resumePosition = urlResumeAt;
-                  if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-                    onLoadedMetadata();
-                  }
+              if (disposed) return;
+              hydrated = true;
+              if (urlResumeAt !== null) {
+                resumePosition = urlResumeAt;
+                if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+                  onLoadedMetadata();
                 }
               }
             });
-        }
-      });
+        });
+    }
 
     // Qualify capability through the shared cached probe (bounded — a hung
     // decodingInfo probe must never wedge attach; every surface shares one
@@ -1260,14 +1309,22 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
         )}
 
         {/* Engine gave up after bounded retries (or the native element
-            errored): offer an explicit retry instead of a frozen frame. */}
+            errored): offer an explicit retry instead of a frozen frame. In
+            preview, reloading the admin page would discard unsaved markings,
+            so the escape hatch just closes the preview. */}
         {playbackFatal && (
           <button
             type="button"
-            onClick={() => window.location.reload()}
+            onClick={() => {
+              if (preview) {
+                onPreviewClose?.();
+              } else {
+                window.location.reload();
+              }
+            }}
             className="tnum absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-[8px] border border-[#E60023]/50 bg-[#141414] px-4 py-1.5 font-sans text-xs text-[#FF4D55] shadow-xl transition-colors duration-150 ease-out hover:bg-[#242424]"
           >
-            Playback failed. Tap to retry.
+            {preview ? "Preview failed. Tap to close." : "Playback failed. Tap to retry."}
           </button>
         )}
 
@@ -1295,6 +1352,12 @@ export function PlayerShell({ source }: { source: PlaybackSource }) {
           family={family}
           onVisibilityChange={setIsOsdVisible}
           onToggleStats={() => setShowStats((prev) => !prev)}
+          onBackClick={preview ? onPreviewClose : undefined}
+          hideBack={preview && !onPreviewClose}
+          minimalTransport={preview}
+          timelineMarkers={preview ? previewMarkers : undefined}
+          onCaptureTime={preview ? onPreviewCapture : undefined}
+          showStingerCapture={preview ? showStingerCapture : undefined}
         />
       </div>
     </main>

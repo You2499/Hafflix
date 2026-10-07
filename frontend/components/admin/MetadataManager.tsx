@@ -34,9 +34,14 @@ interface AssetItem {
   };
 }
 
-export function MetadataManager() {
+export function MetadataManager({
+  selectedAssetId,
+  onSelectAssetId,
+}: {
+  selectedAssetId: string | null;
+  onSelectAssetId: (id: string) => void;
+}) {
   const [assets, setAssets] = useState<AssetItem[]>([]);
-  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -83,14 +88,14 @@ export function MetadataManager() {
       const data = (await res.json()) as AssetItem[];
       setAssets(data);
       if (data.length > 0 && !selectedAssetId) {
-        setSelectedAssetId(data[0].id);
+        onSelectAssetId(data[0].id);
       }
     } catch {
       showFeedback("error", "Unable to load titles from engine.");
     } finally {
       setIsLoading(false);
     }
-  }, [selectedAssetId, showFeedback]);
+  }, [selectedAssetId, onSelectAssetId, showFeedback]);
 
   useEffect(() => {
     void loadAssets();
@@ -337,7 +342,7 @@ export function MetadataManager() {
               </label>
               <Dropdown
                 value={selectedAssetId || ""}
-                onChange={(next) => setSelectedAssetId(next)}
+                onChange={(next) => onSelectAssetId(next)}
                 ariaLabel="Title"
                 placeholder="No titles."
                 options={assets.map((a) => ({ value: a.id, label: a.title, hint: a.state }))}

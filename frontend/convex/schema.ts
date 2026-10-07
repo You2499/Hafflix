@@ -29,6 +29,20 @@ export default defineSchema({
       languages: v.array(v.string()),
     }),
     publishedAt: v.number(),
+    // Credit-roll awareness (admin-marked, analysis-suggested): reaching
+    // creditsStart counts as story-complete — unless hasPostCredits is set,
+    // in which case only the true timeline end completes the title.
+    // postCreditsAt is recorded truth (admin jump target), never a rule input.
+    creditsStart: v.optional(v.number()),
+    hasPostCredits: v.optional(v.boolean()),
+    postCreditsAt: v.optional(v.number()),
+    // Stinger spans (seconds, ascending): admin-marked starts with
+    // analysis-derived ends (open end = runs to the timeline tail).
+    // Recorded truth for the admin; the completion rule keys off the last
+    // span end (see continueWatching).
+    postCreditStingers: v.optional(
+      v.array(v.object({ start: v.number(), end: v.optional(v.number()) })),
+    ),
   })
     .index("by_assetId", ["assetId"])
     .index("by_publishedAt", ["publishedAt"]),
@@ -50,7 +64,8 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_user_asset", ["userId", "assetId"])
-    .index("by_user_added", ["userId", "addedAt"]),
+    .index("by_user_added", ["userId", "addedAt"])
+    .index("by_assetId", ["assetId"]),
 
   // 3. Continue Watching (Active Resumable Titles)
   continue_watching: defineTable({
@@ -71,7 +86,8 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_user_asset", ["userId", "assetId"])
-    .index("by_updated_at", ["updatedAt"]),
+    .index("by_updated_at", ["updatedAt"])
+    .index("by_assetId", ["assetId"]),
 
   // 4. Viewing History (Chronological Lifetime Audit Trail)
   viewing_history: defineTable({
@@ -92,7 +108,8 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_user_watched", ["userId", "watchedAt"])
-    .index("by_user_asset", ["userId", "assetId"]),
+    .index("by_user_asset", ["userId", "assetId"])
+    .index("by_assetId", ["assetId"]),
 
   // 5. Users & Credentials (Admin Provisioning & Viewer Settings)
   users: defineTable({
@@ -122,7 +139,8 @@ export default defineSchema({
     .index("by_pickedAt", ["pickedAt"])
     .index("by_date_asset", ["dateKey", "assetId"])
     .index("by_user_picked", ["userId", "pickedAt"])
-    .index("by_user_date_asset", ["userId", "dateKey", "assetId"]),
+    .index("by_user_date_asset", ["userId", "dateKey", "assetId"])
+    .index("by_assetId", ["assetId"]),
 
   // 7. Spotlight hero state (per-viewer frozen billboard — the realtime
   // source of truth that replaces browser localStorage, so every tab and
@@ -135,7 +153,8 @@ export default defineSchema({
     tab: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
-    .index("by_user_tab", ["userId", "tab"]),
+    .index("by_user_tab", ["userId", "tab"])
+    .index("by_assetId", ["assetId"]),
 
   // 8. Admin spotlight pin (global manual override). Mirrors the backend
   // spotlight.json so the billboard reacts realtime instead of waiting on

@@ -45,18 +45,49 @@ export function ResumeRail({ items, assetsById, onOpenDetails, onPlay, playingId
 
     if (!asset) return [];
 
+    // Story basis: credit-marked titles measure against creditsStart, not
+    // the timeline tail; unmarked titles keep full-duration math.
+    const storyEnd =
+      asset.creditsStartSeconds != null && asset.creditsStartSeconds >= 0
+        ? asset.creditsStartSeconds
+        : item.duration_seconds;
+    const basis = storyEnd > 0 ? storyEnd : item.duration_seconds;
     const fraction =
-      item.duration_seconds > 0
-        ? Math.max(0, Math.min(1, item.position_seconds / item.duration_seconds))
+      basis > 0
+        ? Math.max(0, Math.min(1, item.position_seconds / basis))
         : 0;
+
+    // Next unwatched stinger while parked in the credits: the pill jumps
+    // straight to its start instead of resuming the credits.
+    let stingerJump: { label: string; at: number } | null = null;
+    const stingers = (asset.postCreditStingers ?? []).filter(
+      (s) => typeof s?.startSeconds === "number" && s.startSeconds >= 0,
+    );
+    if (
+      asset.creditsStartSeconds != null &&
+      asset.hasPostCredits === true &&
+      stingers.length > 0 &&
+      item.position_seconds >= asset.creditsStartSeconds
+    ) {
+      const idx = stingers.findIndex(
+        (s) => (s.endSeconds ?? item.duration_seconds) > item.position_seconds,
+      );
+      if (idx >= 0) {
+        stingerJump = {
+          label: `Post Credit Scene ${idx + 1}`,
+          at: Math.max(0, Math.floor(stingers[idx].startSeconds)),
+        };
+      }
+    }
 
     return [{
       item,
       asset,
       fraction,
       percent: Math.round(fraction * 100),
-      remaining: watchRemaining(item.position_seconds, item.duration_seconds),
+      remaining: stingerJump ? stingerJump.label : watchRemaining(item.position_seconds, basis),
       resumeAt: Math.max(0, Math.floor(item.position_seconds - 5)),
+      stingerJump,
     }];
   });
 
