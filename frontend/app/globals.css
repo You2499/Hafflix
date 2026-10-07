@@ -229,6 +229,20 @@ html body input[type="search"]::selection {
   will-change: opacity;
 }
 
+/* Persistent top brand mark: the desktop auth portal owns its brand (left
+   showcase), so the top mark stays off while the portal is up — active only
+   beside the logged-in masthead. Attribute-driven (not JS viewport state)
+   so SSR/first paint is already correct and auth refreshes never flash the
+   mark. Below lg the mark always shows (mobile portal + app companion). */
+@media (min-width: 1024px) {
+  .persistent-brand {
+    display: none;
+  }
+  .persistent-brand[data-active="true"] {
+    display: block;
+  }
+}
+
 /* Hafflix film grain — dithers scrim gradients so large dark washes never
    show banding contour lines. Static noise (no animation), whisper-quiet;
    sits above scrims, below text. */

@@ -31,11 +31,18 @@ import { ProfileSelector } from "./ProfileSelector";
  */
 function PersistentBrand() {
   const pathname = usePathname();
+  const { session } = useAuth();
+  // Desktop portal owns its brand (left showcase): the top mark stays off
+  // while the portal is up. Visibility is attribute-driven (see
+  // .persistent-brand rules) so the decision is correct on first paint —
+  // a JS viewport gate would flash the mark on every desktop auth refresh
+  // because SSR cannot know the viewport. Mobile always shows the mark.
   if (pathname !== "/") return null;
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute left-0 top-0 z-[60] select-none"
+      data-active={session ? "true" : "false"}
+      className="persistent-brand pointer-events-none absolute left-0 top-0 z-[60] select-none"
     >
       <div className="px-5 pt-4 sm:px-8 md:px-10 lg:px-12 xl:px-14">
         <div className="flex h-16 items-center">

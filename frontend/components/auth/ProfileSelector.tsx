@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import { motion } from "framer-motion";
 import { CinematicBackdrop } from "./CinematicBackdrop";
 import { SignInForm } from "./SignInForm";
@@ -25,20 +26,33 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
         duration: 0.5,
         ease: [0.16, 1, 0.3, 1],
       }}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto sm:overflow-hidden bg-[#0A0A0A] text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto sm:overflow-hidden bg-[#0A0A0A] text-white font-sans select-none selection:bg-[#E60023] selection:text-white lg:flex-row lg:items-stretch lg:justify-start"
       style={{ transform: "translateZ(0)" }}
     >
       {/* 1. Dynamic Cinematic Backdrop: 3 continuous high-visibility poster marquee tracks */}
       <CinematicBackdrop />
 
-      {/* 2. Top Hafflix Brand Wordmark — rendered by the persistent
-          AuthProvider overlay (identical geometry, never animated), so the
-          in-container copy is intentionally omitted: keeping it would stack
-          a scaling/fading duplicate under the static mark and shimmer. */}
+      {/*
+          Brand showcase (desktop lg+): display-size mark with a deep
+          grounding shadow, vertically centered in the left half so it holds
+          the same visual plane as the auth card. Below lg this block stays
+          hidden and the classic centered card renders exactly as before.
+      */}
+      <div className="relative z-20 hidden lg:flex lg:w-1/2 lg:items-center lg:justify-end lg:pr-16 pointer-events-none select-none">
+        <Image
+          src="/hafflix-logo.png"
+          unoptimized
+          alt="Hafflix"
+          width={640}
+          height={181}
+          priority
+          className="h-28 w-auto object-contain drop-shadow-[0_8px_28px_rgba(0,0,0,0.9)] xl:h-32"
+        />
+      </div>
 
       {/* 3. Foreground Solid Obsidian Auth Card — Zero Layout Shift, Zero Jigger */}
-      <div className="relative z-20 w-full max-w-md px-4 sm:px-0 my-auto flex flex-col items-center">
-        <div className="w-full rounded-[16px] border border-[#262626] bg-[#141414] p-6 sm:p-8 shadow-[0_24px_64px_rgba(0,0,0,0.92)]">
+      <div className="relative z-20 w-full max-w-md px-4 sm:px-0 my-auto flex flex-col items-center lg:w-1/2 lg:max-w-none lg:px-6 lg:items-start lg:pl-16">
+        <div className="w-full rounded-[16px] border border-[#262626] bg-[#141414] p-6 sm:p-8 shadow-[0_24px_64px_rgba(0,0,0,0.92)] lg:max-w-md">
           {/* Segmented Mode Switcher: Perfectly uniform 8px gap, zero clipping */}
           <div className="relative grid grid-cols-2 p-1.5 gap-2 rounded-[12px] bg-[#0A0A0A] border border-[#262626] mb-6 select-none">
             {/* Composited Sliding Indicator (runs on compositor thread, 100% immune to hydration pop) */}

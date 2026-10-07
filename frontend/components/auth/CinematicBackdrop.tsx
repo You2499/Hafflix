@@ -548,18 +548,8 @@ export function CinematicBackdrop() {
         ))}
       </div>
 
-      {/* Cinematic Center Vignette: Balances auth card contrast while letting ambient light breathe */}
-      <div
-        className="absolute inset-0 z-10 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(circle at center, rgba(10,10,10,0.40) 0%, rgba(10,10,10,0.18) 360px, rgba(10,10,10,0.32) 720px, rgba(10,10,10,0.65) 100%)",
-        }}
-      />
-
-      {/* Top & Bottom Linear Edge Fades into Canvas Floor */}
-      <div className="absolute inset-x-0 top-0 h-24 sm:h-36 z-10 bg-gradient-to-b from-[#0A0A0A] via-[#0A0A0A]/50 to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 h-24 sm:h-36 z-10 bg-gradient-to-t from-[#0A0A0A] via-[#0A0A0A]/50 to-transparent" />
+      {/* Cinematic Center Vignette, top and bottom edge fades: removed
+          by design — the auth canvas stays clean behind the split layout. */}
     </div>
   );
 }
