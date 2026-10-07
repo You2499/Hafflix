@@ -344,8 +344,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {/* Standard auth crossfade: 500ms ease-out enter, 300ms exit —
           the same dissolve the hero billboard uses, so login, logout and
           refresh all feel like one system. Mounts animate too (no
-          initial={false}): refreshes fade in instead of snapping. */}
-      <AnimatePresence mode="wait">
+          initial={false}): refreshes fade in instead of snapping.
+          mode="sync" (not "wait"): the outgoing layer dissolves OVER the
+          incoming one instead of collapsing to black first — with the
+          full-viewport split portal, the wait-gap read as a stall. The
+          portal is a fixed opaque z-50 layer, so the overlap is a clean
+          crossfade with no z-fighting. */}
+      <AnimatePresence mode="sync">
         {!session ? (
           <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
         ) : (
