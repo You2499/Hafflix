@@ -125,8 +125,7 @@ describe("catalog-selectors", () => {
     expect(pickSpotlight([art, m], new Set(), "", "all")?.id).toBe("m");
   });
 
-  it("sits finished titles out and headlines fresh arrivals", () => {
-    const hour = 15;
+  it("sits finished titles out and headlines fresh arrivals", () => {    const hour = 15;
     const done = asset({ id: "d", genres: ["Drama"] });
     const next = asset({ id: "n", genres: ["Drama"] });
     expect(
@@ -165,6 +164,42 @@ describe("catalog-selectors", () => {
         nowHour: hour,
       })?.id,
     ).toBe("o");
+  });
+
+  it("cold-starts brand-new profiles on the newest fresh arrival", () => {
+    const now = Date.now();
+    const at = (daysAgo: number) => now - daysAgo * 86400000;
+    const full = (overrides: Partial<LibraryAsset> = {}) =>
+      asset({
+        genres: ["Drama"],
+        posterUrl: "/p.jpg",
+        titleTreatmentUrl: "/t.png",
+        synopsis: "A long synopsis that sells the billboard well beyond forty characters.",
+        ...overrides,
+      });
+    // The almost-newest carries every attribute bonus (HDR + top votes);
+    // a signal-less profile must still headline the actual arrival.
+    const almost = full({
+      id: "almost",
+      voteAverage: 9.5,
+      quality: {
+        resolution: "2160p",
+        hdr: "HDR10",
+        dolbyVision: false,
+        audioChannels: 6,
+        audioLabel: "5.1",
+        fps: 24,
+        languages: ["en"],
+      },
+    });
+    const arrival = full({ id: "arrival", voteAverage: 6.6 });
+    const library = [almost, arrival];
+    const ctx = { publishedAt: { almost: at(3), arrival: at(0) }, nowHour: 15 };
+    expect(pickSpotlight(library, new Set(), "", "all", ctx)?.id).toBe("arrival");
+    // Any viewer signal at all restores full scoring.
+    expect(
+      pickSpotlight(library, new Set(["arrival"]), "", "all", ctx)?.id,
+    ).toBe("almost");
   });
 
   it("boosts urgent resumes and fits time of day", () => {

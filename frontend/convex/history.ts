@@ -91,10 +91,37 @@ export const recordSession = mutation({
 });
 
 /**
+ * Reopen a title for a new screening (Watch Again): flips the audit row
+ * back to in-progress with a fresh timestamp instead of leaving a stale
+ * completed flag beside a live Continue Watching row. The row's completed
+ * flag always reflects the LATEST screening outcome — sessionCount keeps
+ * the lifetime count. No-op when the title was never finished.
+ */
+export const reopen = mutation({
+  args: {
+    userId: v.string(),
+    assetId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("viewing_history")
+      .withIndex("by_user_asset", (q) =>
+        q.eq("userId", args.userId).eq("assetId", args.assetId)
+      )
+      .first();
+    if (!existing) return { reopened: false };
+    await ctx.db.patch(existing._id, {
+      completed: false,
+      watchedAt: Date.now(),
+    });
+    return { reopened: true };
+  },
+});
+
+/**
  * Remove an individual title from viewing history.
  */
-export const remove = mutation({
-  args: {
+export const remove = mutation({  args: {
     userId: v.string(),
     assetId: v.string(),
   },

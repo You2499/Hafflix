@@ -157,6 +157,14 @@ export function pickSpotlight(
 
   let best: LibraryAsset | null = null;
   let bestScore = -Infinity;
+  // Cold-start winner tracked alongside: newest arrival by publish time,
+  // ties broken by full score. A brand-new profile has zero signals, so
+  // raw scoring lets attribute bonuses (one HDR title's +6, a vote edge)
+  // outrank newness itself — every fresh account then headlines the same
+  // almost-newest title instead of the actual arrival.
+  let coldBest: LibraryAsset | null = null;
+  let coldBestTs = -Infinity;
+  let coldBestScore = -Infinity;
   for (const a of eligible) {
     let s = 0;
     const finished = completedSet.has(a.id);
@@ -255,6 +263,32 @@ export function pickSpotlight(
       bestScore = s;
       best = a;
     }
+    const ts = typeof ctx.publishedAt?.[a.id] === "number" ? (ctx.publishedAt?.[a.id] as number) : -Infinity;
+    // Fresh-only timestamp for the cold-start race: ancient "newest" titles
+    // (decay fully expired) don't qualify — without this, a 60-day-old
+    // shelf would headline on newness alone instead of scoring.
+    let coldTs = -Infinity;
+    if (ts > -Infinity) {
+      const ageDays = Math.max(0, (now - ts) / 86400000);
+      if (ageDays < SPOTLIGHT_FRESH_DAYS) coldTs = ts;
+    }
+    if (coldTs > coldBestTs || (coldTs === coldBestTs && s > coldBestScore)) {
+      coldBestTs = coldTs;
+      coldBestScore = s;
+      coldBest = a;
+    }
+  }
+  // Cold start (no finished, resumed, watchlisted or previously picked
+  // titles): the newest arrival headlines, full stop. Everything else
+  // keeps the scored order above.
+  if (
+    coldBest &&
+    completedSet.size === 0 &&
+    continueIds.size === 0 &&
+    watchSet.size === 0 &&
+    (ctx.recentPicks ?? []).length === 0
+  ) {
+    return coldBest;
   }
   return best;
 }

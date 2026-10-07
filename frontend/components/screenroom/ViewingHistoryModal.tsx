@@ -12,7 +12,7 @@ import type { LibraryAsset } from "@/types/v3";
 interface ViewingHistoryModalProps {
   open: boolean;
   onClose: () => void;
-  onPlay: (asset: LibraryAsset, resumeAt?: number) => void;
+  onRestart: (asset: LibraryAsset) => void;
   onOpenDetails: (asset: LibraryAsset) => void;
   assetsById: Map<string, LibraryAsset>;
 }
@@ -48,14 +48,26 @@ function getDateGroupLabel(timestamp: number): string {
 export function ViewingHistoryModal({
   open,
   onClose,
-  onPlay,
+  onRestart,
   onOpenDetails,
   assetsById,
 }: ViewingHistoryModalProps) {
   const viewerId = getViewerId();
   const historyItems = useQuery(api.history.list, { userId: viewerId });
+  const continueItems = useQuery(api.continueWatching.list, open ? { userId: viewerId } : "skip");
   const removeMutation = useMutation(api.history.remove);
   const clearAllMutation = useMutation(api.history.clearAll);
+
+  // Live screening state: a history row with an active continue row is a
+  // rewatch in progress, not a finished title — badge accordingly so one
+  // title never reads completed and watching at once.
+  const watchingIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of continueItems ?? []) {
+      if (!item.completed && item.position_seconds > 30) ids.add(item.assetId);
+    }
+    return ids;
+  }, [continueItems]);
 
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -104,7 +116,7 @@ export function ViewingHistoryModal({
   const handlePlayAgain = (e: React.MouseEvent, asset: LibraryAsset) => {
     e.stopPropagation();
     onClose();
-    onPlay(asset, 0);
+    onRestart(asset);
   };
 
   return (
@@ -209,13 +221,13 @@ export function ViewingHistoryModal({
              Watch Again and Delete all share one row. No timestamps
              anywhere; the group header carries the date. */
           <div className="space-y-8">
-            {grouped.map((group) => (
-              <div key={group.label} className="space-y-1 pt-2 first:pt-0">
+              {grouped.map((group) => (
+              <div key={group.label} className="space-y-2 pt-2 first:pt-0">
                 <span className="block font-sans text-xs font-semibold uppercase tracking-wider text-[#8E8E8E]">
                   {group.label}
                 </span>
 
-                <div>
+                <div className="space-y-3">
                   {group.items.map((item) => {
                     const localAsset = assetsById.get(item.assetId);
                     const asset: LibraryAsset = localAsset ?? {
@@ -246,6 +258,7 @@ export function ViewingHistoryModal({
                     const artSrc =
                       asset.titleTreatmentSourceUrl ??
                       (asset.id ? `/media/${asset.id}/title-treatment-source.webp` : asset.posterUrl);
+                    const rewatching = watchingIds.has(item.assetId);
 
                     return (
                       <div
@@ -277,7 +290,7 @@ export function ViewingHistoryModal({
                           )}
                         </div>
 
-                        {/* Title + runtime */}
+                        {/* Title + runtime (+ live rewatch state) */}
                         <div className="min-w-0 flex-1">
                           <h4 className="truncate font-sans text-sm sm:text-base font-semibold text-white">
                             {asset.title}
@@ -285,6 +298,12 @@ export function ViewingHistoryModal({
                           <p className="mt-1 font-sans text-xs text-[#8E8E8E]">
                             {formatDuration(item.duration_seconds)}
                           </p>
+                          {rewatching && (
+                            <p className="mt-0.5 flex items-center gap-1.5 font-sans text-[11px] font-medium text-emerald-400">
+                              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                              Rewatching Now
+                            </p>
+                          )}
                         </div>
 
                         {/* Watch Again + Delete — same row */}

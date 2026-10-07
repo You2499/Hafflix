@@ -108,6 +108,7 @@ export default function HafflixPage() {
   const removeWatchlistRow = useMutation(api.watchlist.remove);
   const resetProgressMutation = useMutation(api.continueWatching.resetProgress);
   const saveProgressMutation = useMutation(api.continueWatching.saveProgress);
+  const reopenHistoryMutation = useMutation(api.history.reopen);
   const updateMovieTintsMutation = useMutation(api.movies.updateMovieTints);
 
   // Restart from the beginning: zero both progress stores first so the
@@ -118,6 +119,14 @@ export default function HafflixPage() {
       await resetProgressMutation({ userId: viewerId, assetId: asset.id });
     } catch {
       // Player persist heals forward regardless.
+    }
+    try {
+      // A restart opens a new screening: flip any finished history row back
+      // to in-progress so one title never reads completed and watching at
+      // once. Best-effort; the next completion re-stamps it.
+      await reopenHistoryMutation({ userId: viewerId, assetId: asset.id });
+    } catch {
+      // Non-fatal.
     }
     if (duration > 0) {
       try {
@@ -135,7 +144,7 @@ export default function HafflixPage() {
       }
     }
     play(asset.id, 0);
-  }, [play, resetProgressMutation, viewerId]);
+  }, [play, resetProgressMutation, reopenHistoryMutation, viewerId]);
 
   // Stinger jump persistence: write the stinger start as the position in
   // both stores (rail consistency). Navigation carries force so hydration
@@ -192,6 +201,13 @@ export default function HafflixPage() {
     if (!item) return null;
     return stingerJumpFor(selectedAsset, item.position_seconds, item.duration_seconds);
   }, [selectedAsset, continueItems]);
+
+  // Restart shortcut belongs only to titles with live Continue state.
+  const selectedHasActiveProgress = useMemo(() => {
+    if (!selectedAsset) return false;
+    const item = continueItems.find((i) => i.asset_id === selectedAsset.id);
+    return Boolean(item && !item.completed && item.position_seconds > 30);
+  }, [selectedAsset, continueItems]);
   // Finished titles sit out of the billboard; freshness comes from Convex
   // publish timestamps (set once on first sync, preserved on edits);
   // nearly-finished resumes carry urgency ("finish it before it's gone").
@@ -227,10 +243,20 @@ export default function HafflixPage() {
     }),
     [watchlistRows, completedIds, publishedAt, urgentResumeIds, recentPicks],
   );
+  // A title with an active continue row is mid-screening no matter what
+  // the history audit says — the audit flips on restart, but rows written
+  // before that (or by older builds) must never freeze the modal on
+  // "Watch Again" while the title sits in Continue Watching.
   const isCompletedAsset = useCallback(
-    (assetId: string): boolean =>
-      historyList?.some((h) => h.assetId === assetId && h.completed) ?? false,
-    [historyList],
+    (assetId: string): boolean => {
+      const finished =
+        historyList?.some((h) => h.assetId === assetId && h.completed) ?? false;
+      if (!finished) return false;
+      const active = continueItems.find((i) => i.asset_id === assetId);
+      if (active && !active.completed && active.position_seconds > 30) return false;
+      return true;
+    },
+    [historyList, continueItems],
   );
   const assetsById = useMemo(() => new Map(library.map((a) => [a.id, a])), [library]);
 
@@ -909,6 +935,7 @@ export default function HafflixPage() {
         isOpen={detailsOpen}
         onClose={closeDetails}
         onRestart={(asset) => void handleRestart(asset)}
+        hasActiveProgress={selectedHasActiveProgress}
         stingerJump={selectedStingerJump}
         onPrepareStingerJump={(asset, at) => void persistStingerJump(asset, at)}
         resumeLabel={selectedAsset ? resumeFor(selectedAsset) : null}
@@ -930,7 +957,7 @@ export default function HafflixPage() {
       <ViewingHistoryModal
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
-        onPlay={handlePlay}
+        onRestart={(asset) => void handleRestart(asset)}
         onOpenDetails={openDetails}
         assetsById={assetsById}
       />

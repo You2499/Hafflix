@@ -53,18 +53,20 @@ export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
       {/* 3. Foreground Solid Obsidian Auth Card — Zero Layout Shift, Zero Jigger */}
       <div className="relative z-20 w-full max-w-md px-4 sm:px-0 my-auto flex flex-col items-center lg:w-1/2 lg:max-w-none lg:px-6 lg:items-start lg:pl-16">
         <div className="w-full rounded-[16px] border border-[#262626] bg-[#141414] p-6 sm:p-8 shadow-[0_24px_64px_rgba(0,0,0,0.92)] lg:max-w-md">
-          {/* Segmented Mode Switcher: Perfectly uniform 8px gap, zero clipping */}
-          <div className="relative grid grid-cols-2 p-1.5 gap-2 rounded-[12px] bg-[#0A0A0A] border border-[#262626] mb-6 select-none">
+          {/* Segmented Mode Switcher: generous gutters so the sliding
+              indicator and hover states never crowd each other. Geometry:
+              padding 8px + 12px gap → columns are (100% − 28px)/2. */}
+          <div className="relative grid grid-cols-2 p-2 gap-3 rounded-[12px] bg-[#0A0A0A] border border-[#262626] mb-6 select-none">
             {/* Composited Sliding Indicator (runs on compositor thread, 100% immune to hydration pop) */}
             <div
-              className="absolute top-1.5 bottom-1.5 rounded-[8px] bg-[#202020] shadow-sm ring-1 ring-white/10 pointer-events-none transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform"
+              className="absolute top-2 bottom-2 rounded-[8px] bg-[#202020] shadow-sm ring-1 ring-white/10 pointer-events-none transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform"
               style={{
-                left: "6px",
-                width: "calc(50% - 10px)",
+                left: "8px",
+                width: "calc(50% - 14px)",
                 transform:
                   authMode === "signin"
                     ? "translate3d(0, 0, 0)"
-                    : "translate3d(calc(100% + 8px), 0, 0)",
+                    : "translate3d(calc(100% + 12px), 0, 0)",
               }}
             />
 

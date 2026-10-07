@@ -84,17 +84,17 @@ export function SignInForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="h-[345px] w-full flex flex-col justify-between">
+    <form onSubmit={handleSubmit} className="relative h-[345px] w-full flex flex-col gap-3.5">
       <div className="flex flex-col gap-3.5 w-full">
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
+          <div className="flex h-4 items-center justify-between">
             <label className="block text-xs font-semibold uppercase tracking-wider text-[#A3A3A3]">
               Username
             </label>
             <button
               type="button"
               onClick={onOpenDirectory}
-              className="text-[11px] text-[#8E8E8E] hover:text-white transition-colors outline-none focus-visible:underline"
+              className="flex h-4 items-center text-[11px] text-[#8E8E8E] hover:text-white transition-colors outline-none focus-visible:underline"
             >
               Browse Accounts
             </button>
@@ -132,11 +132,16 @@ export function SignInForm({
             leftIcon={<Lock className="h-4 w-4" />}
           />
         </div>
+      </div>
 
+      {/* Reserved error slot: pinned above the submit button at a fixed
+          height whether or not an error is showing, so validation messages
+          never resize the card, shift inputs, or move the submit button. */}
+      <div className="absolute inset-x-0 bottom-[52px] flex min-h-[34px] items-center" aria-live="polite">
         {error && (
-          <div className="flex items-center gap-2 rounded-[8px] bg-[#E60023]/10 border border-[#E60023]/30 px-3.5 py-1.5 text-xs text-[#FF5C5C]">
+          <div className="flex w-full items-center gap-2 rounded-[8px] bg-[#E60023]/10 border border-[#E60023]/30 px-3.5 py-1.5 text-xs text-[#FF5C5C]">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>{error}</span>
+            <span className="line-clamp-2">{error}</span>
           </div>
         )}
       </div>
@@ -144,7 +149,7 @@ export function SignInForm({
       <button
         type="submit"
         disabled={isSubmitting}
-        className="w-full h-11 bg-[#E60023] hover:bg-[#CC001F] active:bg-[#B3001B] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-[8px] text-sm transition-colors duration-150 flex items-center justify-center outline-none focus-visible:bg-[#CC001F] shadow-lg shadow-black/40"
+        className="absolute inset-x-0 bottom-0 w-full h-11 bg-[#E60023] hover:bg-[#CC001F] active:bg-[#B3001B] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-[8px] text-sm transition-colors duration-150 flex items-center justify-center outline-none focus-visible:bg-[#CC001F] shadow-lg shadow-black/40"
       >
         {isSubmitting ? "Signing In…" : "Sign In"}
       </button>

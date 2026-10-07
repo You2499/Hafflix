@@ -89,8 +89,8 @@ export function AllProfilesDirectoryModal({
         </div>
       </div>
 
-      {/* Profiles List */}
-      <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
+      {/* Profiles List — generous rhythm so adjacent hover washes never touch */}
+      <div className="max-h-72 overflow-y-auto p-1.5 space-y-1.5">
         {allUsers === undefined ? (
           <div className="py-8 text-center text-xs text-[#737373]">Loading profiles…</div>
         ) : filteredUsers.length === 0 ? (

@@ -525,6 +525,69 @@ export const deleteUser = mutation({
 });
 
 /**
+ * Maintenance: delete every non-admin profile and all of their rows.
+ * Guarded by the backend sync secret (same credential as the movie webhooks),
+ * never by a user token — the point is wiping profiles, tokens included.
+ * Keeps: all admin users (+ their sessions), movies, spotlight pin, and any
+ * table without a userId. Also sweeps orphan rows whose userId matches no
+ * remaining account, and dead sessions (expired or ownerless).
+ */
+export const purgeNonAdminUsers = mutation({
+  args: {
+    secret: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const expected = process.env.CONVEX_SYNC_SECRET || "hafflix-cinema-convex-sync-secret-2026";
+    if (!args.secret || args.secret !== expected) {
+      throw new Error("Unauthorized.");
+    }
+    const users = await ctx.db.query("users").collect();
+    const victims = users.filter((u) => u.role !== "admin");
+
+    let usersDeleted = 0;
+    for (const user of victims) {
+      await ctx.db.delete(user._id);
+      usersDeleted += 1;
+    }
+
+    let rowsDeleted = 0;
+    const perUserTables = [
+      "watchlist",
+      "continue_watching",
+      "viewing_history",
+      "spotlight_picks",
+      "spotlight_state",
+    ] as const;
+    for (const table of perUserTables) {
+      // Full wipe, not just orphans: everyone (including kept admins)
+      // restarts from zero watch state.
+      const rows = await ctx.db.query(table).collect();
+      for (const row of rows) {
+        await ctx.db.delete(row._id);
+        rowsDeleted += 1;
+      }
+    }
+
+    // Sessions: drop expired rows and anything not owned by a kept admin,
+    // so deleted viewers lose their bearer tokens while admins stay signed
+    // in untouched.
+    const adminIds = new Set(
+      (await ctx.db.query("users").collect()).map((u) => String(u._id)),
+    );
+    let sessionsDeleted = 0;
+    const now = Date.now();
+    const sessions = await ctx.db.query("sessions").collect();
+    for (const session of sessions) {
+      if (session.expiresAt <= now || !adminIds.has(session.userId)) {
+        await ctx.db.delete(session._id);
+        sessionsDeleted += 1;
+      }
+    }
+    return { usersDeleted, rowsDeleted, sessionsDeleted };
+  },
+});
+
+/**
  * Maintenance mutation: purge any orphaned rows from deleted accounts.
  */
 export const cleanupOrphaned = mutation({

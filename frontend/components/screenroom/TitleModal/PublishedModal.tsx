@@ -22,6 +22,9 @@ interface PublishedModalProps {
   isOpen: boolean;
   onClose: () => void;
   onRestart: (asset: LibraryAsset) => void;
+  /** Active Continue Watching row: the only case a restart shortcut means
+      anything (otherwise it duplicates Play / Watch Again). */
+  hasActiveProgress?: boolean;
   /** Next unwatched stinger jump — Resume follows it instead of resuming. */
   stingerJump?: { label: string; at: number } | null;
   onPrepareStingerJump?: (asset: LibraryAsset, at: number) => void;
@@ -50,6 +53,7 @@ export function PublishedModal({
   isOpen,
   onClose,
   onRestart,
+  hasActiveProgress,
   stingerJump,
   onPrepareStingerJump,
   resumeLabel,
@@ -408,13 +412,19 @@ export function PublishedModal({
                 size="lg"
                 label={isCompleted ? "Watch Again" : (resumeLabel ?? "Play")}
                 ariaLabel={`${isCompleted ? "Watch Again" : (resumeLabel ?? "Play")} ${asset.title}`}
-                href={
-                  stingerJump
-                    ? hrefForWatch(asset.id, stingerJump.at, true)
-                    : hrefForWatch(asset.id)
-                }
+                href={isCompleted || stingerJump ? undefined : hrefForWatch(asset.id)}
                 onPress={() => {
-                  if (stingerJump) onPrepareStingerJump?.(asset, stingerJump.at);
+                  if (isCompleted) {
+                    // Completed titles restart from zero (new screening)
+                    // instead of hydrating the finished tail and instantly
+                    // ending. Uncompleted resumes keep the plain href.
+                    onRestart(asset);
+                    onClose();
+                    return;
+                  }
+                  if (stingerJump) {
+                    onPrepareStingerJump?.(asset, stingerJump.at);
+                  }
                   prewarm();
                   onClose();
                 }}
@@ -422,15 +432,16 @@ export function PublishedModal({
                 leadingIcon={isCompleted ? "replay" : "play"}
               />
 
-              <button
-                type="button"
-                onClick={() => onRestart(asset)}
-                aria-label={`Restart ${asset.title} from the beginning`}
-                className="sr-focusable flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border border-white/20 bg-[#1C1C1C] text-white transition-all duration-150 ease-out hover:border-white hover:bg-[#262626]"
-              >
-                <RotateCcw className="h-5 w-5" />
-              </button>
-
+              {hasActiveProgress && (
+                <button
+                  type="button"
+                  onClick={() => onRestart(asset)}
+                  aria-label={`Restart ${asset.title} from the beginning`}
+                  className="sr-focusable flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border border-white/20 bg-[#1C1C1C] text-white transition-all duration-150 ease-out hover:border-white hover:bg-[#262626]"
+                >
+                  <RotateCcw className="h-5 w-5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={toggleWatchlist}
