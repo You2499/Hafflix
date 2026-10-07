@@ -212,7 +212,7 @@ export function Masthead({
                 }
               }}
               placeholder="Search titles..."
-              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-sm text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
+              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-base text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
             />
             {searchQuery ? (
               <button
@@ -368,7 +368,7 @@ export function Masthead({
               }}
               placeholder="Search titles..."
               autoFocus
-              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-sm text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
+              className="h-10 w-full rounded-full border border-[#2E2E2E] bg-[#141414] pl-10 pr-10 font-sans text-base text-white placeholder:text-[#8E8E8E] transition-colors duration-150 outline-none hover:border-[#3A3A3A] focus:border-[#3A3A3A] focus:bg-[#1C1C1C]"
             />
             <button
               type="button"
