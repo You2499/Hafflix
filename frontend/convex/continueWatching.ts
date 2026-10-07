@@ -256,10 +256,36 @@ export const getProgress = query({
 });
 
 /**
+ * Reset watch time to the beginning (restart flows): zeroes the position
+ * and clears completion so rails, resume labels and the player all start
+ * from 0 on next play. No-op when no row exists yet.
+ */
+export const resetProgress = mutation({
+  args: {
+    userId: v.string(),
+    assetId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("continue_watching")
+      .withIndex("by_user_asset", (q) =>
+        q.eq("userId", args.userId).eq("assetId", args.assetId)
+      )
+      .first();
+    if (!existing) return { reset: false };
+    await ctx.db.patch(existing._id, {
+      position_seconds: 0,
+      completed: false,
+      updatedAt: Date.now(),
+    });
+    return { reset: true };
+  },
+});
+
+/**
  * Dismiss an item from Continue Watching.
  */
-export const remove = mutation({
-  args: {
+export const remove = mutation({  args: {
     userId: v.string(),
     assetId: v.string(),
   },

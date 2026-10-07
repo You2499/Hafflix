@@ -229,6 +229,17 @@ html body input[type="search"]::selection {
   will-change: opacity;
 }
 
+/* Stinger jump pill (Continue Watching rail): solid brand red by plain
+   CSS so the color cannot depend on utility generation or cascade order.
+   If this is ever not red, the problem is outside styling entirely. */
+.stinger-jump-pill {
+  background-color: #e60023;
+  color: #ffffff;
+}
+.stinger-jump-pill:hover {
+  background-color: #cc001f;
+}
+
 /* Admin credit-preview modal: constrain the fullscreen player shell into
    the modal frame. Plain CSS (not arbitrary variants) so class-generation
    risk is zero regardless of scanner coverage. */

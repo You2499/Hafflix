@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Plus, Star, X } from "lucide-react";
+import { Check, Plus, RotateCcw, Star, X } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
@@ -21,6 +21,10 @@ interface PublishedModalProps {
   asset: LibraryAsset | null;
   isOpen: boolean;
   onClose: () => void;
+  onRestart: (asset: LibraryAsset) => void;
+  /** Next unwatched stinger jump — Resume follows it instead of resuming. */
+  stingerJump?: { label: string; at: number } | null;
+  onPrepareStingerJump?: (asset: LibraryAsset, at: number) => void;
   resumeLabel: string | null;
   resumeTimeLeft?: string | null;
   resumeFraction?: number | null;
@@ -45,6 +49,9 @@ export function PublishedModal({
   asset,
   isOpen,
   onClose,
+  onRestart,
+  stingerJump,
+  onPrepareStingerJump,
   resumeLabel,
   resumeTimeLeft,
   resumeFraction,
@@ -401,14 +408,28 @@ export function PublishedModal({
                 size="lg"
                 label={isCompleted ? "Watch Again" : (resumeLabel ?? "Play")}
                 ariaLabel={`${isCompleted ? "Watch Again" : (resumeLabel ?? "Play")} ${asset.title}`}
-                href={hrefForWatch(asset.id)}
+                href={
+                  stingerJump
+                    ? hrefForWatch(asset.id, stingerJump.at, true)
+                    : hrefForWatch(asset.id)
+                }
                 onPress={() => {
+                  if (stingerJump) onPrepareStingerJump?.(asset, stingerJump.at);
                   prewarm();
                   onClose();
                 }}
                 autoFocus
                 leadingIcon={isCompleted ? "replay" : "play"}
               />
+
+              <button
+                type="button"
+                onClick={() => onRestart(asset)}
+                aria-label={`Restart ${asset.title} from the beginning`}
+                className="sr-focusable flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full border border-white/20 bg-[#1C1C1C] text-white transition-all duration-150 ease-out hover:border-white hover:bg-[#262626]"
+              >
+                <RotateCcw className="h-5 w-5" />
+              </button>
 
               <button
                 type="button"

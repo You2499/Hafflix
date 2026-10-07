@@ -3,7 +3,7 @@
 import React from "react";
 import type { LibraryAsset } from "@/types/v3";
 import type { ContinueItem } from "@/hooks/useContinueWatching";
-import { watchRemaining } from "@/lib/catalog-selectors";
+import { watchRemaining, stingerJumpFor } from "@/lib/catalog-selectors";
 import { RailShell } from "./RailShell";
 import { ResumeCard } from "./ResumeCard";
 
@@ -12,12 +12,14 @@ interface ResumeRailProps {
   assetsById: Map<string, LibraryAsset>;
   onOpenDetails: (asset: LibraryAsset) => void;
   onPlay: (asset: LibraryAsset, resumeAt: number) => void;
+  onRestart: (asset: LibraryAsset) => void;
+  onStingerJump: (asset: LibraryAsset, at: number) => void;
   playingId: string | null;
   onRemove: (assetId: string) => void;
   onRestore: (item: ContinueItem) => void;
 }
 
-export function ResumeRail({ items, assetsById, onOpenDetails, onPlay, playingId, onRemove }: ResumeRailProps) {
+export function ResumeRail({ items, assetsById, onOpenDetails, onPlay, onRestart, onStingerJump, playingId, onRemove }: ResumeRailProps) {
   const cards = items.flatMap((item) => {
     const localAsset = assetsById.get(item.asset_id);
     const asset: LibraryAsset | undefined = localAsset ?? (item.movie ? {
@@ -59,26 +61,7 @@ export function ResumeRail({ items, assetsById, onOpenDetails, onPlay, playingId
 
     // Next unwatched stinger while parked in the credits: the pill jumps
     // straight to its start instead of resuming the credits.
-    let stingerJump: { label: string; at: number } | null = null;
-    const stingers = (asset.postCreditStingers ?? []).filter(
-      (s) => typeof s?.startSeconds === "number" && s.startSeconds >= 0,
-    );
-    if (
-      asset.creditsStartSeconds != null &&
-      asset.hasPostCredits === true &&
-      stingers.length > 0 &&
-      item.position_seconds >= asset.creditsStartSeconds
-    ) {
-      const idx = stingers.findIndex(
-        (s) => (s.endSeconds ?? item.duration_seconds) > item.position_seconds,
-      );
-      if (idx >= 0) {
-        stingerJump = {
-          label: `Post Credit Scene ${idx + 1}`,
-          at: Math.max(0, Math.floor(stingers[idx].startSeconds)),
-        };
-      }
-    }
+    const stingerJump = stingerJumpFor(asset, item.position_seconds, item.duration_seconds);
 
     return [{
       item,
@@ -93,14 +76,16 @@ export function ResumeRail({ items, assetsById, onOpenDetails, onPlay, playingId
 
   if (cards.length === 0) return null;
 
-  return (
+    return (
     <RailShell title="Continue Watching" className="mt-5 sm:mt-6 md:mt-7">
-      {cards.map(({ item, asset, fraction, percent, remaining, resumeAt }, index) => (
-        <div key={item.asset_id} className="w-[220px] sm:w-[250px] md:w-[270px] lg:w-[280px] shrink-0 snap-start">
+      {cards.map(({ item: cardItem, asset, fraction, percent, remaining, resumeAt, stingerJump }, index) => (
+        <div key={cardItem.asset_id} className="w-[220px] sm:w-[250px] md:w-[270px] lg:w-[280px] shrink-0 snap-start">
           <ResumeCard
-            item={{ asset, fraction, percent, remaining, resumeAt }}
+            item={{ asset, fraction, percent, remaining, resumeAt, stingerJump }}
             onOpenDetails={onOpenDetails}
             onPlay={onPlay}
+            onRestart={onRestart}
+            onStingerJump={onStingerJump}
             playingId={playingId}
             onRemove={(assetId) => onRemove(assetId)}
             eager={index === 0}

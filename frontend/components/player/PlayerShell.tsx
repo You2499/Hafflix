@@ -778,14 +778,18 @@ export function PlayerShell({
     // so unmuted play() may be policy-blocked: fall back to muted, retry
     // when media becomes ready, and surface the outcome in state.
     // ?t= carries the link-time resume offset (ResumeRail writes it); the
-    // server row stays authoritative and ?t= is only a fallback.
+    // server row stays authoritative and ?t= is only a fallback — UNLESS
+    // ?force=1, which explicit jumps (stinger pill) set so the link target
+    // wins over any saved row, race-proof and write-independent.
     let autoplayRequested = false;
     let urlResumeAt: number | null = null;
+    let forceUrlResume = false;
     try {
       const params = new URLSearchParams(window.location.search);
       autoplayRequested = params.get("autoplay") === "1";
       const t = Number(params.get("t"));
       if (Number.isFinite(t) && t > 0) urlResumeAt = t;
+      forceUrlResume = params.get("force") === "1" && urlResumeAt !== null;
     } catch {
       autoplayRequested = false;
     }
@@ -865,6 +869,16 @@ export function PlayerShell({
         if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
           onLoadedMetadata();
         }
+      }
+    } else if (forceUrlResume && urlResumeAt !== null) {
+      // Explicit forced jump (stinger pill): the link target is the intent
+      // and wins over any saved row — deterministic regardless of write
+      // races or propagation lag. The persist-first writes in the caller
+      // keep server state consistent; this keeps playback exact.
+      hydrated = true;
+      resumePosition = urlResumeAt;
+      if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+        onLoadedMetadata();
       }
     } else {
       void convex

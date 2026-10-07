@@ -6,9 +6,12 @@ import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
 
 /** Single owner of watch navigation + prewarm pairing. */
-export function hrefForWatch(assetId: string, resumeAt?: number): string {
+export function hrefForWatch(assetId: string, resumeAt?: number, force?: boolean) {
   const params = new URLSearchParams({ autoplay: "1" });
   if (resumeAt != null && resumeAt > 0) params.set("t", String(Math.floor(resumeAt)));
+  // force: the link target wins over the saved row at hydration. Normal
+  // resumes must NOT set this — the server row stays authoritative there.
+  if (force) params.set("force", "1");
   return `/watch/${assetId}?${params.toString()}`;
 }
 
@@ -31,7 +34,7 @@ export function usePlayTitle() {
   const router = useRouter();
   const [measuringId, setMeasuringId] = useState<string | null>(null);
 
-  const play = useCallback((assetId: string, resumeAt?: number) => {
+  const play = useCallback((assetId: string, resumeAt?: number, force?: boolean) => {
     setMeasuringId(assetId);
     prewarmTitle(assetId);
     // Best-effort: warms the bandwidth cache, never blocks navigation.
@@ -44,7 +47,7 @@ export function usePlayTitle() {
     window.setTimeout(() => {
       setMeasuringId((current) => (current === assetId ? null : current));
     }, PROBE_BUDGET_MS);
-    router.push(hrefForWatch(assetId, resumeAt));
+    router.push(hrefForWatch(assetId, resumeAt, force));
   }, [router]);
 
   return { play, measuringId };

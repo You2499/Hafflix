@@ -31,6 +31,7 @@ import { getViewerId } from "@/core/playback/watchState";
 import { usePlayTitle } from "@/lib/watch-handoff";
 import { readTitleIdFromUrl, writeTitleIdToUrl } from "@/lib/title-dialog-url";
 import type { CatalogSort, SpotlightContext } from "@/lib/catalog-selectors";
+import { stingerJumpFor } from "@/lib/catalog-selectors";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 
 // App easing — matches the auth motion language (opacity-only entrances).
@@ -79,7 +80,6 @@ export default function HafflixPage() {
   const handlePlay = useCallback((asset: LibraryAsset, resumeAt?: number) => {
     play(asset.id, resumeAt);
   }, [play]);
-
   const [selectedAsset, setSelectedAsset] = useState<LibraryAsset | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [watchlistOpen, setWatchlistOpen] = useState(false);
@@ -106,7 +106,92 @@ export default function HafflixPage() {
   const recordSpotlightPick = useMutation(api.spotlight.recordPick);
   const pruneMissingPicks = useMutation(api.spotlight.pruneMissing);
   const removeWatchlistRow = useMutation(api.watchlist.remove);
+  const resetProgressMutation = useMutation(api.continueWatching.resetProgress);
+  const saveProgressMutation = useMutation(api.continueWatching.saveProgress);
   const updateMovieTintsMutation = useMutation(api.movies.updateMovieTints);
+
+  // Restart from the beginning: zero both progress stores first so the
+  // player hydrates 0 instead of racing the old resume point, then play.
+  const handleRestart = useCallback(async (asset: LibraryAsset) => {
+    const duration = asset.durationSeconds ?? 0;
+    try {
+      await resetProgressMutation({ userId: viewerId, assetId: asset.id });
+    } catch {
+      // Player persist heals forward regardless.
+    }
+    if (duration > 0) {
+      try {
+        await fetch(`/api/v3/watch/${encodeURIComponent(asset.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-User-ID": viewerId },
+          body: JSON.stringify({
+            position_seconds: 0,
+            duration_seconds: duration,
+            completed: false,
+          }),
+        });
+      } catch {
+        // Player persist heals forward regardless.
+      }
+    }
+    play(asset.id, 0);
+  }, [play, resetProgressMutation, viewerId]);
+
+  // Stinger jump persistence: write the stinger start as the position in
+  // both stores (rail consistency). Navigation carries force so hydration
+  // is deterministic regardless of write races.
+  const persistStingerJump = useCallback(async (asset: LibraryAsset, at: number) => {
+    const target = Math.max(0, Math.floor(at));
+    const duration = asset.durationSeconds ?? 0;
+    try {
+      await saveProgressMutation({
+        userId: viewerId,
+        assetId: asset.id,
+        position_seconds: target,
+        duration_seconds: Math.max(0.001, duration),
+        completed: false,
+        movie: {
+          title: asset.title,
+          posterUrl: asset.posterUrl ?? undefined,
+          backdropUrl: asset.backdropUrl ?? undefined,
+          releaseYear: asset.releaseYear ?? undefined,
+          runtimeMin: asset.runtimeMin ?? undefined,
+          synopsis: asset.synopsis ?? undefined,
+        },
+      });
+    } catch {
+      // Player persist heals forward regardless.
+    }
+    if (duration > 0) {
+      try {
+        await fetch(`/api/v3/watch/${encodeURIComponent(asset.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-User-ID": viewerId },
+          body: JSON.stringify({
+            position_seconds: target,
+            duration_seconds: duration,
+            completed: false,
+          }),
+        });
+      } catch {
+        // Player persist heals forward regardless.
+      }
+    }
+  }, [saveProgressMutation, viewerId]);
+
+  const handleStingerJump = useCallback(async (asset: LibraryAsset, at: number) => {
+    await persistStingerJump(asset, at);
+    // Standard -5s rewind applies on landing.
+    play(asset.id, Math.max(0, Math.floor(at)), true);
+  }, [play, persistStingerJump]);
+
+  // Stinger jump for the open details modal (same rule as the rail).
+  const selectedStingerJump = useMemo(() => {
+    if (!selectedAsset) return null;
+    const item = continueItems.find((i) => i.asset_id === selectedAsset.id);
+    if (!item) return null;
+    return stingerJumpFor(selectedAsset, item.position_seconds, item.duration_seconds);
+  }, [selectedAsset, continueItems]);
   // Finished titles sit out of the billboard; freshness comes from Convex
   // publish timestamps (set once on first sync, preserved on edits);
   // nearly-finished resumes carry urgency ("finish it before it's gone").
@@ -768,6 +853,8 @@ export default function HafflixPage() {
                 assetsById={assetsById}
                 onOpenDetails={openDetails}
                 onPlay={handlePlay}
+                onRestart={(asset) => void handleRestart(asset)}
+                onStingerJump={(asset, at) => void handleStingerJump(asset, at)}
                 playingId={measuringId}
                 onRemove={(assetId) => {
                   const item = continueItems.find((i) => i.asset_id === assetId);
@@ -821,6 +908,9 @@ export default function HafflixPage() {
         asset={selectedAsset}
         isOpen={detailsOpen}
         onClose={closeDetails}
+        onRestart={(asset) => void handleRestart(asset)}
+        stingerJump={selectedStingerJump}
+        onPrepareStingerJump={(asset, at) => void persistStingerJump(asset, at)}
         resumeLabel={selectedAsset ? resumeFor(selectedAsset) : null}
         resumeTimeLeft={selectedAsset ? resumeTimeLeftFor(selectedAsset) : null}
         resumeFraction={

@@ -306,6 +306,43 @@ export function watchRemaining(position: number, duration: number): string {
   return mins > 0 ? `${hours} h ${mins} min left` : `${hours} h left`;
 }
 
+export interface StingerJump {
+  label: string;
+  at: number;
+}
+
+/**
+ * Next unwatched stinger jump for a credit-marked title parked in credits:
+ * the first stinger whose end is still ahead of the playhead. Null
+ * otherwise (unmarked titles, pre-credits positions, all stingers behind).
+ * Callers jump to `at` (player applies the standard -5s rewind).
+ */
+export function stingerJumpFor(
+  asset: LibraryAsset,
+  positionSeconds: number,
+  durationSeconds: number,
+): StingerJump | null {
+  const stingers = (asset.postCreditStingers ?? []).filter(
+    (s) => typeof s?.startSeconds === "number" && s.startSeconds >= 0,
+  );
+  if (
+    asset.creditsStartSeconds == null ||
+    asset.hasPostCredits !== true ||
+    stingers.length === 0 ||
+    !(positionSeconds >= asset.creditsStartSeconds)
+  ) {
+    return null;
+  }
+  const idx = stingers.findIndex(
+    (s) => (s.endSeconds ?? durationSeconds) > positionSeconds,
+  );
+  if (idx < 0) return null;
+  return {
+    label: `Post Credit Scene ${idx + 1}`,
+    at: Math.max(0, Math.floor(stingers[idx].startSeconds)),
+  };
+}
+
 /** Viewer durations: never seconds when minutes exist, never placeholders. */
 export function viewerDuration(totalSeconds: number | null | undefined): string | null {
   if (totalSeconds == null || !Number.isFinite(totalSeconds) || totalSeconds <= 0) return null;
