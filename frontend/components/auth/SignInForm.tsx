@@ -108,6 +108,7 @@ export function SignInForm({
             placeholder="Enter your username"
             disabled={isSubmitting}
             autoComplete="username"
+            autoFocus
             leftIcon={<User className="h-4 w-4" />}
           />
         </div>

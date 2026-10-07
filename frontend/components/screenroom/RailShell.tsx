@@ -68,7 +68,7 @@ export function RailShell({ eyebrow, title, className, children }: RailShellProp
   };
 
   return (
-    <section className={className ?? "mt-5 sm:mt-6 md:mt-7"}>
+    <section className={`hx-content-in ${className ?? "mt-5 sm:mt-6 md:mt-7"}`}>
       <div className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14">
         <SectionHeading eyebrow={eyebrow} title={title} />
       </div>

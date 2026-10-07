@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import { motion } from "framer-motion";
 import { CinematicBackdrop } from "./CinematicBackdrop";
 import { SignInForm } from "./SignInForm";
@@ -10,21 +9,20 @@ import { AllProfilesDirectoryModal } from "./AllProfilesDirectoryModal";
 
 interface ProfileSelectorProps {
   onLogin: (session: { userId: string; username: string; token: string }) => void;
-  isLogout?: boolean;
 }
 
-export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorProps) {
+export function ProfileSelector({ onLogin }: ProfileSelectorProps) {
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [isDirectoryOpen, setIsDirectoryOpen] = useState(false);
   const [selectedDirectoryUser, setSelectedDirectoryUser] = useState("");
 
   return (
     <motion.main
-      initial={isLogout ? { opacity: 0, scale: 0.99 } : false}
+      initial={{ opacity: 0, scale: 0.99 }}
       animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.99 }}
+      exit={{ opacity: 0, scale: 0.99, transition: { duration: 0.3, ease: "easeOut" } }}
       transition={{
-        duration: 0.28,
+        duration: 0.5,
         ease: [0.16, 1, 0.3, 1],
       }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-y-auto sm:overflow-hidden bg-[#0A0A0A] text-white font-sans select-none selection:bg-[#E60023] selection:text-white"
@@ -33,18 +31,10 @@ export function ProfileSelector({ onLogin, isLogout = false }: ProfileSelectorPr
       {/* 1. Dynamic Cinematic Backdrop: 3 continuous high-visibility poster marquee tracks */}
       <CinematicBackdrop />
 
-      {/* 2. Top Hafflix Brand Wordmark */}
-      <div className="absolute top-4 left-0 z-20 flex h-16 items-center px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pointer-events-none">
-        <Image
-          src="/hafflix-logo.png"
-          unoptimized
-          alt="Hafflix"
-          width={640}
-          height={181}
-          priority
-          className="h-6 w-auto object-contain"
-        />
-      </div>
+      {/* 2. Top Hafflix Brand Wordmark — rendered by the persistent
+          AuthProvider overlay (identical geometry, never animated), so the
+          in-container copy is intentionally omitted: keeping it would stack
+          a scaling/fading duplicate under the static mark and shimmer. */}
 
       {/* 3. Foreground Solid Obsidian Auth Card — Zero Layout Shift, Zero Jigger */}
       <div className="relative z-20 w-full max-w-md px-4 sm:px-0 my-auto flex flex-col items-center">

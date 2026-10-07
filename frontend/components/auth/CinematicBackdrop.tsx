@@ -281,12 +281,18 @@ export function CinematicBackdrop() {
   // on a desktop-class viewport. This prevents the initial page from
   // decoding and compositing hundreds of poster layers before a user can
   // even choose a profile.
-  const [backdropMode, setBackdropMode] = useState<"static" | "desktop">("static");
+  //
+  // Variant resolves post-mount only (null = not yet known): the static
+  // fallback carries a crimson ambient wash, and mounting it first on
+  // desktop — or emitting it into the SSR HTML — flashes red for a frame
+  // before the desktop backdrop takes over. The neutral canvas below is
+  // pixel-identical to the page floor, so the first paint is invisible.
+  const [backdropMode, setBackdropMode] = useState<"static" | "desktop" | null>(null);
   useEffect(() => {
     const constrained = window.matchMedia("(max-width: 767px), (pointer: coarse)").matches;
-    if (!constrained) setBackdropMode("desktop");
+    setBackdropMode(constrained ? "static" : "desktop");
   }, []);
-  const richBackdrop = backdropMode !== "static";
+  const richBackdrop = backdropMode === "desktop";
 
   // Filter movies and map directly to official title-treatment-source vertical posters
   const uniqueMovies = useMemo(() => {
@@ -458,6 +464,18 @@ export function CinematicBackdrop() {
   // profile UI remains identical; the layered ambient tint preserves the
   // cinema mood without decoded poster textures or scrolling compositor
   // planes.
+  //
+  // Variant unknown (first paint / SSR): plain canvas. Emitting the static
+  // crimson wash here would flash red on desktop before the effect below
+  // resolves the real variant.
+  if (backdropMode === null) {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#0A0A0A]"
+      />
+    );
+  }
   if (!richBackdrop) {
     return (
       <div

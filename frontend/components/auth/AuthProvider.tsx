@@ -11,9 +11,49 @@ import React, {
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { usePathname } from "next/navigation";
+import Image from "next/image";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { ProfileSelector } from "./ProfileSelector";
+
+/**
+ * Persistent home brand mark. The login portal and the app masthead both
+ * carry a top-left logo with identical geometry, but each sits inside an
+ * opacity-animated container — so every login, logout, and refresh visibly
+ * fades the brand with everything else. A child cannot escape a parent's
+ * opacity, so the mark is hoisted here instead: one static layer, mounted
+ * always (including pre-hydration), never animated, never unmounted.
+ * Pixel-identical metrics to both inner marks make the swap invisible, and
+ * pointer-events-none keeps the masthead's home link clickable underneath.
+ * Absolute (not fixed) so it scrolls away with the page exactly like the
+ * masthead header does. Home route only — /watch and /admin keep their own
+ * headers untouched.
+ */
+function PersistentBrand() {
+  const pathname = usePathname();
+  if (pathname !== "/") return null;
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute left-0 top-0 z-[60] select-none"
+    >
+      <div className="px-5 pt-4 sm:px-8 md:px-10 lg:px-12 xl:px-14">
+        <div className="flex h-16 items-center">
+          <Image
+            src="/hafflix-logo.png"
+            unoptimized
+            alt=""
+            width={640}
+            height={181}
+            priority
+            decoding="async"
+            className="h-6 w-auto"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Browser session snapshot. Deliberately contains NO role: privilege is
@@ -94,7 +134,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(() => readStoredSession());
 
   const [hydrated, setHydrated] = useState(false);
-  const [isLoggedOut, setIsLoggedOut] = useState(false);
 
   // Live identity + role from Convex — the sole authority for privilege.
   const liveUser = useQuery(api.users.me, session ? { token: session.token } : "skip");
@@ -104,7 +143,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // is not a session: sign out locally instead of lingering signed-in.
   useEffect(() => {
     if (session && liveUser === null) {
-      setIsLoggedOut(true);
       setSession(null);
       try {
         sessionStorage.removeItem(SESSION_KEY);
@@ -125,7 +163,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (e.key !== SESSION_KEY) return;
       try {
         if (!e.newValue) {
-          setIsLoggedOut(true);
           setSession(null);
           try {
             sessionStorage.removeItem(SESSION_KEY);
@@ -148,7 +185,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // Ignore
           }
         } else {
-          setIsLoggedOut(true);
           setSession(null);
           try {
             sessionStorage.removeItem(SESSION_KEY);
@@ -157,7 +193,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
       } catch {
-        setIsLoggedOut(true);
         setSession(null);
         try {
           sessionStorage.removeItem(SESSION_KEY);
@@ -171,7 +206,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleLogin = useCallback((data: { userId: string; username: string; token: string }) => {
-    setIsLoggedOut(false);
     const newSession: AuthSession = {
       token: data.token,
       userId: data.userId,
@@ -195,7 +229,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
-    setIsLoggedOut(true);
     setSession((prev) => {
       if (prev) {
         // Destroy the server token so a copied storage value dies with logout.
@@ -249,14 +282,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Pre-hydration check: keep a clean neutral dark canvas identical across SSR and initial client paint
   // so refresh never throws hydration mismatches or flashes the login portal when returning to an active session.
+  // The brand mark mounts here too, so refreshes never blink the logo.
   if (!hydrated) {
-    return <div className="fixed inset-0 bg-[#0A0A0A]" />;
+    return (
+      <>
+        <PersistentBrand />
+        <div className="fixed inset-0 bg-[#0A0A0A]" />
+      </>
+    );
   }
 
   // Hold the neutral canvas until the stored token (if any) resolves against
   // Convex — never paint the app (or the profile gate) on an unverified role.
   if (session && liveUser === undefined && !isAdminRoute) {
-    return <div className="fixed inset-0 bg-[#0A0A0A]" />;
+    return (
+      <>
+        <PersistentBrand />
+        <div className="fixed inset-0 bg-[#0A0A0A]" />
+      </>
+    );
   }
 
   // Admin routes can be accessed directly without viewer profile selection
@@ -272,6 +316,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           isAdmin,
         }}
       >
+        <PersistentBrand />
         {children}
       </AuthContext>
     );
@@ -288,16 +333,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAdmin,
       }}
     >
-      <AnimatePresence initial={false} mode="wait">
+      <PersistentBrand />
+      {/* Standard auth crossfade: 500ms ease-out enter, 300ms exit —
+          the same dissolve the hero billboard uses, so login, logout and
+          refresh all feel like one system. Mounts animate too (no
+          initial={false}): refreshes fade in instead of snapping. */}
+      <AnimatePresence mode="wait">
         {!session ? (
-          <ProfileSelector key="auth-profiles" onLogin={handleLogin} isLogout={isLoggedOut} />
+          <ProfileSelector key="auth-profiles" onLogin={handleLogin} />
         ) : (
           <motion.div
             key="auth-app"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, transition: { duration: 0.3, ease: "easeOut" } }}
+            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
           >
             {children}
           </motion.div>
