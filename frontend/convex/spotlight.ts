@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { requireAdminSession } from "./users.js";
 
 /**
  * Per-viewer Spotlight history — which titles headlined each profile's
@@ -175,8 +176,11 @@ export const getPin = query({
 });
 
 export const setPin = mutation({
-  args: { assetId: v.optional(v.string()) },
+  args: { assetId: v.optional(v.string()), authToken: v.string() },
   handler: async (ctx, args) => {
+    // Pinning the global billboard is an admin action — anonymous callers
+    // must not be able to headline arbitrary titles for every viewer.
+    await requireAdminSession(ctx, args.authToken);
     const existing = await ctx.db.query("spotlight_pin").first();
     if (existing) {
       await ctx.db.patch(existing._id, {

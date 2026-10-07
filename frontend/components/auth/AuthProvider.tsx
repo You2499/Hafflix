@@ -1,26 +1,50 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  ReactNode,
+} from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { usePathname } from "next/navigation";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import { ProfileSelector } from "./ProfileSelector";
 
+/**
+ * Browser session snapshot. Deliberately contains NO role: privilege is
+ * resolved live from Convex (`users.me`) on every render, so editing this
+ * storage entry can neither escalate to admin nor impersonate another
+ * profile — a forged token simply resolves to `me: null` (signed out).
+ * userId/username are continuity hints only (watch rails, viewer identity).
+ */
 export interface AuthSession {
+  token: string;
   userId: string;
   username: string;
-  role: "admin" | "viewer";
   loginAt: number;
 }
 
 export interface AuthContextValue {
   session: AuthSession | null;
+  /** Live server-resolved identity (null while resolving or signed out). */
+  liveUser: { userId: string; username: string; role: "admin" | "viewer" } | null;
+  /** Bearer token for authenticated mutations (null when signed out). */
+  token: string | null;
   logout: () => void;
-  updateSession: (patch: Partial<AuthSession>) => void;
+  updateSession: (patch: { username?: string }) => void;
+  /** True only when Convex confirms a live admin row for this token. */
   isAdmin: boolean;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   session: null,
+  liveUser: null,
+  token: null,
   logout: () => {},
   updateSession: () => {},
   isAdmin: false,
@@ -30,38 +54,72 @@ export const useAuth = () => useContext(AuthContext);
 
 const SESSION_KEY = "hafflix:session";
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  // Synchronously initialize session from sessionStorage (with automatic legacy localStorage migration)
-  const [session, setSession] = useState<AuthSession | null>(() => {
-    if (typeof window === "undefined") return null;
+function readStoredSession(): AuthSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const stored = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+    if (!stored) return null;
+    const parsed = JSON.parse(stored) as Partial<AuthSession>;
+    // Legacy snapshots (role-based, no token) are unverifiable — drop them
+    // and force a fresh password login that mints a real token.
+    if (!parsed.token || !parsed.userId || !parsed.username) return null;
     try {
-      const stored = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored) as AuthSession;
-        if (parsed.userId && parsed.username) {
-          try {
-            sessionStorage.setItem(SESSION_KEY, stored);
-            localStorage.removeItem(SESSION_KEY);
-          } catch {
-            // Ignore
-          }
-          return parsed;
-        }
-      }
+      sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({
+          token: parsed.token,
+          userId: parsed.userId,
+          username: parsed.username,
+          loginAt: typeof parsed.loginAt === "number" ? parsed.loginAt : Date.now(),
+        } satisfies AuthSession),
+      );
+      localStorage.removeItem(SESSION_KEY);
     } catch {
-      // Invalid session data
+      // Ignore
     }
+    return {
+      token: parsed.token,
+      userId: parsed.userId,
+      username: parsed.username,
+      loginAt: typeof parsed.loginAt === "number" ? parsed.loginAt : Date.now(),
+    };
+  } catch {
     return null;
-  });
+  }
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  // Synchronously initialize the token snapshot from sessionStorage (with
+  // automatic legacy localStorage migration). Role is NEVER read here.
+  const [session, setSession] = useState<AuthSession | null>(() => readStoredSession());
 
   const [hydrated, setHydrated] = useState(false);
   const [isLoggedOut, setIsLoggedOut] = useState(false);
+
+  // Live identity + role from Convex — the sole authority for privilege.
+  const liveUser = useQuery(api.users.me, session ? { token: session.token } : "skip");
+  const logoutMutation = useMutation(api.users.logout);
+
+  // A stored token the server no longer honors (expired, revoked, or forged)
+  // is not a session: sign out locally instead of lingering signed-in.
+  useEffect(() => {
+    if (session && liveUser === null) {
+      setIsLoggedOut(true);
+      setSession(null);
+      try {
+        sessionStorage.removeItem(SESSION_KEY);
+        localStorage.removeItem(SESSION_KEY);
+      } catch {
+        // Ignore
+      }
+    }
+  }, [session, liveUser]);
 
   useEffect(() => {
     setHydrated(true);
   }, []);
 
-  // Cross-tab session sync
+  // Cross-tab session sync (token snapshots only — never roles)
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== SESSION_KEY) return;
@@ -76,9 +134,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
           return;
         }
-        const parsed = JSON.parse(e.newValue) as AuthSession;
-        if (parsed.userId && parsed.username) {
-          setSession(parsed);
+        const parsed = JSON.parse(e.newValue) as Partial<AuthSession>;
+        if (parsed.token && parsed.userId && parsed.username) {
+          setSession({
+            token: parsed.token,
+            userId: parsed.userId,
+            username: parsed.username,
+            loginAt: typeof parsed.loginAt === "number" ? parsed.loginAt : Date.now(),
+          });
           try {
             sessionStorage.setItem(SESSION_KEY, e.newValue);
           } catch {
@@ -107,12 +170,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const handleLogin = useCallback((data: { userId: string; username: string; role: string }) => {
+  const handleLogin = useCallback((data: { userId: string; username: string; token: string }) => {
     setIsLoggedOut(false);
     const newSession: AuthSession = {
+      token: data.token,
       userId: data.userId,
       username: data.username,
-      role: data.role as "admin" | "viewer",
       loginAt: Date.now(),
     };
     setSession(newSession);
@@ -133,7 +196,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => {
     setIsLoggedOut(true);
-    setSession(null);
+    setSession((prev) => {
+      if (prev) {
+        // Destroy the server token so a copied storage value dies with logout.
+        logoutMutation({ token: prev.token }).catch(() => undefined);
+      }
+      return null;
+    });
     try {
       sessionStorage.removeItem(SESSION_KEY);
       localStorage.removeItem(SESSION_KEY);
@@ -147,12 +216,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore
     }
-  }, []);
+  }, [logoutMutation]);
 
-  const updateSession = useCallback((patch: Partial<AuthSession>) => {
+  const updateSession = useCallback((patch: { username?: string }) => {
     setSession((prev) => {
       if (!prev) return null;
-      const next = { ...prev, ...patch };
+      const next: AuthSession = {
+        ...prev,
+        ...(patch.username ? { username: patch.username } : {}),
+      };
       try {
         sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
       } catch {
@@ -162,7 +234,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const isAdmin = session?.role === "admin";
+  // Privilege comes from the live Convex user row alone. While it resolves
+  // (or when signed out) the answer is "not admin" — default deny.
+  const resolvedUser = useMemo(
+    () =>
+      liveUser
+        ? { userId: liveUser.userId, username: liveUser.username, role: liveUser.role }
+        : null,
+    [liveUser],
+  );
+  const isAdmin = resolvedUser?.role === "admin";
   const pathname = usePathname();
   const isAdminRoute = pathname?.startsWith("/admin");
 
@@ -172,17 +253,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return <div className="fixed inset-0 bg-[#0A0A0A]" />;
   }
 
+  // Hold the neutral canvas until the stored token (if any) resolves against
+  // Convex — never paint the app (or the profile gate) on an unverified role.
+  if (session && liveUser === undefined && !isAdminRoute) {
+    return <div className="fixed inset-0 bg-[#0A0A0A]" />;
+  }
+
   // Admin routes can be accessed directly without viewer profile selection
   if (isAdminRoute) {
     return (
-      <AuthContext value={{ session, logout, updateSession, isAdmin }}>
+      <AuthContext
+        value={{
+          session,
+          liveUser: resolvedUser,
+          token: session?.token ?? null,
+          logout,
+          updateSession,
+          isAdmin,
+        }}
+      >
         {children}
       </AuthContext>
     );
   }
 
   return (
-    <AuthContext value={{ session, logout, updateSession, isAdmin }}>
+    <AuthContext
+      value={{
+        session,
+        liveUser: resolvedUser,
+        token: session?.token ?? null,
+        logout,
+        updateSession,
+        isAdmin,
+      }}
+    >
       <AnimatePresence initial={false} mode="wait">
         {!session ? (
           <ProfileSelector key="auth-profiles" onLogin={handleLogin} isLogout={isLoggedOut} />

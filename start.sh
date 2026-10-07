@@ -118,7 +118,7 @@ public_frontend_healthy() {
 
 cloudflare_tunnel_healthy() {
   local url
-  url=$(grep -o 'https://[^ ]*\.trycloudflare\.com' "$LOG_DIR/cloudflare.log" 2>/dev/null | tail -n 1 || true)
+  url=$(grep -oE 'https://[A-Za-z0-9-]+\.trycloudflare\.com' "$LOG_DIR/cloudflare.log" 2>/dev/null | tail -n 1 || true)
   [[ -n "$url" ]] && curl -fsSIL --connect-timeout 5 --max-time 15 "$url/" -o /dev/null
 }
 
@@ -222,6 +222,44 @@ cleanup() {
     "$frontend_pid" \
     "$worker_pid" \
     "$backend_pid"
+  # Tracked PIDs are unreliable for services that fork or get replaced:
+  # Next's :3001 launcher hands the listener to a child (the $! parent may
+  # already be gone) and the supervisor replaces dead tunnel connectors
+  # with new PIDs. Sweep our three ports plus our exact tunnel invocation
+  # so Ctrl+C never strands a listener or a tunnel that the next boot (or
+  # rebuild's tunnel guard) would trip over. Same scope as stop.sh,
+  # best-effort, never fails. (Port sweep covers our listeners; the tunnel
+  # pattern is pinned to our --url so no foreign tunnel is touched.)
+  for sweep_port in "$BACKEND_PORT" "$FRONTEND_PORT" "$PUBLIC_FRONTEND_PORT"; do
+    # shellcheck disable=SC2086
+    sweep_pids=$(lsof -ti:"$sweep_port" -sTCP:LISTEN 2>/dev/null || true)
+    if [[ -n "${sweep_pids//[[:space:]]/}" ]]; then
+      # shellcheck disable=SC2086
+      kill -TERM $sweep_pids 2>/dev/null || true
+    fi
+  done
+  sleep 2
+  for sweep_port in "$BACKEND_PORT" "$FRONTEND_PORT" "$PUBLIC_FRONTEND_PORT"; do
+    # shellcheck disable=SC2086
+    sweep_pids=$(lsof -ti:"$sweep_port" -sTCP:LISTEN 2>/dev/null || true)
+    if [[ -n "${sweep_pids//[[:space:]]/}" ]]; then
+      # shellcheck disable=SC2086
+      kill -9 $sweep_pids 2>/dev/null || true
+    fi
+  done
+  # shellcheck disable=SC2086
+  sweep_pids=$(pgrep -f "cloudflared tunnel.*127.0.0.1:${PUBLIC_FRONTEND_PORT}" 2>/dev/null | grep -vx "$$" || true)
+  if [[ -n "${sweep_pids//[[:space:]]/}" ]]; then
+    # shellcheck disable=SC2086
+    kill -TERM $sweep_pids 2>/dev/null || true
+    sleep 1
+    # shellcheck disable=SC2086
+    sweep_pids=$(pgrep -f "cloudflared tunnel.*127.0.0.1:${PUBLIC_FRONTEND_PORT}" 2>/dev/null | grep -vx "$$" || true)
+    if [[ -n "${sweep_pids//[[:space:]]/}" ]]; then
+      # shellcheck disable=SC2086
+      kill -9 $sweep_pids 2>/dev/null || true
+    fi
+  fi
   # ffmpeg outlives dead parents and answers to no supervisor — reap any
   # encode working on our tree, same scope as stop.sh.
   # shellcheck disable=SC2009
@@ -536,7 +574,7 @@ if command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1; then
   # Wait up to 5s for Cloudflare tunnel URL to appear in log
   for _ in {1..10}; do
     if [[ -f "$LOG_DIR/cloudflare.log" ]]; then
-      cf_url=$(grep -o 'https://[^ ]*\.trycloudflare\.com' "$LOG_DIR/cloudflare.log" | tail -n 1 || true)
+      cf_url=$(grep -oE 'https://[A-Za-z0-9-]+\.trycloudflare\.com' "$LOG_DIR/cloudflare.log" | tail -n 1 || true)
       if [[ -n "$cf_url" ]]; then
         break
       fi
@@ -653,9 +691,6 @@ supervise_forever() {
           start_public_frontend
           public_restart_delay=$((public_restart_delay < 30 ? public_restart_delay * 2 : 30))
           continue
-
-          pid="$public_frontend_pid"
-          log="$LOG_DIR/public-frontend.log"
           ;;
 
       esac
@@ -681,18 +716,26 @@ supervise_forever() {
     # A quick tunnel can remain alive while Cloudflare has invalidated its
     # allocation. Probe the public URL occasionally and replace that stale
     # connector; never restart the backend, worker, or frontend to do so.
+    # Under `set -e` a failed restart helper must not kill this loop: the
+    # binary can vanish mid-run (uninstall, PATH change) and the right
+    # response is to keep supervising, not to exit.
     if [[ -n "$cloudflared_pid" ]] && command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1; then
       now=$(date +%s)
       if ! kill -0 "$cloudflared_pid" 2>/dev/null; then
         printf 'start.sh: Cloudflare tunnel exited; restarting in %ss...\n' \
           "$cloudflare_restart_delay" >&2
         sleep "$cloudflare_restart_delay"
-        start_cloudflare_tunnel
+        start_cloudflare_tunnel || true
         cloudflare_restart_delay=$((cloudflare_restart_delay < 30 ? cloudflare_restart_delay * 2 : 30))
         cloudflare_health_next=$((now + 30))
       elif (( now >= cloudflared_started_at + 30 && now >= cloudflare_health_next )); then
         cloudflare_health_next=$((now + 30))
-        if cloudflare_tunnel_healthy; then
+        if ! public_frontend_healthy; then
+          # Origin itself is down: the tunnel cannot be verified through it.
+          # The public_frontend branch above is already restarting :3001 —
+          # replacing the connector too would just churn two things at once.
+          :
+        elif cloudflare_tunnel_healthy; then
           cloudflare_restart_delay=1
         else
           printf 'start.sh: Cloudflare tunnel is unhealthy; replacing connector...\n' >&2

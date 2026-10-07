@@ -11,7 +11,7 @@ import { evaluatePasswordEntropy } from "@/lib/password-entropy";
 import { friendlyAuthError } from "./authErrors";
 
 interface SignUpFormProps {
-  onLogin: (session: { userId: string; username: string; role: string }) => void;
+  onLogin: (session: { userId: string; username: string; token: string }) => void;
   onSwitchToSignIn: () => void;
 }
 
@@ -117,8 +117,8 @@ export function SignUpForm({ onLogin, onSwitchToSignIn }: SignUpFormProps) {
 
       onLogin({
         userId: result.userId,
-        username: cleanUsername,
-        role: result.role,
+        username: result.username,
+        token: result.token,
       });
     } catch (err: unknown) {
       setError(friendlyAuthError(err, "Failed to create profile. Please try again."));

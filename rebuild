@@ -76,13 +76,18 @@ os.execvpe(sys.argv[1], sys.argv[1:], os.environ)
 }
 
 tunnel_url() {
-  grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$LOG_DIR/cloudflare.log" 2>/dev/null | tail -n 1 || true
+  grep -oE "https://[A-Za-z0-9-]+\.trycloudflare\.com" "$LOG_DIR/cloudflare.log" 2>/dev/null | tail -n 1 || true
+}
+
+probe_3001() {
+  [[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PUBLIC_PORT}/" 2>/dev/null)" == "200" ]]
 }
 
 rollback() {
   log_warn "Health gate verification failed — rolling back to previous build..."
   local pids
   pids="$(port_pids)"
+  # shellcheck disable=SC2086
   [[ -n "$pids" ]] && kill -TERM $pids 2>/dev/null || true
   wait_for_port free 30 || true
   if [[ -d "$PREV_DIR" ]]; then
@@ -90,6 +95,18 @@ rollback() {
     mv "$PREV_DIR" "$LIVE_DIR"
   fi
   launch_3001
+  # Verify the rollback actually serves before handing control back: a
+  # rollback that also fails must be fatal, not a silent sidelining.
+  local i=0
+  while (( i < 30 )); do
+    if probe_3001; then
+      log_ok "Rollback verified: previous build serving on port :${PUBLIC_PORT}."
+      return 0
+    fi
+    sleep 1; (( i++ )) || true
+  done
+  log_warn "Rollback listener on port :${PUBLIC_PORT} is not answering health checks — investigate immediately."
+  return 1
 }
 
 # --- 1. Preconditions & Tunnel Guard ---
@@ -127,8 +144,16 @@ mv "$STAGE_DIR" "$LIVE_DIR"
 
 OLD_PIDS="$(port_pids)"
 if [[ -n "$OLD_PIDS" ]]; then
+  # shellcheck disable=SC2086
   kill -TERM $OLD_PIDS 2>/dev/null || true
-  wait_for_port free 30 || fail "Port ${PUBLIC_PORT} did not free up — aborted, previous build preserved at .next-prod-prev."
+  if ! wait_for_port free 30; then
+    # The old listener is already dead at this point, so a bare abort
+    # would leave :3001 with NOTHING serving (downtime + no rollback).
+    # Restore the previous build and verify it serves instead.
+    log_warn "Port ${PUBLIC_PORT} did not free up — restoring previous build..."
+    rollback || fail "Port ${PUBLIC_PORT} did not free up and rollback failed — investigate immediately."
+    fail "Port ${PUBLIC_PORT} did not free up — restored previous build, aborting deploy."
+  fi
 fi
 launch_3001
 log_ok "Atomic swap complete. Fresh listener bound to port :${PUBLIC_PORT}."
@@ -137,14 +162,14 @@ log_ok "Atomic swap complete. Fresh listener bound to port :${PUBLIC_PORT}."
 log_step "Phase 4: Automated Smoke Probe & Health Gate Verification"
 READY=0
 for _ in $(seq 1 60); do
-  if [[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PUBLIC_PORT}/" 2>/dev/null)" == "200" ]]; then
+  if probe_3001; then
     READY=1
     break
   fi
   sleep 1
 done
 if (( READY == 0 )); then
-  rollback
+  rollback || fail "New listener on port :${PUBLIC_PORT} failed health check and rollback failed — investigate immediately."
   fail "New listener on port :${PUBLIC_PORT} failed health check — rolled back to previous build."
 fi
 rm -rf "$PREV_DIR"
@@ -157,7 +182,11 @@ CLOUDFLARED_AFTER="$(pgrep -f "cloudflared tunnel.*http://127.0.0.1:${PUBLIC_POR
 [[ -n "$CLOUDFLARED_AFTER" ]] || fail "Cloudflare tunnel process vanished during rebuild!"
 URL_AFTER="$(tunnel_url)"
 if [[ -n "$URL_BEFORE" && -n "$URL_AFTER" && "$URL_BEFORE" != "$URL_AFTER" ]]; then
-  fail "Public URL changed (${URL_BEFORE} -> ${URL_AFTER})! Investigate immediately."
+  # The deploy itself succeeded (new build is live and health-gated above);
+  # a rotated tunnel URL orphans the previously shared public link, which
+  # the operator must know about — but it must not masquerade as a failed
+  # deploy, so warn loudly and keep the success exit code.
+  log_warn "Public URL changed (${URL_BEFORE} -> ${URL_AFTER})! Update any shared links."
 fi
 
 for probe in "http://127.0.0.1:3000/" "http://127.0.0.1:8000/api/v3/library"; do

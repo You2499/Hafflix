@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { useAuth } from "@/components/auth/AuthProvider";
 import type { JobStageRecord, LibraryAsset, ProcessingJobCard, TelemetryMetrics } from "@/types/v3";
 import { apiFetch } from "@/lib/api-client";
 
@@ -63,6 +64,7 @@ export function useAdminOperations() {
   // Realtime pin mirror: the homepage subscribes to this row and reacts
   // instantly instead of waiting on the library poll.
   const setPinRow = useMutation(api.spotlight.setPin);
+  const { token } = useAuth();
 
   const pausedQueueRef = useRef<LogEntry[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -505,7 +507,10 @@ export function useAdminOperations() {
           body: JSON.stringify({ asset_id: assetId }),
         });
         // Backend first, Convex second — homepage viewers see it realtime.
-        setPinRow({ assetId: assetId ?? undefined }).catch(() => undefined);
+        // Pinning is admin-only server-side; without a token this throws
+        // and the optimistic update below is reverted via refreshData.
+        if (!token) throw new Error("Session expired. Please sign in again.");
+        setPinRow({ assetId: assetId ?? undefined, authToken: token }).catch(() => undefined);
         setStatusMessage(
           assetId
             ? "Updated homepage billboard spotlight."
@@ -516,7 +521,7 @@ export function useAdminOperations() {
         setStatusMessage("Failed to update spotlight. Reverted to previous state.");
       }
     },
-    [refreshData, setPinRow]
+    [refreshData, setPinRow, token]
   );
 
   const activeJob = useMemo(

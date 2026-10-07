@@ -26,6 +26,7 @@ import { useContinueWatching, ContinueItem } from "@/hooks/useContinueWatching";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useDialogReturn } from "@/hooks/useDialogReturn";
 import { useCompletionSwap } from "@/hooks/useCompletionSwap";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { getViewerId } from "@/core/playback/watchState";
 import { usePlayTitle } from "@/lib/watch-handoff";
 import { readTitleIdFromUrl, writeTitleIdToUrl } from "@/lib/title-dialog-url";
@@ -178,7 +179,9 @@ export default function HafflixPage() {
   // Admin pin over Convex realtime (mirror of the backend spotlight.json):
   // viewers react instantly instead of waiting on the library poll. Seeded
   // once from the backend value so a fresh table converges instead of
-  // wedging on empty.
+  // wedging on empty. Seeding is admin-only server-side, so only admins
+  // attempt it — viewers simply read the backend value via `lib`.
+  const { token, isAdmin } = useAuth();
   const pinRow = useQuery(api.spotlight.getPin, {});
   const setPinRow = useMutation(api.spotlight.setPin);
   const pinSeeded = useRef(false);
@@ -186,10 +189,11 @@ export default function HafflixPage() {
   const lastLibraryPin = useRef<string | null | undefined>(undefined);
   const libraryPinAt = useRef(0);
   useEffect(() => {
-    if (pinSeeded.current || pinRow !== null || isLoading) return;
+    if (pinSeeded.current || pinRow !== null || pinRow === undefined || isLoading) return;
+    if (!isAdmin || !token) return;
     pinSeeded.current = true;
-    setPinRow({ assetId: libraryPin ?? undefined }).catch(() => undefined);
-  }, [pinRow, isLoading, libraryPin, setPinRow]);
+    setPinRow({ assetId: libraryPin ?? undefined, authToken: token }).catch(() => undefined);
+  }, [pinRow, isLoading, libraryPin, setPinRow, isAdmin, token]);
   const pinned = (() => {
     const row = pinRow ?? null;
     const lib = libraryPin;
@@ -225,25 +229,10 @@ export default function HafflixPage() {
     // If current held session hero was finished (e.g. returned from video player), clear it
     if (sessionHeroId && (!assetsById.has(sessionHeroId) || completedSet.has(sessionHeroId))) {
       setSessionHeroId(null);
-      try {
-        window.sessionStorage.removeItem(`hafflix:hero:${viewerId}`);
-      } catch {
-        // Ignore session storage error
-      }
       return;
     }
 
     if (!heroSettled || sessionHeroId !== null) return;
-
-    const fromSession = (() => {
-      if (typeof window === "undefined") return null;
-      try {
-        const id = window.sessionStorage.getItem(`hafflix:hero:${viewerId}`);
-        return id && assetsById.has(id) && !completedSet.has(id) ? id : null;
-      } catch {
-        return null;
-      }
-    })();
 
     const storedId = heroState?.assetId ?? null;
     const storedValid =
@@ -251,30 +240,47 @@ export default function HafflixPage() {
       assetsById.has(storedId) &&
       !completedSet.has(storedId);
 
+    // Stale stored hero: the ONLY case where the fresh score may displace a
+    // persisted hero. A newer eligible arrival published after the hero was
+    // saved (e.g. a just-processed movie) — or a legacy row that predates
+    // save timestamps — re-opens the vote; otherwise the stored hero stands
+    // and the billboard never switches under the viewer. Browser storage
+    // plays no role here: everything resolves from Convex + library data.
+    let storedStale = false;
+    if (storedValid && storedId) {
+      const savedAt =
+        typeof (heroState as { savedAt?: unknown } | null)?.savedAt === "number"
+          ? (heroState as { savedAt: number }).savedAt
+          : null;
+      if (savedAt == null) {
+        storedStale = true;
+      } else {
+        for (const [id, ts] of Object.entries(publishedAt)) {
+          if (assetsById.has(id) && !completedSet.has(id) && ts > savedAt) {
+            storedStale = true;
+            break;
+          }
+        }
+      }
+    }
+
     let targetId: string | null = null;
     if (pinned && assetsById.has(pinned)) {
       targetId = pinned;
-    } else if (storedValid) {
+    } else if (storedValid && !storedStale) {
       targetId = storedId;
-    } else if (fromSession) {
-      targetId = fromSession;
     } else if (liveHeroId && assetsById.has(liveHeroId)) {
       targetId = liveHeroId;
     }
 
     if (targetId) {
       setSessionHeroId(targetId);
-      try {
-        window.sessionStorage.setItem(`hafflix:hero:${viewerId}`, targetId);
-      } catch {
-        // Ignore session storage error
-      }
       // Conserve Convex free tier: only call saveState if the ID actually changed in DB
       if (targetId !== heroState?.assetId) {
         saveHeroState({ userId: viewerId, assetId: targetId, tab: "home" }).catch(() => undefined);
       }
     }
-  }, [heroSettled, sessionHeroId, heroState?.assetId, pinned, assetsById, completedSet, liveHeroId, saveHeroState, viewerId]);
+  }, [heroSettled, sessionHeroId, heroState?.assetId, heroState?.savedAt, pinned, assetsById, completedSet, liveHeroId, saveHeroState, viewerId, publishedAt]);
 
   const heroAsset = sessionHeroId ? (assetsById.get(sessionHeroId) ?? null) : null;
   const displayedId = heroAsset?.id ?? null;

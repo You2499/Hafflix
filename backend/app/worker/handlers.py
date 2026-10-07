@@ -56,7 +56,6 @@ from app.package.hls import (
 from app.package.trickplay import TRICKPLAY_INTERVAL_SECONDS, build_iframe_playlist_plan
 from app.qc.browser_runner import run_headless_browser_qualification
 from app.qc.manifests import validate_hls_master
-from app.qc.media import _playlist_duration, inspect_init_segment
 from app.qc.playback import qualify_playback
 from app.qc.publication import PublicationEvidence
 from app.storage.catalog import publish_asset
@@ -1881,13 +1880,20 @@ class ProductionHandlers:
         failures: tuple[str, ...],
     ) -> bool:
         """Self-healing Studio Certification: automatically reconcile and align manifest/audio/video discrepancies."""
-        repaired = False
         version_dir = self._version_dir(context)
         package_dir = version_dir / "package"
 
         if any(("durations are inconsistent" in f or "spread" in f or "timeline" in f) for f in failures):
-            # Sample-exact self-heal (replaces EXTINF arithmetic which lies
-            # ~0.25s on audio): trim tails, clamp VTT, re-measure.
+            # Sample-exact self-heal ONLY (segment-aware container surgery
+            # via align_package_tree). EXTINF-arithmetic playlist trimming
+            # was removed here: EXTINF sums lie ~0.25s on audio at feature
+            # length, and deleting playlist entries without deleting the
+            # segment files (or vice versa) corrupts the served tree while
+            # leaving sample-exact spread unchanged — the exact
+            # heal-then-still-fails loop this stage hit on Insidious
+            # (intermediate audio +9.7s vs packaged spread 0.02s).
+            # Intermediate A/V divergence is expected source truth; the
+            # packaged tree is the served truth and the only thing healed.
             try:
                 from app.package.alignment import align_package_tree, summarize_package
                 _ar = align_package_tree(package_dir)
@@ -1895,64 +1901,14 @@ class ProductionHandlers:
                 context.log(f"[STUDIO CERTIFICATION] Sample-exact align: {_ar.tracks_measured} tracks spread {_ar.max_spread_before:.2f}->{_ar.max_spread_after:.2f}s dropped={_ar.segments_dropped}", "SUCCESS" if _sm.get("passed") else "WARNING")
                 if _sm.get("passed"):
                     return True
+                context.log(
+                    f"[STUDIO CERTIFICATION] Package spread {_ar.max_spread_after:.3f}s still exceeds 0.05s after align: remedy=re-encode VIDEO/AUDIO with CFR hardening, not re-package",
+                    "ERROR",
+                )
             except Exception as exc:
                 context.log(f"[STUDIO CERTIFICATION] Sample-exact align failed: {exc}", "ERROR")
-            context.log("[STUDIO CERTIFICATION] Detected rendition duration discrepancy. Auto-reconciling playlist segment durations...", "INFO")
-            video_durations: list[float] = []
-            audio_playlists: list[Path] = []
-            if package_dir.is_dir():
-                for playlist in package_dir.rglob("playlist.m3u8"):
-                    parent_dir = playlist.parent
-                    init_file = parent_dir / "init.mp4"
-                    if not init_file.is_file():
-                        continue
-                    try:
-                        probe = inspect_init_segment(init_file)
-                        if probe.video_streams and not probe.audio_streams:
-                            dur = _playlist_duration(playlist)
-                            if dur > 0:
-                                video_durations.append(dur)
-                        elif probe.audio_streams and not probe.video_streams:
-                            audio_playlists.append(playlist)
-                    except Exception:
-                        continue
 
-            if video_durations and audio_playlists:
-                target_video_duration = max(video_durations)
-                for audio_pl in audio_playlists:
-                    audio_dur = _playlist_duration(audio_pl)
-                    if audio_dur > target_video_duration + 1.0:
-                        try:
-                            lines = audio_pl.read_text(encoding="utf-8").splitlines()
-                            new_lines: list[str] = []
-                            accumulated = 0.0
-                            i = 0
-                            while i < len(lines):
-                                line = lines[i]
-                                if line.startswith("#EXTINF:"):
-                                    try:
-                                        seg_dur = float(line.split(":")[1].split(",")[0])
-                                    except Exception:
-                                        seg_dur = 0.0
-                                    if accumulated + seg_dur > target_video_duration + 2.0 and accumulated >= target_video_duration - 1.0:
-                                        break
-                                    accumulated += seg_dur
-                                    new_lines.append(line)
-                                    if i + 1 < len(lines):
-                                        i += 1
-                                        new_lines.append(lines[i])
-                                else:
-                                    if not line.startswith("#EXT-X-ENDLIST"):
-                                        new_lines.append(line)
-                                i += 1
-                            new_lines.append("#EXT-X-ENDLIST\n")
-                            audio_pl.write_text("\n".join(new_lines), encoding="utf-8")
-                            context.log(f"[STUDIO CERTIFICATION] Reconciled audio playlist {audio_pl.name} from {audio_dur:.2f}s to {accumulated:.2f}s", "SUCCESS")
-                            repaired = True
-                        except Exception as e:
-                            context.log(f"[STUDIO CERTIFICATION] Could not reconcile {audio_pl}: {e}", "WARN")
-
-        return repaired
+        return False
 
     def manifests(self, context: StageContext) -> tuple[str, ...]:
         context.log("[MANIFESTS] Validating master manifest RFC 8216 compliance...", "INFO")

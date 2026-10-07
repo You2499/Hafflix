@@ -384,9 +384,16 @@ def validate_asset_media(
         # Intermediates reclaimed after packaging (space optimization):
         # validate the served CMAF renditions instead. Each packaged variant
         # dir holds init.mp4 (stream presence) + playlist.m3u8 (duration).
+        # Duration is sample-exact from the boxes (sidx/trun sums) — EXTINF
+        # sums lie by ~0.25s on audio at feature length and must never gate
+        # a publish. EXTINF is fallback only when boxes are unreadable.
         probed_video: list[MediaQcResult] = []
         probed_audio: list[MediaQcResult] = []
         inits = tuple(sorted(package_dir.rglob("init.mp4"))) if package_dir.is_dir() else ()
+        try:
+            from app.package.alignment import measure_track_duration as _measure
+        except Exception:
+            _measure = None  # type: ignore[assignment]
         for init_path in inits:
             kind = inspect_init_segment(init_path, ffprobe_binary)
             if kind.video_streams and not kind.audio_streams:
@@ -400,7 +407,16 @@ def validate_asset_media(
             else:
                 continue
             playlist = init_path.parent / "playlist.m3u8"
-            duration = _playlist_duration(playlist) if playlist.is_file() else 0.0
+            duration = 0.0
+            if playlist.is_file() and _measure is not None:
+                try:
+                    measured = _measure(playlist)
+                    if measured is not None:
+                        duration = measured[1]
+                except Exception:
+                    duration = 0.0
+            if duration <= 0:
+                duration = _playlist_duration(playlist) if playlist.is_file() else 0.0
             if duration <= 0:
                 seg_failures: tuple[str, ...] = (*probe.failures, "playlist duration is not positive")
                 passed = False
@@ -444,20 +460,73 @@ def validate_asset_media(
     video_durations = [result.duration_seconds for result in video_results if result.passed]
     audio_durations = [result.duration_seconds for result in audio_results if result.passed]
 
-    if video_durations and max(video_durations) - min(video_durations) > _INTRA_RENDITION_TOLERANCE_SECONDS:
-        failures.append("video rendition durations are inconsistent")
-    if audio_durations and max(audio_durations) - min(audio_durations) > _INTRA_RENDITION_TOLERANCE_SECONDS:
-        failures.append("audio rendition durations are inconsistent")
+    # Served-truth gate: the packaged CMAF tree is what players fetch, and
+    # package-time alignment (align_package_tree) trims its tails to a common
+    # sample grid. Pre-package intermediates faithfully mirror the SOURCE —
+    # which itself routinely carries seconds of A/V divergence (Insidious
+    # source: video 6352.68s vs audio 6362.38s, ~9.7s tail room tone) — so an
+    # intermediate A/V delta is expected input to packaging, never a defect.
+    # When the package is measurable (>=2 sample-exact tracks), duration
+    # consistency is judged from the packaged timelines alone; intermediate
+    # deltas are informational and must not block publish. Without a
+    # measurable package (pre-package QC, synthetic trees), fall back to the
+    # intermediate comparison so early defects still fail loudly.
+    packaged_av_spread: float | None = None
+    packaged_video_spread: float | None = None
+    packaged_audio_spread: float | None = None
+    if package_dir.is_dir():
+        try:
+            from app.package.alignment import measure_track_duration as _sample_measure
 
-    if video_durations and audio_durations:
-        max_v = max(video_durations)
-        max_a = max(audio_durations)
-        # Studio / RFC 8216 tolerance: In feature film production, audio tracks frequently
-        # have trailing room tone, tail silence, or credit music that extends 3-10s past
-        # Self-heal policy: any A/V delta >0.15s is a defect, not room tone.
-        av_tolerance = max(0.05, 0.001 * max_v)
-        if abs(max_v - max_a) > av_tolerance:
+            _sampled: list[tuple[str, float]] = []
+            for playlist_path in sorted(package_dir.glob("*/playlist.m3u8")):
+                _res = _sample_measure(playlist_path)
+                if _res is not None:
+                    _sampled.append(_res)
+            if len(_sampled) >= 2:
+                _all = [dur for _, dur in _sampled]
+                packaged_av_spread = max(_all) - min(_all)
+                _v = [dur for kind, dur in _sampled if kind == "video"]
+                _a = [dur for kind, dur in _sampled if kind == "audio"]
+                if len(_v) >= 2:
+                    packaged_video_spread = max(_v) - min(_v)
+                elif _v:
+                    packaged_video_spread = 0.0
+                if len(_a) >= 2:
+                    packaged_audio_spread = max(_a) - min(_a)
+                elif _a:
+                    packaged_audio_spread = 0.0
+        except Exception:
+            packaged_av_spread = None
+    use_packaged_truth = packaged_av_spread is not None
+
+    if use_packaged_truth:
+        assert packaged_av_spread is not None
+        if packaged_video_spread is not None and packaged_video_spread > _INTRA_RENDITION_TOLERANCE_SECONDS:
+            failures.append("video rendition durations are inconsistent")
+        if packaged_audio_spread is not None and packaged_audio_spread > _INTRA_RENDITION_TOLERANCE_SECONDS:
+            failures.append("audio rendition durations are inconsistent")
+        if packaged_av_spread > _INTRA_RENDITION_TOLERANCE_SECONDS:
+            # Sample-exact bar (one frame, 0.05s) — matches
+            # validate_timeline_alignment. Anything above already went
+            # through align_package_tree in PACKAGE; reaching here means
+            # the heal could not converge, so block publish loudly.
             failures.append("audio and video rendition durations are inconsistent")
+    else:
+        if video_durations and max(video_durations) - min(video_durations) > _INTRA_RENDITION_TOLERANCE_SECONDS:
+            failures.append("video rendition durations are inconsistent")
+        if audio_durations and max(audio_durations) - min(audio_durations) > _INTRA_RENDITION_TOLERANCE_SECONDS:
+            failures.append("audio rendition durations are inconsistent")
+
+        if video_durations and audio_durations:
+            max_v = max(video_durations)
+            max_a = max(audio_durations)
+            # Studio / RFC 8216 tolerance: In feature film production, audio tracks frequently
+            # have trailing room tone, tail silence, or credit music that extends 3-10s past
+            # Self-heal policy: any A/V delta >0.15s is a defect, not room tone.
+            av_tolerance = max(0.05, 0.001 * max_v)
+            if abs(max_v - max_a) > av_tolerance:
+                failures.append("audio and video rendition durations are inconsistent")
 
     package_fragments = _non_empty_files(package_dir, ".m4s")
     if not package_dir.is_dir():

@@ -18,7 +18,7 @@ interface UserSettingsModalProps {
 }
 
 export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
-  const { session, updateSession } = useAuth();
+  const { session, liveUser, token, updateSession } = useAuth();
   const [username, setUsername] = useState(session?.username ?? "");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -71,8 +71,9 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
 
     setLoading(true);
     try {
+      if (!token) throw new Error("Session expired. Please sign in again.");
       const result = await updateAccountMutation({
-        currentUsername: session?.username ?? "",
+        authToken: token,
         newUsername: cleanUsername,
         newPassword: newPassword || undefined,
       });
@@ -145,10 +146,10 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold text-white truncate">{displayName}</p>
-            <p className="text-xs text-[#8E8E8E] capitalize">{session?.role ?? "viewer"}</p>
+            <p className="text-xs text-[#8E8E8E] capitalize">{liveUser?.role ?? "viewer"}</p>
           </div>
           <div className="flex items-center gap-2">
-            {session?.role === "admin" && (
+            {liveUser?.role === "admin" && (
               <Link
                 href="/admin"
                 onClick={onClose}

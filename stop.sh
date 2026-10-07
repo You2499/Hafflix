@@ -91,7 +91,25 @@ repo_ffmpeg_pids() {
     local cmd
     cmd=$(ps -o command= -p "$pid" 2>/dev/null || true)
     case "$cmd" in
-      *"$repo_dir"*|*"/Downloads/movie/"*) printf '%s\n' "$pid" ;;
+      *"$repo_dir"*) printf '%s\n' "$pid" ;;
+    esac
+  done
+}
+
+repo_scoped_pids() {
+  # PIDs matching a pgrep -f pattern that also belong to this repo checkout.
+  # Unscoped patterns (notably multiprocessing helpers, which every Python
+  # app spawns) would kill foreign processes on a shared machine.
+  local repo_dir pattern pid cmd
+  repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  pattern="$1"
+  for pid in $(pgrep -f "$pattern" 2>/dev/null || true); do
+    if [[ "$pid" == "$$" ]]; then
+      continue
+    fi
+    cmd=$(ps -o command= -p "$pid" 2>/dev/null || true)
+    case "$cmd" in
+      *"$repo_dir"*) printf '%s\n' "$pid" ;;
     esac
   done
 }
@@ -105,7 +123,7 @@ kill_pids "Next.js Core Server" $(collect_pids "next-server") || failed=1
 kill_pids "Cinema Transcode Worker" $(collect_pids "app\.worker") || failed=1
 kill_pids "Studio TUI Dashboard" $(collect_pids "app\.tui|hafflix-tui|tui/dist/index\.js|dashboard\.sh") || failed=1
 kill_pids "Active Studio FFmpeg" $(repo_ffmpeg_pids) || failed=1
-kill_pids "Multiprocessing Helpers" $(collect_pids "multiprocessing\.(resource_tracker|spawn)") || failed=1
+kill_pids "Multiprocessing Helpers" $(repo_scoped_pids "multiprocessing\.(resource_tracker|spawn)") || failed=1
 kill_pids "Cloudflare Tunnel (:3000)" $(collect_pids "cloudflared tunnel.*127.0.0.1:3000") || failed=1
 kill_pids "Cloudflare Tunnel (:3001)" $(collect_pids "cloudflared tunnel.*127.0.0.1:3001") || failed=1
 

@@ -14,7 +14,7 @@ import { PasswordStrengthMeter } from "../primitives/PasswordStrengthMeter";
 interface CreateProfileModalProps {
   open: boolean;
   onClose: () => void;
-  onProfileCreated?: (user: { userId: string; username: string; role: string }) => void;
+  onProfileCreated?: (user: { userId: string; username: string; token: string }) => void;
 }
 
 export function CreateProfileModal({
@@ -74,7 +74,7 @@ export function CreateProfileModal({
         onProfileCreated({
           userId: result.userId,
           username: result.username,
-          role: result.role,
+          token: result.token,
         });
       }
       handleClose();

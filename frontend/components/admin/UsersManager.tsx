@@ -16,6 +16,7 @@ import {
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { ProfileAvatar } from "@/components/auth/ProfileAvatar";
 import { friendlyAuthError } from "@/components/auth";
 import { CustomTextInput } from "../primitives/CustomTextInput";
@@ -26,6 +27,7 @@ import { SkeletonTable } from "@/components/primitives/Skeleton";
 
 export function UsersManager() {
   const users = useQuery(api.users.list);
+  const { token } = useAuth();
   const createUserMutation = useMutation(api.users.create);
   const adminResetPasswordMutation = useMutation(api.users.adminResetPassword);
   const toggleActiveMutation = useMutation(api.users.toggleActive);
@@ -75,7 +77,9 @@ export function UsersManager() {
 
     setCreateLoading(true);
     try {
+      if (!token) throw new Error("Session expired. Please sign in again.");
       await createUserMutation({
+        authToken: token,
         username: trimmed,
         password,
         role,
@@ -104,7 +108,9 @@ export function UsersManager() {
 
     setResetLoading(true);
     try {
+      if (!token) throw new Error("Session expired. Please sign in again.");
       await adminResetPasswordMutation({
+        authToken: token,
         userId: userToReset.id,
         newPassword: resetPassword,
       });
@@ -123,7 +129,8 @@ export function UsersManager() {
 
   const handleToggleActive = async (userId: Id<"users">) => {
     try {
-      await toggleActiveMutation({ userId });
+      if (!token) throw new Error("Session expired. Please sign in again.");
+      await toggleActiveMutation({ authToken: token, userId });
     } catch (err: unknown) {
       console.error("Failed to toggle user status:", err);
     }
@@ -133,7 +140,8 @@ export function UsersManager() {
     if (!userToDelete) return;
     setDeleteLoading(true);
     try {
-      await deleteUserMutation({ userId: userToDelete.id });
+      if (!token) throw new Error("Session expired. Please sign in again.");
+      await deleteUserMutation({ authToken: token, userId: userToDelete.id });
       setUserToDelete(null);
     } catch (err: unknown) {
       console.error("Failed to delete user:", err);

@@ -369,3 +369,167 @@ def test_manifest_qc_accepts_matching_color_signaling(tmp_path: Path) -> None:
     )
     passed, failures = validate_hls_master(master)
     assert passed is True, failures
+
+
+def _scaffold_staged_tree(root: Path) -> None:
+    """Staging layout with intermediates + package + subtitles + trickplay."""
+    video_path = root / "video" / "v1" / "video.mp4"
+    audio_path = root / "audio" / "a1" / "audio.m4a"
+    video_path.parent.mkdir(parents=True)
+    audio_path.parent.mkdir(parents=True)
+    video_path.write_bytes(b"video")
+    audio_path.write_bytes(b"audio")
+    for rendition in ("v1", "a1"):
+        package_dir = root / "package" / rendition
+        package_dir.mkdir(parents=True)
+        (package_dir / "init.mp4").write_bytes(b"init")
+        (package_dir / "seg-1.m4s").write_bytes(b"fragment")
+        (package_dir / "playlist.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:6\n"
+            '#EXT-X-MAP:URI="init.mp4"\n#EXTINF:6.000,\nseg-1.m4s\n#EXT-X-ENDLIST\n',
+            encoding="utf-8",
+        )
+    subtitles_dir = root / "subtitles"
+    subtitles_dir.mkdir()
+    (subtitles_dir / "subtitle-1.vtt").write_text(
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n",
+        encoding="utf-8",
+    )
+    trickplay_dir = root / "trickplay"
+    trickplay_dir.mkdir()
+    (trickplay_dir / "iframe-00000.ts").write_bytes(b"iframe")
+    (trickplay_dir / "iframe.m3u8").write_text(
+        "#EXTM3U\n"
+        "#EXT-X-VERSION:3\n"
+        "#EXT-X-TARGETDURATION:2\n"
+        "#EXT-X-I-FRAMES-ONLY\n"
+        "#EXTINF:2.000,\n"
+        "iframe-00000.ts\n"
+        "#EXT-X-ENDLIST\n",
+        encoding="utf-8",
+    )
+
+
+def _ffprobe_payload(duration: str, codec: str, packets: str) -> object:
+    return type(
+        "Completed",
+        (),
+        {
+            "returncode": 0,
+            "stdout": json.dumps(
+                {
+                    "format": {"duration": duration},
+                    "streams": [{"codec_type": codec, "nb_read_packets": packets}],
+                }
+            ),
+            "stderr": "",
+        },
+    )()
+
+
+def test_asset_media_qc_prefers_packaged_truth_over_divergent_intermediates(
+    tmp_path: Path,
+) -> None:
+    """Regression: Insidious source ships video 6352s vs audio 6362s (~10s).
+
+    Intermediates faithfully mirror that source divergence; the packaged
+    CMAF tree is already aligned (spread 0.02s). QC must judge the served
+    packaged timelines, not the pre-package inputs — otherwise MANIFESTS
+    heals (align reports success) then re-fails on the same intermediates
+    forever.
+    """
+    from app.qc.media import MediaQcResult
+
+    _scaffold_staged_tree(tmp_path)
+
+    def _fake_inspect_output(path: Path, *args: object, **kwargs: object) -> MediaQcResult:
+        if path.suffix == ".mp4":
+            return MediaQcResult(str(path), 6352.68, 1, 0, 100, 0, 100, True, ())
+        return MediaQcResult(str(path), 6362.36, 0, 1, 0, 200, 200, True, ())
+
+    def _fake_measure(playlist: Path) -> tuple[str, float] | None:
+        name = playlist.parent.name
+        if name == "v1":
+            return ("video", 6352.68)
+        if name == "a1":
+            return ("audio", 6352.66)
+        return None
+
+    with (
+        patch("app.qc.media.inspect_output", side_effect=_fake_inspect_output),
+        patch("app.qc.media.inspect_init_segment", side_effect=lambda path, *a, **k: MediaQcResult(
+            str(path),
+            0.0,
+            1 if "v1" in str(path) else 0,
+            0 if "v1" in str(path) else 1,
+            0, 0, 0, True, (),
+        )),
+        patch("app.package.alignment.measure_track_duration", side_effect=_fake_measure),
+    ):
+        result = validate_asset_media(tmp_path, ffprobe_binary="ffprobe")
+
+    assert result.passed is True, result.failures
+    assert result.failures == ()
+
+
+def test_asset_media_qc_still_blocks_genuinely_misaligned_package(
+    tmp_path: Path,
+) -> None:
+    """A packaged spread above one frame must still fail the publish."""
+    from app.qc.media import MediaQcResult
+
+    _scaffold_staged_tree(tmp_path)
+
+    def _fake_inspect_output(path: Path, *args: object, **kwargs: object) -> MediaQcResult:
+        if path.suffix == ".mp4":
+            return MediaQcResult(str(path), 100.0, 1, 0, 100, 0, 100, True, ())
+        return MediaQcResult(str(path), 100.0, 0, 1, 0, 200, 200, True, ())
+
+    def _fake_measure(playlist: Path) -> tuple[str, float] | None:
+        name = playlist.parent.name
+        if name == "v1":
+            return ("video", 100.0)
+        if name == "a1":
+            return ("audio", 100.5)
+        return None
+
+    with (
+        patch("app.qc.media.inspect_output", side_effect=_fake_inspect_output),
+        patch("app.qc.media.inspect_init_segment", side_effect=lambda path, *a, **k: MediaQcResult(
+            str(path),
+            0.0,
+            1 if "v1" in str(path) else 0,
+            0 if "v1" in str(path) else 1,
+            0, 0, 0, True, (),
+        )),
+        patch("app.package.alignment.measure_track_duration", side_effect=_fake_measure),
+    ):
+        result = validate_asset_media(tmp_path, ffprobe_binary="ffprobe")
+
+    assert result.passed is False
+    assert "audio and video rendition durations are inconsistent" in result.failures
+
+
+def test_asset_media_qc_falls_back_to_intermediates_without_package(
+    tmp_path: Path,
+) -> None:
+    """Pre-package trees (no measurable package) keep the old AV gate."""
+    from app.qc.media import MediaQcResult
+
+    _scaffold_staged_tree(tmp_path)
+    for playlist in (tmp_path / "package").rglob("playlist.m3u8"):
+        playlist.unlink()
+
+    def _fake_inspect_output(path: Path, *args: object, **kwargs: object) -> MediaQcResult:
+        if path.suffix == ".mp4":
+            return MediaQcResult(str(path), 100.0, 1, 0, 100, 0, 100, True, ())
+        return MediaQcResult(str(path), 110.0, 0, 1, 0, 200, 200, True, ())
+
+    with (
+        patch("app.qc.media.inspect_output", side_effect=_fake_inspect_output),
+        patch("app.package.alignment.measure_track_duration", return_value=None),
+    ):
+        result = validate_asset_media(tmp_path, ffprobe_binary="ffprobe")
+
+    assert result.passed is False
+    assert "audio and video rendition durations are inconsistent" in result.failures

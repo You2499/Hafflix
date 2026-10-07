@@ -1,7 +1,75 @@
 import { mutation, query } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { hashPassword, verifyPassword } from "./crypto";
+
+/**
+ * Server-issued session tokens — the auth backbone.
+ *
+ * The browser stores ONLY an opaque token. Identity and role are resolved
+ * live from the sessions table on every privileged read, so editing browser
+ * storage (or replaying another profile's userId/username) grants nothing:
+ * without a valid token row there is no identity at all.
+ */
+const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+
+function newSessionToken(): string {
+  // 244 bits of entropy — unguessable bearer credential.
+  return `${crypto.randomUUID()}${crypto.randomUUID()}`.replace(/-/g, "");
+}
+
+async function mintSession(ctx: MutationCtx, userId: string) {
+  const now = Date.now();
+  const id = await ctx.db.insert("sessions", {
+    token: newSessionToken(),
+    userId,
+    createdAt: now,
+    expiresAt: now + SESSION_TTL_MS,
+  });
+  const row = await ctx.db.get(id);
+  if (!row) throw new Error("Failed to create session");
+  return row;
+}
+
+/** Resolve the live user behind a token. Null when unknown, expired, or disabled. */
+async function getSessionUser(ctx: QueryCtx | MutationCtx, token: string) {
+  if (!token) return null;
+  const session = await ctx.db
+    .query("sessions")
+    .withIndex("by_token", (q) => q.eq("token", token))
+    .first();
+  if (!session || session.expiresAt <= Date.now()) return null;
+  try {
+    const user = await ctx.db.get(session.userId as Id<"users">);
+    if (!user || !user.active) return null;
+    return user;
+  } catch {
+    return null;
+  }
+}
+
+/** Authorize the calling profile itself (used by self-service mutations). */
+async function requireSessionUser(ctx: MutationCtx, token: string) {
+  const user = await getSessionUser(ctx, token);
+  if (!user) {
+    // Lazily reap the dead row so the table cannot fill with expired tokens.
+    const stale = await ctx.db
+      .query("sessions")
+      .withIndex("by_token", (q) => q.eq("token", token))
+      .first();
+    if (stale) await ctx.db.delete(stale._id);
+    throw new Error("Session expired. Please sign in again.");
+  }
+  return user;
+}
+
+/** Authorize an admin caller. Shared with spotlight.ts (pin channel). */
+export async function requireAdminSession(ctx: MutationCtx, token: string) {
+  const user = await requireSessionUser(ctx, token);
+  if (user.role !== "admin") throw new Error("Admin privileges required.");
+  return user;
+}
 
 /**
  * List all users for the Admin Console.
@@ -128,11 +196,22 @@ export const checkUsernameAvailable = query({
  */
 export const create = mutation({
   args: {
+    authToken: v.optional(v.string()),
     username: v.string(),
     password: v.string(),
     role: v.union(v.literal("admin"), v.literal("viewer")),
   },
   handler: async (ctx, args) => {
+    // Only a live admin session may provision accounts (and especially the
+    // admin role) — the role arg is never trusted from an anonymous caller.
+    // Sole exception: an empty user directory (first-run bootstrap), where
+    // no token can possibly exist yet — mirroring the /admin bootstrap gate.
+    const existingCount = (await ctx.db.query("users").take(1)).length;
+    if (existingCount > 0) {
+      await requireAdminSession(ctx, args.authToken ?? "");
+    } else if (args.role !== "admin") {
+      throw new Error("The first provisioned account must be an administrator.");
+    }
     const trimmedUsername = args.username.trim().toLowerCase();
     if (!trimmedUsername || trimmedUsername.length < 3) {
       throw new Error("Username must be at least 3 characters long");
@@ -223,38 +302,30 @@ export const createProfile = mutation({
       active: true,
     });
 
+    const session = await mintSession(ctx, String(userId));
+
     return {
       userId,
       username: trimmedUsername,
       role: "viewer" as const,
+      token: session.token,
     };
   },
 });
 
 /**
  * Self-service password change (User Settings Screen).
- * Validates current password via constant-time comparison before hashing new password.
+ * Bound to the caller's own session token — the username is resolved
+ * server-side, so one profile can never change another's password.
  */
 export const changePassword = mutation({
   args: {
-    username: v.string(),
+    authToken: v.string(),
     currentPassword: v.string(),
     newPassword: v.string(),
   },
   handler: async (ctx, args) => {
-    const trimmedUsername = args.username.trim().toLowerCase();
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_username", (q) => q.eq("username", trimmedUsername))
-      .first();
-
-    if (!user) {
-      throw new Error("User not found");
-    }
-
-    if (!user.active) {
-      throw new Error("This account is currently disabled");
-    }
+    const user = await requireSessionUser(ctx, args.authToken);
 
     const isValid = await verifyPassword(args.currentPassword, user.passwordHash, user.salt);
     if (!isValid) {
@@ -281,28 +352,17 @@ export const changePassword = mutation({
 
 /**
  * Self-service account update (User Settings Screen).
- * Allows modifying username and/or password directly without requiring current password.
+ * Bound to the caller's own session token — renames and password changes
+ * apply to the token owner only, never to a client-named account.
  */
 export const updateAccount = mutation({
   args: {
-    currentUsername: v.string(),
+    authToken: v.string(),
     newUsername: v.optional(v.string()),
     newPassword: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const trimmedCurrent = args.currentUsername.trim().toLowerCase();
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_username", (q) => q.eq("username", trimmedCurrent))
-      .first();
-
-    if (!user) {
-      throw new Error("User account not found");
-    }
-
-    if (!user.active) {
-      throw new Error("This account is currently disabled");
-    }
+    const user = await requireSessionUser(ctx, args.authToken);
 
     const now = Date.now();
     const patch: Record<string, any> = {
@@ -367,10 +427,12 @@ export const updateAccount = mutation({
  */
 export const adminResetPassword = mutation({
   args: {
+    authToken: v.string(),
     userId: v.id("users"),
     newPassword: v.string(),
   },
   handler: async (ctx, args) => {
+    await requireAdminSession(ctx, args.authToken);
     const user = await ctx.db.get(args.userId);
     if (!user) throw new Error("User not found");
 
@@ -395,9 +457,11 @@ export const adminResetPassword = mutation({
  */
 export const toggleActive = mutation({
   args: {
+    authToken: v.string(),
     userId: v.id("users"),
   },
   handler: async (ctx, args) => {
+    await requireAdminSession(ctx, args.authToken);
     const user = await ctx.db.get(args.userId);
     if (!user) throw new Error("User not found");
 
@@ -415,9 +479,11 @@ export const toggleActive = mutation({
  */
 export const deleteUser = mutation({
   args: {
+    authToken: v.string(),
     userId: v.id("users"),
   },
   handler: async (ctx, args) => {
+    await requireAdminSession(ctx, args.authToken);
     const user = await ctx.db.get(args.userId);
     if (!user) throw new Error("User not found");
     const userIdStr = String(user._id);
@@ -536,6 +602,45 @@ export const touchActivity = mutation({
 });
 
 /**
+ * Live identity + role for a bearer token. The ONLY source of truth the
+ * client may use for privilege decisions — role is never cached in the
+ * browser and never accepted from it.
+ */
+export const me = query({
+  args: {
+    token: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const user = await getSessionUser(ctx, args.token);
+    if (!user) return null;
+    return {
+      userId: String(user._id),
+      username: user.username,
+      role: user.role,
+      active: user.active,
+    };
+  },
+});
+
+/**
+ * Destroy a session token (sign out). Idempotent — unknown tokens succeed.
+ */
+export const logout = mutation({
+  args: {
+    token: v.string(),
+  },
+  handler: async (ctx, args) => {
+    if (!args.token) return { success: true };
+    const session = await ctx.db
+      .query("sessions")
+      .withIndex("by_token", (q) => q.eq("token", args.token))
+      .first();
+    if (session) await ctx.db.delete(session._id);
+    return { success: true };
+  },
+});
+
+/**
  * Viewer login: verify credentials and return session info.
  * Uses constant-time password comparison via PBKDF2 verification.
  */
@@ -572,11 +677,14 @@ export const login = mutation({
       activityCount: (user.activityCount ?? 0) + 1,
     });
 
+    const session = await mintSession(ctx, String(user._id));
+
     return {
       success: true,
       userId: user._id,
       username: user.username,
       role: user.role,
+      token: session.token,
     };
   },
 });

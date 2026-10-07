@@ -9,7 +9,7 @@ import { SignUpForm } from "./SignUpForm";
 import { AllProfilesDirectoryModal } from "./AllProfilesDirectoryModal";
 
 interface ProfileSelectorProps {
-  onLogin: (session: { userId: string; username: string; role: string }) => void;
+  onLogin: (session: { userId: string; username: string; token: string }) => void;
   isLogout?: boolean;
 }
 

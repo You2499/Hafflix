@@ -10,7 +10,7 @@ import { friendlyAuthError } from "./authErrors";
 
 interface SignInFormProps {
   initialUsername?: string;
-  onLogin: (session: { userId: string; username: string; role: string }) => void;
+  onLogin: (session: { userId: string; username: string; token: string }) => void;
   onOpenDirectory: () => void;
 }
 
@@ -70,8 +70,8 @@ export function SignInForm({
 
         onLogin({
           userId: result.userId,
-          username: cleanUsername,
-          role: result.role,
+          username: result.username,
+          token: result.token,
         });
       } else {
         setError("Invalid username or password");

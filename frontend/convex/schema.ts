@@ -144,4 +144,15 @@ export default defineSchema({
     assetId: v.optional(v.string()),
     updatedAt: v.number(),
   }),
+
+  // 9. Session tokens (server-issued bearer credentials — the ONLY secret
+  // the browser stores). Identity AND role are always resolved live from
+  // this mapping, never from client-cached snapshots, so editing browser
+  // storage cannot escalate privileges or impersonate another profile.
+  sessions: defineTable({
+    token: v.string(),
+    userId: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  }).index("by_token", ["token"]),
 });

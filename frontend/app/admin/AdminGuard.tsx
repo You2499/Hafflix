@@ -8,36 +8,28 @@ import { AuthLoadingScreen } from "@/components/auth/AuthLoadingScreen";
 import { AdminNotFound } from "@/components/auth/AdminNotFound";
 
 /**
- * Browser-sensitive gate for /admin.
- * - Session lives in localStorage, so a new tab opened as admin unlocks
- *   automatically while viewer tabs stay on the designed 404.
- * - Allows first-run bootstrap when the user directory is still empty so the
- *   initial administrator can be provisioned; afterwards only live admin
- *   sessions may enter.
+ * Token-bound gate for /admin.
+ * Identity AND role resolve live from Convex (`users.me`) against the
+ * browser's bearer token — never from stored snapshots, usernames, or ids.
+ * Editing browser storage cannot impersonate an admin: a forged token
+ * resolves to `me: null` and lands on the designed 404.
+ * Allows first-run bootstrap when the user directory is still empty so the
+ * initial administrator can be provisioned; afterwards only live admin
+ * sessions may enter. Demotions/disables apply immediately in every tab.
  */
 export function AdminGuard({ children }: { children: React.ReactNode }) {
   const { session } = useAuth();
   const users = useQuery(api.users.list);
+  const me = useQuery(api.users.me, session ? { token: session.token } : "skip");
 
   // Convex still resolving — hold the logo-only loader, never flash the console.
-  if (users === undefined) {
+  if (users === undefined || (session && me === undefined)) {
     return <AuthLoadingScreen />;
   }
 
   const directoryEmpty = users.length === 0;
 
-  // Role is resolved against the live directory, never from the stored
-  // snapshot alone, so demotions/disables apply immediately in every tab.
-  const liveAdmin = session
-    ? users.find((u) => {
-        const idMatch = String(u._id) === String(session.userId);
-        const nameMatch =
-          u.username.toLowerCase() === session.username.toLowerCase();
-        return (idMatch || nameMatch) && u.active && u.role === "admin";
-      })
-    : undefined;
-
-  const isAdmin = Boolean(liveAdmin);
+  const isAdmin = me !== null && me !== undefined && me.active && me.role === "admin";
 
   // First-run bootstrap: no accounts exist yet, let the console open so the
   // initial admin can be created from /admin?tab=users.
