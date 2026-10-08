@@ -41,9 +41,7 @@ export const createTicket = mutation({
   handler: async (ctx, args) => {
     const user = await requireSessionUser(ctx, args.authToken);
 
-    const secret =
-      process.env.HAFFLIX_PLAYBACK_SECRET ||
-      process.env.CONVEX_SYNC_SECRET;
+    const secret = process.env.HAFFLIX_PLAYBACK_SECRET;
 
     if (!secret) {
       throw new Error("Playback signing secret is not configured.");
