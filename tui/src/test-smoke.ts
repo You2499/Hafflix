@@ -10,7 +10,7 @@ import {
   computeJobElapsedSeconds,
   formatJobElapsed,
 } from './data/metrics.js';
-import { detectPublicAccess } from './data/logs.js';
+import { detectServeAccess, LogWatcher } from './data/logs.js';
 import { checkBackendHealth } from './data/api.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -107,16 +107,27 @@ async function runSmokeTests() {
   assert.strictEqual(formatJobElapsed(completedJob), '2h 02m', 'Completed job must freeze at stage duration');
   console.log('  ✔ Formatters & Job Elapsed logic verified');
 
-  // 4. Public access detection
-  console.log('  Testing public link detection...');
-  const publicInfo = detectPublicAccess(LOG_DIR);
-  assert(publicInfo.localDevUrl.includes('3000'));
-  console.log(`  ✔ Public access: tunnel=${publicInfo.cloudflareStatus}, IPv6=${publicInfo.ipv6Address || 'none'}`);
+  // 4. Serve/funnel detection (tolerant: stack may be down during smoke)
+  console.log('  Testing funnel detection...');
+  const serveInfo = detectServeAccess();
+  assert(serveInfo.localDevUrl.includes('3000'));
+  console.log(`  ✔ Serve: funnel=${serveInfo.funnelStatus}, node=${serveInfo.nodeName || 'none'}`);
 
   // 5. Backend health check
   console.log('  Testing backend health check...');
   const health = await checkBackendHealth('http://127.0.0.1:8000');
   console.log(`  ✔ Backend healthz: ok=${health.ok}, latency=${health.latencyMs}ms`);
+
+  // 6. Full poll sequence must never throw: a throwing tailer aborts the
+  // whole tick before setData (this exact failure once blanked the board
+  // while every layer beneath it was healthy).
+  console.log('  Testing poll sequence integrity...');
+  const watcher = new LogWatcher();
+  const netEntries = watcher.tailNetworkLogs(LOG_DIR, 40);
+  assert(Array.isArray(netEntries), 'tailNetworkLogs must return an entries array');
+  const funnelEntries = watcher.tailFunnelLog(LOG_DIR, 30);
+  assert(Array.isArray(funnelEntries), 'tailFunnelLog must return an entries array');
+  console.log(`  ✔ Poll tails return arrays (net=${netEntries.length}, funnel=${funnelEntries.length})`);
 
   console.log('🎉 ALL SMOKE TESTS PASSED SUCCESSFULLY!');
 }

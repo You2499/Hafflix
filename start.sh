@@ -34,8 +34,12 @@ fi
 BACKEND_PYTHON="${BACKEND_PYTHON:-$BACKEND_DIR/.venv/bin/python}"
 NEXT_BIN="$FRONTEND_DIR/node_modules/.bin/next"
 LOG_DIR="$BACKEND_DIR/cinema/logs"
-CLOUDFLARED_BIN="${CLOUDFLARED_BIN:-cloudflared}"
-CLOUDFLARE_EDGE_IP_VERSION="${CLOUDFLARE_EDGE_IP_VERSION:-4}"
+TAILSCALE_BIN="${TAILSCALE_BIN:-tailscale}"
+# Public serving rides Tailscale Funnel (stable ts.net URL) instead of
+# Cloudflare quick tunnels (random hostname on every reconnect). Funnel is
+# supervised like any other service, except stop/shutdown NEVER kills it:
+# it lives 24/7 while the Mac is on. See cleanup() below.
+FUNNEL_PORT="${PUBLIC_FRONTEND_PORT:-3001}"
 
 fail() {
   printf 'start.sh: %s\n' "$1" >&2
@@ -95,31 +99,74 @@ start_public_frontend() {
   public_frontend_pid=$!
 }
 
-start_cloudflare_tunnel() {
-  command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1 || return 1
+# ---------------------------------------------------------------------------
+# Tailscale Funnel — stable public URL for the :3001 production frontend.
+# Idempotent: if something already serves the funnel URL, hands off.
+# Never blocks the boot: a missing/broken tailscale only costs the public
+# link, never the local stack. First-ever run may need one interactive
+# `tailscale funnel 3001` approval (browser); after that this is headless.
+# ---------------------------------------------------------------------------
 
-  # This host advertises IPv6 but cannot reach Cloudflare's edge on port
-  # 7844. The HTTP/2-over-IPv4 path is healthy, so pin that route.
-  "$CLOUDFLARED_BIN" tunnel \
-    --no-autoupdate \
-    --protocol http2 \
-    --edge-ip-version "$CLOUDFLARE_EDGE_IP_VERSION" \
-    --url "http://127.0.0.1:${PUBLIC_FRONTEND_PORT}" \
-    >>"$LOG_DIR/cloudflare.log" 2>&1 &
-  cloudflared_pid=$!
-  cloudflared_started_at=$(date +%s)
+funnel_base_url() {
+  # Stable address derived from our own MagicDNS name — independent of any
+  # daemon's serve-config visibility (which has lied before). Empty when
+  # tailscale is down/unauthenticated.
+  command -v "$TAILSCALE_BIN" >/dev/null 2>&1 || return 1
+  "$TAILSCALE_BIN" status --json 2>/dev/null | python3 -c \
+    'import json,sys
+try:
+    name = json.load(sys.stdin).get("Self", {}).get("DNSName", "")
+    name = name.rstrip(".")
+    print(f"https://{name}" if name else "")
+except Exception:
+    pass' 2>/dev/null
+}
+
+funnel_serving() {
+  # Truth-based: the URL itself must answer. Process-table and
+  # `funnel status` checks both proved unreliable (a live process can hold
+  # a dead listener and vice versa). Only used at boot + every 30s in the
+  # supervisor, never per-second.
+  local url
+  url=$(funnel_base_url)
+  [[ -n "$url" ]] && curl -fsS -o /dev/null --connect-timeout 3 --max-time 8 "$url/" 2>/dev/null
+}
+
+funnel_url() {
+  local url
+  url=$(funnel_base_url)
+  if [[ -n "$url" ]] && curl -fsS -o /dev/null --connect-timeout 3 --max-time 8 "$url/" 2>/dev/null; then
+    printf '%s' "$url"
+  fi
+  return 0
+}
+
+start_funnel() {
+  command -v "$TAILSCALE_BIN" >/dev/null 2>&1 || return 1
+  # Single owner: kill any stale funnel copies first (a previous boot, a
+  # manual terminal run, or our own failed spawns). The URL is stable so
+  # this costs one blip, never a rotation.
+  # shellcheck disable=SC2086
+  pkill -f "tailscale funnel" 2>/dev/null || true
+  sleep 1
+  # Attached (NOT --bg detached): stdout lands in funnel.log where the
+  # dashboard Serve tab tails it. stdin closed so a first-run approval
+  # prompt fails fast instead of wedging the boot; supervisor retries.
+  "$TAILSCALE_BIN" funnel --yes "$FUNNEL_PORT" \
+    >>"$LOG_DIR/funnel.log" 2>&1 < /dev/null &
+  funnel_pid=$!
+}
+
+# Timestamped funnel lifecycle line, in the daemon's own YYYY/MM/DD
+# HH:MM:SS shape so the dashboard Serve tab parses real event times.
+flog() {
+  printf '%s %s\n' "$(date '+%Y/%m/%d %H:%M:%S')" "$*" >>"$LOG_DIR/funnel.log"
 }
 
 public_frontend_healthy() {
   curl -fsS --connect-timeout 2 --max-time 5 \
     "http://${FRONTEND_HOST}:${PUBLIC_FRONTEND_PORT}/" \
     -o /dev/null
-}
-
-cloudflare_tunnel_healthy() {
-  local url
-  url=$(grep -oE 'https://[A-Za-z0-9-]+\.trycloudflare\.com' "$LOG_DIR/cloudflare.log" 2>/dev/null | tail -n 1 || true)
-  [[ -n "$url" ]] && curl -fsSIL --connect-timeout 5 --max-time 15 "$url/" -o /dev/null
 }
 
 WORKER_ENABLED=1
@@ -164,6 +211,31 @@ esac
 
 mkdir -p "$LOG_DIR"
 
+# ---------------------------------------------------------------------------
+# Log rotation — every log below is appended across boots and would grow
+# forever (backend access log alone passed 23k lines). On boot, rotate any
+# file over 10MB, keeping 3 generations. Fresh boot, bounded disk.
+# ---------------------------------------------------------------------------
+
+rotate_logs() {
+  for logfile in backend.log worker.log frontend.log public-frontend.log supervisor.log funnel.log; do
+    local path="$LOG_DIR/$logfile"
+    if [[ -f "$path" ]]; then
+      local size
+      size=$(stat -f %z "$path" 2>/dev/null || echo 0)
+      if [[ "$size" -gt 10485760 ]]; then
+        rm -f "$path.3"
+        [[ -f "$path.2" ]] && mv "$path.2" "$path.3"
+        [[ -f "$path.1" ]] && mv "$path.1" "$path.2"
+        mv "$path" "$path.1"
+        printf 'start.sh: rotated %s (%s bytes)\n' "$logfile" "$size" >&2
+      fi
+    fi
+  done
+}
+
+rotate_logs
+
 # Clear stale processes via stop.sh (TERM → wait → KILL escalation with
 # verification — plain TERM never sufficed: the worker traps it mid-stage
 # and orphaned ffmpeg encodes outlive everything). Aborts the boot if
@@ -174,7 +246,7 @@ backend_pid=''
 worker_pid=''
 frontend_pid=''
 public_frontend_pid=''
-cloudflared_pid=''
+funnel_pid=''
 monitor_pid=''
 
 cleanup() {
@@ -217,11 +289,13 @@ cleanup() {
   }
 
   stop_pids "services" \
-    "$cloudflared_pid" \
     "$public_frontend_pid" \
     "$frontend_pid" \
     "$worker_pid" \
     "$backend_pid"
+  # NOTE: funnel_pid is deliberately NOT stopped here. Funnel runs 24/7
+  # while the Mac is on (public link must survive stack restarts); a fresh
+  # boot hands off to it via ensure logic (funnel_serving check).
   # Tracked PIDs are unreliable for services that fork or get replaced:
   # Next's :3001 launcher hands the listener to a child (the $! parent may
   # already be gone) and the supervisor replaces dead tunnel connectors
@@ -247,19 +321,8 @@ cleanup() {
       kill -9 $sweep_pids 2>/dev/null || true
     fi
   done
-  # shellcheck disable=SC2086
-  sweep_pids=$(pgrep -f "cloudflared tunnel.*127.0.0.1:${PUBLIC_FRONTEND_PORT}" 2>/dev/null | grep -vx "$$" || true)
-  if [[ -n "${sweep_pids//[[:space:]]/}" ]]; then
-    # shellcheck disable=SC2086
-    kill -TERM $sweep_pids 2>/dev/null || true
-    sleep 1
-    # shellcheck disable=SC2086
-    sweep_pids=$(pgrep -f "cloudflared tunnel.*127.0.0.1:${PUBLIC_FRONTEND_PORT}" 2>/dev/null | grep -vx "$$" || true)
-    if [[ -n "${sweep_pids//[[:space:]]/}" ]]; then
-      # shellcheck disable=SC2086
-      kill -9 $sweep_pids 2>/dev/null || true
-    fi
-  fi
+  # Funnel is NEVER swept: it intentionally outlives the stack (24/7 rule).
+  # (The old cloudflared sweep lived here and died with quick tunnels.)
   # ffmpeg outlives dead parents and answers to no supervisor — reap any
   # encode working on our tree, same scope as stop.sh.
   # shellcheck disable=SC2009
@@ -562,25 +625,36 @@ if [[ "$public_frontend_ready" -eq 0 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Cloudflare Public Tunnel
+# Tailscale Funnel (public link) — best-effort, never fatal.
+# If something (a previous boot, the dashboard, a manual run) already
+# serves it, hand off. Otherwise attach one under supervision. A missing
+# tailscale binary or a first-run approval prompt only costs the public
+# link; the local stack boots regardless.
 # ---------------------------------------------------------------------------
 
-cf_url=""
-if command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1; then
-  printf 'start.sh: starting Cloudflare Tunnel for port %s...\n' "$PUBLIC_FRONTEND_PORT"
-  : >"$LOG_DIR/cloudflare.log"
-  start_cloudflare_tunnel
-
-  # Wait up to 5s for Cloudflare tunnel URL to appear in log
+funnel_url=""
+if ! command -v "$TAILSCALE_BIN" >/dev/null 2>&1; then
+  printf 'start.sh: tailscale not found — skipping public funnel (local stack only).\n' >&2
+elif funnel_serving; then
+  funnel_url=$(funnel_url)
+  printf 'start.sh: funnel already serving: %s\n' "${funnel_url:-unknown URL}"
+  flog "boot: handed off to already-serving funnel ${funnel_url:-unknown URL}"
+else
+  printf 'start.sh: starting Tailscale Funnel for port %s...\n' "$FUNNEL_PORT"
+  start_funnel
   for _ in {1..10}; do
-    if [[ -f "$LOG_DIR/cloudflare.log" ]]; then
-      cf_url=$(grep -oE 'https://[A-Za-z0-9-]+\.trycloudflare\.com' "$LOG_DIR/cloudflare.log" | tail -n 1 || true)
-      if [[ -n "$cf_url" ]]; then
-        break
-      fi
+    if funnel_serving; then
+      break
     fi
     sleep 0.5
   done
+  funnel_url=$(funnel_url)
+  if [[ -z "$funnel_url" ]]; then
+    printf 'start.sh: funnel not serving yet (first run may need one interactive approval) — continuing local-only.\n' >&2
+    flog "boot: funnel not serving after attach attempts (continuing local-only)"
+  else
+    flog "boot: attached funnel for :${FUNNEL_PORT} -> ${funnel_url}"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -601,8 +675,8 @@ printf '\033[1;37m   C I N E M A   S T U D I O   M A S T E R I N G   P L A T F O
 printf '\033[38;2;115;115;115m   ─────────────────────────────────────────────────────────────\033[0m\n'
 printf '   \033[38;2;56;189;248m◈ Cinema Local Player:\033[0m   http://%s:%s\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
 printf '   \033[38;2;51;209;122m🚀 Public Cinema PWA:\033[0m     http://%s:%s\n' "$FRONTEND_HOST" "$PUBLIC_FRONTEND_PORT"
-if [[ -n "$cf_url" ]]; then
-  printf '   \033[38;2;0;209;255m🌐 Cloudflare Edge Link:\033[0m  %s\n' "$cf_url"
+if [[ -n "$funnel_url" ]]; then
+  printf '   \033[38;2;0;209;255m🌐 Public Funnel Link:\033[0m      %s\n' "$funnel_url"
 fi
 printf '   \033[38;2;245;158;11m⚙ Studio Admin / Ingest:\033[0m http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
 printf '   \033[38;2;167;139;250m📡 REST API & OpenAPI:\033[0m   http://%s:%s/docs\n' "$BACKEND_HOST" "$BACKEND_PORT"
@@ -623,13 +697,12 @@ supervise_forever() {
   local mode="${1:-foreground}"
   local reported_dead=" "
   local public_restart_delay=1
-  local cloudflare_restart_delay=1
-  local cloudflare_health_next=0
+  local funnel_restart_delay=1
+  local funnel_next_check=0
 
-  # Rebuild hold: ./rebuild owns :3001 and the tunnel allocation while
-  # $LOG_DIR/.rebuild-hold exists. Restarting either mid-swap double-binds
-  # the port and rotates the public URL. Stale locks (>10 min, e.g. a
-  # kill -9 mid-rebuild) are ignored so supervision always resumes.
+  # Rebuild hold: ./rebuild owns :3001 while $LOG_DIR/.rebuild-hold exists.
+  # Restarting it mid-swap double-binds the port. Stale locks (>10 min,
+  # e.g. a kill -9 mid-rebuild) are ignored so supervision always resumes.
   rebuild_hold_active() {
     local hold="$LOG_DIR/.rebuild-hold"
     [[ -f "$hold" ]] || return 1
@@ -731,35 +804,26 @@ supervise_forever() {
 
     done
 
-    # A quick tunnel can remain alive while Cloudflare has invalidated its
-    # allocation. Probe the public URL occasionally and replace that stale
-    # connector; never restart the backend, worker, or frontend to do so.
-    # Under `set -e` a failed restart helper must not kill this loop: the
-    # binary can vanish mid-run (uninstall, PATH change) and the right
-    # response is to keep supervising, not to exit.
-    # Skipped entirely while a rebuild hold is active — the tunnel must not
-    # be replaced mid-swap or the public URL rotates under a live deploy.
-    if [[ -n "$cloudflared_pid" ]] && command -v "$CLOUDFLARED_BIN" >/dev/null 2>&1 && ! rebuild_hold_active; then
+    # Funnel supervision, checked at most every 30s (each check is a real
+    # HTTPS probe through the relay — far too heavy for the 1s loop).
+    # Unlike every other service, a dead funnel is revived but NEVER fatal
+    # and never touched on shutdown. The funnel URL is stable across
+    # reconnects, so replacement is invisible (this is the whole reason
+    # quick tunnels are gone).
+    # Skipped entirely while a rebuild hold is active.
+    if command -v "$TAILSCALE_BIN" >/dev/null 2>&1 && ! rebuild_hold_active; then
       now=$(date +%s)
-      if ! kill -0 "$cloudflared_pid" 2>/dev/null; then
-        printf 'start.sh: Cloudflare tunnel exited; restarting in %ss...\n' \
-          "$cloudflare_restart_delay" >&2
-        sleep "$cloudflare_restart_delay"
-        start_cloudflare_tunnel || true
-        cloudflare_restart_delay=$((cloudflare_restart_delay < 30 ? cloudflare_restart_delay * 2 : 30))
-        cloudflare_health_next=$((now + 30))
-      elif (( now >= cloudflared_started_at + 30 && now >= cloudflare_health_next )); then
-        cloudflare_health_next=$((now + 30))
-        if ! public_frontend_healthy; then
-          # Origin itself is down: the tunnel cannot be verified through it.
-          # The public_frontend branch above is already restarting :3001 —
-          # replacing the connector too would just churn two things at once.
-          :
-        elif cloudflare_tunnel_healthy; then
-          cloudflare_restart_delay=1
+      if (( now >= funnel_next_check )); then
+        funnel_next_check=$((now + 30))
+        if funnel_serving; then
+          funnel_restart_delay=1
         else
-          printf 'start.sh: Cloudflare tunnel is unhealthy; replacing connector...\n' >&2
-          kill -TERM "$cloudflared_pid" 2>/dev/null || true
+          printf 'start.sh: funnel not serving; re-attaching in %ss...\n' \
+            "$funnel_restart_delay" >&2
+          flog "supervisor: funnel probe failed, re-attaching (backoff ${funnel_restart_delay}s)"
+          sleep "$funnel_restart_delay"
+          start_funnel || true
+          funnel_restart_delay=$((funnel_restart_delay < 30 ? funnel_restart_delay * 2 : 30))
         fi
       fi
     fi
@@ -787,10 +851,12 @@ if [[ "$dashboard_enabled" -eq 1 ]]; then
   monitor_pid=$!
 
   dashboard_status=0
+  dashboard_started_at=$(date +%s)
   "$ROOT_DIR/dashboard.sh" \
     --db "$BACKEND_DIR/cinema/cinema.db" \
     --backend-url "http://${BACKEND_HOST}:${BACKEND_PORT}" \
     --log-dir "$LOG_DIR" || dashboard_status=$?
+  dashboard_lived_s=$(( $(date +%s) - dashboard_started_at ))
 
   if [[ "$dashboard_status" -eq 42 ]]; then
     kill "$monitor_pid" 2>/dev/null || true
@@ -802,7 +868,17 @@ if [[ "$dashboard_enabled" -eq 1 ]]; then
 
   if [[ "$dashboard_status" -eq 0 ]]; then
     trap - EXIT INT TERM
-    printf '\n\033[38;2;51;209;122m✔ Studio Dashboard detached.\033[0m Stack and supervisor still running:\n'
+    if [[ "$dashboard_lived_s" -lt 10 ]]; then
+      # An instant exit-0 is never a deliberate detach (nobody taps q in
+      # under 10s on purpose twice) — it's the dashboard dying silently
+      # (TTY/launch failure). Say so loudly instead of the happy detach
+      # message, and point at the direct-attach command that surfaces the
+      # real error. Stack and supervisor keep running regardless.
+      printf '\n\033[38;2;255;92;92m▲ Dashboard exited after %ss — too fast for a deliberate detach.\033[0m Likely a launch failure, NOT a quit.\n' "$dashboard_lived_s"
+      printf '  Run directly to see the real error: ./dashboard.sh\n'
+    else
+      printf '\n\033[38;2;51;209;122m✔ Studio Dashboard detached.\033[0m Stack and supervisor still running:\n'
+    fi
     printf '  ◈ Reattach TUI:   ./dashboard.sh\n'
     printf '  ■ Stop Stack:     ./stop.sh\n'
     printf '  ⚙ Studio Admin:   http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"

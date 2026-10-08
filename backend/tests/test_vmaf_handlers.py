@@ -34,6 +34,18 @@ def test_quality_search_uses_real_sample_encode_and_vmaf(monkeypatch, tmp_path: 
     source.write_bytes(b"source")
     handler._source = lambda _context: source  # type: ignore[method-assign]
 
+    # Reference-slice cutting shells to real ffmpeg; the fake source above
+    # is not decodable, so stub the slice cutter (writes non-empty stubs).
+    import subprocess as _stdlib_subprocess
+
+    def fake_slice_run(cmd, **kwargs):
+        target = Path(cmd[-1])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"ref")
+        return _stdlib_subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(_stdlib_subprocess, "run", fake_slice_run)
+
     scalar_calls = 0
 
     def fake_scalars(_query):
@@ -51,12 +63,13 @@ def test_quality_search_uses_real_sample_encode_and_vmaf(monkeypatch, tmp_path: 
         max_bitrate_bps=1_200_000,
     )
     monkeypatch.setattr(
-        "app.worker.vmaf_handlers.build_plan",
-        lambda _probe: EncodingPlan((spec,), (), False, False),
+        "app.worker.vmaf_handlers.build_verified_plan",
+        lambda _probe, **_: EncodingPlan((spec,), (), False, False),
     )
     monkeypatch.setattr(
         "app.worker.vmaf_handlers.QualitySearchPolicy",
         lambda **_kwargs: SimpleNamespace(
+            target_vmaf=92.0,
             minimum_bitrate_bps=300_000,
             maximum_bitrate_bps=1_200_000,
         ),
@@ -107,12 +120,14 @@ def test_quality_search_uses_real_sample_encode_and_vmaf(monkeypatch, tmp_path: 
     outputs = handler.quality_search(context)
 
     assert row.bitrate_bps == 900_000
-    assert len(sample_calls) == 1
-    assert sample_calls[0][1:] == (900_000, 8.0)
-    assert len(vmaf_calls) == 1
-    assert vmaf_calls[0][2:] == (1280, 720, 8.0)
+    # Five 4s reference slices (fractional-fallback offsets when no scenes
+    # exist): one sample encode + VMAF compare per slice.
+    assert len(sample_calls) == 5
+    assert all(call[1:] == (900_000, 4.0) for call in sample_calls)
+    assert len(vmaf_calls) == 5
+    assert all(call[2:] == (1280, 720, 4.0) for call in vmaf_calls)
     assert outputs == (
-        "QUALITY_SEARCH:h264:1280x720:900000:95.500:120",
+        "QUALITY_SEARCH:h264:1280x720:900000:95.500:600",
         "SCENE_RATES:rendition-1:[]",
     )
     assert not (tmp_path / "quality-search").exists()
@@ -161,8 +176,8 @@ def test_scene_rates_from_quality_search_are_applied_to_final_video(
         max_bitrate_bps=1_200_000,
     )
     monkeypatch.setattr(
-        "app.worker.vmaf_handlers.build_plan",
-        lambda _probe: EncodingPlan((plan_spec,), (), False, False),
+        "app.worker.vmaf_handlers.build_verified_plan",
+        lambda _probe, **_: EncodingPlan((plan_spec,), (), False, False),
     )
 
     captured: list[tuple[VideoRenditionSpec, tuple[SceneRateAllocation, ...]]] = []
@@ -253,8 +268,8 @@ def test_video_reencodes_rendition_with_wrong_transfer_tag(
         transfer="bt709", matrix="bt709", tonemap_sdr=True,
     )
     monkeypatch.setattr(
-        "app.worker.vmaf_handlers.build_plan",
-        lambda _probe: EncodingPlan((good_spec, bad_spec), (), False, False),
+        "app.worker.vmaf_handlers.build_verified_plan",
+        lambda _probe, **_: EncodingPlan((good_spec, bad_spec), (), False, False),
     )
 
     def fake_probe(path: Path):
@@ -285,3 +300,53 @@ def test_video_reencodes_rendition_with_wrong_transfer_tag(
     assert bad_row.ready is True
     assert sum("Skipping verified rendition" in msg for msg in logs) == 1
     assert sum("Re-encoding" in msg for msg in logs) == 1
+
+
+def test_sample_search_spec_routes_dv_rungs_to_compatibility_twin() -> None:
+    """Regression: DV quality-search samples are cut from SDR reference
+    slices, which can never carry per-frame RPU — x265 hard-fails on frame
+    0 (AV_FRAME_DATA_DOVI_METADATA). DV rungs must search their
+    compatibility twin instead; the converged bitrate still lands on the
+    DV rung and the real DV encode happens at VIDEO time from the source.
+    """
+    from app.worker.vmaf_handlers import sample_search_spec
+
+    dv8 = VideoRenditionSpec(
+        width=3840,
+        height=1602,
+        codec="hevc",
+        quality_target=92.0,
+        max_bitrate_bps=31_000_000,
+        color_primaries="bt2020",
+        transfer="smpte2084",
+        matrix="bt2020nc",
+        dolby_vision_profile=8,
+        dolby_vision_level=6,
+        dolby_vision_compatibility_id=1,
+        is_10bit=True,
+    )
+    twin = sample_search_spec(dv8)
+    assert twin.dolby_vision_profile is None
+    assert twin.dolby_vision_level is None
+    assert (twin.color_primaries, twin.transfer, twin.matrix) == ("bt2020", "smpte2084", "bt2020nc")
+    assert (twin.codec, twin.width, twin.height) == ("hevc", 3840, 1602)
+    assert twin.is_10bit is True
+
+    dv5 = VideoRenditionSpec(
+        width=1920,
+        height=1080,
+        codec="hevc",
+        quality_target=92.0,
+        max_bitrate_bps=5_000_000,
+        dolby_vision_profile=5,
+        dolby_vision_level=6,
+    )
+    sdr = sample_search_spec(dv5)
+    assert sdr.dolby_vision_profile is None
+    assert sdr.tonemap_sdr is True
+    assert (sdr.color_primaries, sdr.transfer, sdr.matrix) == ("bt709", "bt709", "bt709")
+
+    plain = VideoRenditionSpec(
+        width=1280, height=720, codec="h264", quality_target=92.0, max_bitrate_bps=2_000_000
+    )
+    assert sample_search_spec(plain) is plain

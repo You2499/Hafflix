@@ -76,6 +76,36 @@ def _subtitle_tracks(
     return res
 
 
+def _thumbnail_vtt_url(
+    asset_id: str,
+    version: AssetVersion | None,
+    thumbnail_set: ThumbnailSet | None,
+) -> str | None:
+    """Versioned thumbs.vtt URL (`?v=<mtime>`).
+
+    Sheets are immutable-year cached; without a version token a re-process
+    that rewrites the same filenames serves stale previews for up to a
+    year. One stat call per playback request.
+    """
+    if version is None or not isinstance(thumbnail_set, ThumbnailSet):
+        return None
+    url = f"/media/{asset_id}/thumbnails/thumbs.vtt"
+    roots = (
+        Path(version.published_path) if version.published_path else None,
+        Path(version.staging_path) if version.staging_path else None,
+    )
+    for root in roots:
+        if root is None:
+            continue
+        try:
+            candidate = root / "thumbnails" / "thumbs.vtt"
+            if candidate.is_file():
+                return f"{url}?v={int(candidate.stat().st_mtime)}"
+        except OSError:
+            continue
+    return url
+
+
 def _iframe_url(
     asset_id: str,
     version: AssetVersion | None,
@@ -201,11 +231,7 @@ def playback(asset_id: str) -> PlaybackSource:
                 ThumbnailSet.ready.is_(True),
             )
         )
-        thumbnail_vtt_url = (
-            f"/media/{asset.id}/thumbnails/thumbs.vtt"
-            if isinstance(thumbnail_set, ThumbnailSet)
-            else None
-        )
+        thumbnail_vtt_url = _thumbnail_vtt_url(asset.id, version, thumbnail_set)
         iframe_set = session.scalar(
             select(IFrameSet).where(
                 IFrameSet.asset_version_id == (version.id if version else ""),

@@ -8,6 +8,7 @@ import { getViewerId } from "@/core/playback/watchState";
 import { DialogShell } from "./primitives/DialogShell";
 import { EmptyStage } from "./EmptyStage";
 import { SkeletonImage } from "./primitives/SkeletonImage";
+import { useTreatmentSourceMap } from "@/hooks/useTreatmentSource";
 import type { LibraryAsset } from "@/types/v3";
 
 interface WatchlistModalProps {
@@ -29,6 +30,15 @@ export function WatchlistModal({
   const watchlist = useQuery(api.watchlist.list, { userId: viewerId });
   const removeMutation = useMutation(api.watchlist.remove);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  // Fresh versioned treatment-source URLs for items the READY-only
+  // library payload doesn't cover (processing titles) — otherwise an
+  // admin source swap stays stuck behind the optimizer cache.
+  const liveSources = useTreatmentSourceMap(
+    React.useMemo(
+      () => (watchlist ?? []).map((item) => item.assetId),
+      [watchlist],
+    ),
+  );
 
   const handleRemove = async (e: React.MouseEvent, assetId: string) => {
     e.stopPropagation();
@@ -134,6 +144,7 @@ export function WatchlistModal({
               // Original treatment-source poster (title baked in) first,
               // pipeline/TMDB poster only as fallback.
               const artSrc =
+                liveSources[item.assetId] ??
                 asset.titleTreatmentSourceUrl ??
                 (asset.id ? `/media/${asset.id}/title-treatment-source.webp` : asset.posterUrl);
 

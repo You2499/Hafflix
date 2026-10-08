@@ -627,7 +627,10 @@ class ProductionHandlers:
             )
             for row in rows
         )
-        choices = select_thumbnails(scenes, candidates)
+        # Gap-fill to 8s: one-per-scene picks leave 15-20s dead zones in
+        # long scenes where the seek preview goes stale. Midpoint fillers
+        # keep scrub previews live without a full fixed-grid extract.
+        choices = select_thumbnails(scenes, candidates, max_gap_seconds=8.0)
         output_dir = self._version_dir(context) / "thumbnails"
         safe_heartbeat = getattr(context, "heartbeat", None)
 

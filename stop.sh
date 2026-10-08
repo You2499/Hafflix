@@ -2,7 +2,9 @@
 # ==============================================================================
 # HAFFLIX CINEMA · STUDIO SHUTDOWN SEQUENCE
 # Gracefully terminates all services: supervisor, backend, frontends, worker,
-# video encoders, edge tunnels, and terminal command centers.
+# video encoders, and terminal command centers.
+# Tailscale + Funnel are deliberately NEVER touched: the public link runs
+# 24/7 while the Mac is on and must survive stack restarts.
 # Escalates to SIGKILL only after grace period, then verifies zero survivors.
 # ==============================================================================
 set -uo pipefail
@@ -124,8 +126,6 @@ kill_pids "Cinema Transcode Worker" $(collect_pids "app\.worker") || failed=1
 kill_pids "Studio TUI Dashboard" $(collect_pids "app\.tui|hafflix-tui|tui/dist/index\.js|dashboard\.sh") || failed=1
 kill_pids "Active Studio FFmpeg" $(repo_ffmpeg_pids) || failed=1
 kill_pids "Multiprocessing Helpers" $(repo_scoped_pids "multiprocessing\.(resource_tracker|spawn)") || failed=1
-kill_pids "Cloudflare Tunnel (:3000)" $(collect_pids "cloudflared tunnel.*127.0.0.1:3000") || failed=1
-kill_pids "Cloudflare Tunnel (:3001)" $(collect_pids "cloudflared tunnel.*127.0.0.1:3001") || failed=1
 
 printf '\n\033[38;2;115;115;115m   ─────────────────────────────────────────────────────────────\033[0m\n'
 if [[ "$touched" -eq 0 ]]; then

@@ -87,6 +87,12 @@ class DisplayUpdate(BaseModel):
 class CurrentResponse(BaseModel):
     url: str | None = None
     params: dict[str, object] | None = None
+    # Versioned source-poster URL (?v=mtime) when a stored source exists.
+    # The only on-demand fresh truth for PROCESSING titles, which never
+    # appear in the READY-only library payload: unversioned inline
+    # `/media/{id}/title-treatment-source.*` URLs get stuck in Next's
+    # server-side optimizer cache for up to an hour after a swap.
+    source_url: str | None = None
 
 
 def _tmp_root() -> Path:
@@ -445,6 +451,98 @@ def save_png(
     )
 
 
+@router.post("/{asset_id}/title-treatment/source", response_model=SaveResponse)
+def replace_source(
+    asset_id: str,
+    image: UploadFile = File(...),
+    set_as_poster: bool = Form(default=False),
+) -> SaveResponse:
+    """Swap the stored source poster without touching the saved overlay.
+
+    Admins often cut the title band from a clean, clutter-free poster that
+    is not the artwork they actually want displayed. This replaces the
+    persisted ``title-treatment-source.*`` (used for future re-edits, the
+    studio tint, and the Convex source URL) while leaving
+    ``title-treatment.png`` and its meta (band box, mode, display geometry)
+    exactly as they are.
+
+    With ``set_as_poster`` the same upload also becomes ``poster_custom``:
+    every poster-driven surface (Processing modal, Watchlist, History,
+    Published hero, Convex ``posterUrl``) renders ``posterUrl`` first, so a
+    source-only swap would otherwise stay invisible there.
+    """
+    with SessionLocal() as session:
+        asset = _asset_or_404(session, asset_id)
+        asset_id_val = asset.id
+
+    from PIL import Image as PilImage
+    from PIL import UnidentifiedImageError
+
+    try:
+        raw = image.file.read()
+    finally:
+        image.file.close()
+    if not raw or len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=422, detail="image must be non-empty and under 20 MB")
+    suffix = Path(image.filename or "").suffix.lower()
+    if suffix not in SOURCE_SUFFIXES:
+        # Fall back to content sniffing: some uploads arrive without a
+        # usable filename. Whatever PIL decodes, we store as PNG.
+        suffix = ".png"
+    try:
+        parsed = PilImage.open(io.BytesIO(raw))
+        parsed.load()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="image must be a valid PNG, JPEG, or WebP") from exc
+    width, height = parsed.size
+
+    asset_dir = Path(settings.library_root) / "assets" / asset_id_val
+    if not (asset_dir / TITLE_FILENAME).is_file() and _stored_source(asset_dir) is None:
+        raise HTTPException(
+            status_code=404,
+            detail="no title treatment saved for this title — upload a poster and cut one first",
+        )
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    for stale in asset_dir.glob(f"{TITLE_SOURCE_STEM}.*"):
+        if stale.name != f"{TITLE_SOURCE_STEM}{suffix}":
+            with suppress(OSError):
+                stale.unlink()
+    target = asset_dir / f"{TITLE_SOURCE_STEM}{suffix}"
+    try:
+        target.write_bytes(raw)
+        target.chmod(0o644)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="unable to store source poster") from exc
+    # NOTE: `Form(default=False)` is only resolved by FastAPI's request
+    # parsing — direct calls (tests, internal callers) see the truthy
+    # FormInfo marker, so only an explicit True opts in.
+    as_poster = set_as_poster is True
+    if as_poster:
+        from app.storage.filesystem import LibraryStorage
+
+        storage = LibraryStorage(settings.library_root)
+        dest = storage.replace_custom_poster(asset_id_val, suffix)
+        try:
+            dest.write_bytes(raw)
+            dest.chmod(0o644)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="unable to store poster") from exc
+        poster_url = media_file_url(asset_id, dest.name, dest)
+        with SessionLocal() as session:
+            asset_row = session.get(Asset, asset_id_val)
+            if asset_row is None:
+                raise HTTPException(status_code=404, detail="Asset not found")
+            asset_row.poster_url = poster_url
+            session.commit()
+    source_url = media_file_url(asset_id, target.name, target)
+    overlay_target = asset_dir / TITLE_FILENAME
+    if overlay_target.is_file():
+        _sync_treatment_to_convex_if_ready(
+            asset_id, media_file_url(asset_id, TITLE_FILENAME, overlay_target)
+        )
+    return SaveResponse(url=source_url, width=width, height=height)
+
+
 @router.post("/{asset_id}/title-treatment/edit-token", response_model=DetectResponse)
 def edit_token(asset_id: str) -> DetectResponse:
     """Re-open a saved treatment for editing.
@@ -495,8 +593,10 @@ def current(asset_id: str) -> CurrentResponse:
 
     asset_dir = Path(settings.library_root) / "assets" / asset_id_val
     target = asset_dir / TITLE_FILENAME
+    stored = _stored_source(asset_dir)
+    source_url = media_file_url(asset_id, stored.name, stored) if stored else None
     if not target.is_file():
-        return CurrentResponse(url=None, params=None)
+        return CurrentResponse(url=None, params=None, source_url=source_url)
     params: dict[str, object] | None = None
     meta_path = asset_dir / TITLE_META_FILENAME
     if meta_path.is_file():
@@ -505,7 +605,9 @@ def current(asset_id: str) -> CurrentResponse:
         except (OSError, ValueError):
             params = None
     return CurrentResponse(
-        url=media_file_url(asset_id, TITLE_FILENAME, target), params=params
+        url=media_file_url(asset_id, TITLE_FILENAME, target),
+        params=params,
+        source_url=source_url,
     )
 
 

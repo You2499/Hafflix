@@ -6,6 +6,7 @@ import { Clock, Play, Sparkles, X } from "lucide-react";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 import { etaLabel } from "@/lib/catalog-selectors";
 import { formatDuration } from "@/lib/formatters";
+import { useTreatmentSourceUrl } from "@/hooks/useTreatmentSource";
 import { DialogShell } from "../primitives/DialogShell";
 import { ActionButton } from "../primitives/ActionButton";
 import { SkeletonImage } from "../primitives/SkeletonImage";
@@ -62,6 +63,12 @@ export function ProcessingModal({
 }: ProcessingModalProps) {
   const router = useRouter();
 
+  // Fresh versioned treatment-source first (see below). Hooked before the
+  // early return so hook order stays stable across open/close.
+  const liveSourceUrl = useTreatmentSourceUrl(
+    isOpen ? (job?.assetId || finishedAsset?.id || null) : null,
+  );
+
   if (!isOpen || (!job && !finishedAsset)) return null;
 
   const currentJob: ProcessingJobCard = job ?? {
@@ -90,7 +97,12 @@ export function ProcessingModal({
   const eta = etaLabel(currentJob.etaSeconds, percent);
   const currentStep = isCompleted ? TOTAL_STAGES : stageMeta.step;
 
+  // Vertical treatment-source poster first (fresh versioned URL fetched
+  // on demand — the READY-only library payload never covers processing
+  // titles, and unversioned inline URLs stick in Next's optimizer cache
+  // for up to an hour after an admin swaps the source).
   const effectivePoster =
+    liveSourceUrl ??
     posterUrl ??
     (currentJob.assetId ? `/media/${currentJob.assetId}/title-treatment-source.webp` : null) ??
     finishedAsset?.titleTreatmentSourceUrl ??

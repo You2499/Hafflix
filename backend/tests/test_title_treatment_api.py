@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import io
 import numpy as np
 import pytest
 from fastapi import HTTPException
@@ -113,6 +114,86 @@ def test_edit_token_404_for_legacy_overlay_without_source(monkeypatch, tmp_path)
     with pytest.raises(HTTPException) as exc:
         treatment_api.edit_token("legacy-1")
     assert exc.value.status_code == 404
+
+
+class _FakeUpload:
+    def __init__(self, filename: str, payload: bytes) -> None:
+        self.filename = filename
+        self.file = io.BytesIO(payload)
+
+
+def test_replace_source_swaps_poster_without_touching_overlay(monkeypatch, tmp_path) -> None:
+    asset = SimpleNamespace(id="asset-1")
+    _install(monkeypatch, tmp_path, asset)
+    token = _make_token(tmp_path / "library")
+    treatment_api.save(
+        "asset-1",
+        treatment_api.TitleParams(
+            token=token, x=0.0, y=0.7, w=1.0, h=0.25, mode="flat", feather=1
+        ),
+    )
+    asset_dir = tmp_path / "library" / "assets" / "asset-1"
+    overlay_before = (asset_dir / "title-treatment.png").read_bytes()
+    meta_before = (asset_dir / "title-treatment.json").read_text(encoding="utf-8")
+
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 300), (10, 20, 30)).save(buf, format="JPEG")
+    response = treatment_api.replace_source(
+        "asset-1", _FakeUpload("wanted.jpg", buf.getvalue())
+    )
+
+    assert response.url.startswith("/media/asset-1/title-treatment-source.jpg")
+    assert (response.width, response.height) == (200, 300)
+    assert not (asset_dir / "title-treatment-source.png").exists()
+    assert (asset_dir / "title-treatment-source.jpg").is_file()
+    # Overlay + meta untouched.
+    assert (asset_dir / "title-treatment.png").read_bytes() == overlay_before
+    assert (asset_dir / "title-treatment.json").read_text(encoding="utf-8") == meta_before
+    # The swapped source feeds future re-edits.
+    edit = treatment_api.edit_token("asset-1")
+    assert (edit.width, edit.height) == (200, 300)
+
+
+def test_replace_source_set_as_poster_updates_poster_url(monkeypatch, tmp_path) -> None:
+    asset = SimpleNamespace(id="asset-1", poster_url=None)
+    _install(monkeypatch, tmp_path, asset)
+    token = _make_token(tmp_path / "library")
+    treatment_api.save(
+        "asset-1",
+        treatment_api.TitleParams(
+            token=token, x=0.0, y=0.7, w=1.0, h=0.25, mode="flat", feather=1
+        ),
+    )
+    asset_dir = tmp_path / "library" / "assets" / "asset-1"
+
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 300), (10, 20, 30)).save(buf, format="JPEG")
+
+    # Default: poster untouched.
+    treatment_api.replace_source("asset-1", _FakeUpload("wanted.jpg", buf.getvalue()))
+    assert asset.poster_url is None
+    assert not list(asset_dir.glob("poster_custom.*"))
+
+    # Opt-in: same upload becomes the display poster everywhere.
+    response = treatment_api.replace_source(
+        "asset-1", _FakeUpload("wanted.jpg", buf.getvalue()), set_as_poster=True
+    )
+    assert (asset_dir / "poster_custom.jpg").is_file()
+    assert asset.poster_url is not None
+    assert asset.poster_url.startswith("/media/asset-1/poster_custom.jpg")
+    assert response.url.startswith("/media/asset-1/title-treatment-source.jpg")
+
+
+def test_replace_source_rejects_non_image(monkeypatch, tmp_path) -> None:
+    asset = SimpleNamespace(id="asset-1")
+    _install(monkeypatch, tmp_path, asset)
+    asset_dir = tmp_path / "library" / "assets" / "asset-1"
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGBA", (100, 40), (255, 255, 255, 255)).save(asset_dir / "title-treatment.png")
+
+    with pytest.raises(HTTPException) as exc:
+        treatment_api.replace_source("asset-1", _FakeUpload("nope.txt", b"not an image"))
+    assert exc.value.status_code == 422
 
 
 def test_remove_cleans_overlay_meta_and_source(monkeypatch, tmp_path) -> None:

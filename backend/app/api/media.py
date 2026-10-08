@@ -35,11 +35,12 @@ _CACHE_TTL_SECONDS = 60.0
 IMAGE_EXTS = {".webp", ".jpg", ".jpeg", ".png"}
 
 # Session-scoped image caching.
-# - `private`: browsers may cache, Cloudflare (shared cache) never stores it.
-# - Browser caches are keyed by origin, so a fresh tunnel hostname always
-#   starts with an empty cache — nothing can leak across tunnel runs.
-# - Versioned URLs (`?v=<mtime>`) change whenever the file is overwritten,
-#   so they are safe to reuse for the lifetime of a tunnel (< 1 day).
+# - `private`: browsers may cache, shared/proxy caches never store it.
+#   (Public traffic arrives over the private Funnel, not a CDN, so
+#   browser-keyed caching is the only layer that matters.)
+# - Browser caches are keyed by origin; the funnel hostname is stable, so
+#   caches stay warm across sessions. Versioned URLs (`?v=<mtime>`) change
+#   whenever the file is overwritten, so they are safe to reuse long-term.
 # - Unversioned URLs revalidate every time, but a matching ETag returns a
 #   bodyless 304 instead of re-sending megabytes of artwork.
 _VERSIONED_IMAGE_CACHE = "private, max-age=86400, immutable"

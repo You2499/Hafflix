@@ -59,7 +59,7 @@ export interface JobLog {
 
 export interface NetworkLogEntry {
   timestamp: string;
-  source: 'HLS VIDEO' | 'HLS AUDIO' | 'HLS MANIFEST' | 'HLS THUMB' | 'SUBTITLE' | 'API' | 'HTTP' | 'CLOUDFLARE';
+  source: 'HLS VIDEO' | 'HLS AUDIO' | 'HLS MANIFEST' | 'HLS THUMB' | 'SUBTITLE' | 'API' | 'HTTP' | 'FUNNEL';
   level: 'INFO' | 'WARN' | 'ERROR' | 'SUCCESS';
   method?: string;
   path?: string;
@@ -69,13 +69,18 @@ export interface NetworkLogEntry {
   raw: string;
 }
 
-export interface PublicAccessInfo {
-  cloudflareUrl: string | null;
-  cloudflareLocation: string;
-  cloudflareProtocol: string;
-  cloudflareStatus: 'CONNECTED' | 'CONNECTING' | 'OFFLINE' | 'SEARCHING';
-  ipv6Url: string | null;
-  ipv6Address: string | null;
+export interface FunnelLogEntry {
+  timestamp: string;
+  message: string;
+  raw: string;
+}
+
+export interface ServeInfo {
+  funnelUrl: string | null;
+  funnelStatus: 'SERVING' | 'DOWN' | 'UNKNOWN';
+  tailnet: string | null;
+  nodeName: string | null;
+  nodeOnline: boolean;
   localDevUrl: string;
   adminUrl: string;
   backendDocsUrl: string;

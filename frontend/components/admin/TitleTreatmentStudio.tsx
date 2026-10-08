@@ -101,7 +101,7 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [currentUrl, setCurrentUrl] = useState<string | null>(null);
   const [savedParams, setSavedParams] = useState<SavedTreatmentParams | null>(null);
-  const [busy, setBusy] = useState<"detect" | "preview" | "save" | "edit" | "apply" | "refine" | null>(null);
+  const [busy, setBusy] = useState<"detect" | "preview" | "save" | "edit" | "apply" | "refine" | "source" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applyOk, setApplyOk] = useState(false);
   const previewTimer = useRef<number | null>(null);
@@ -372,6 +372,49 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
   useEffect(() => {
     if (placementDirty) setApplyOk(false);
   }, [placementDirty]);
+
+  // ---- replace stored source poster ------------------------------------
+  // The band was cut from a clean poster that isn't the artwork we want.
+  // Swap the persisted title-treatment-source.* without touching the saved
+  // overlay or its params; future re-edits open from the new poster.
+  // "Also use as title poster" (default OFF — the vertical is for
+  // extraction/display surfaces, not the ingest cover photo): additionally
+  // promotes the upload to poster_custom, which is what surfaces outside
+  // the vertical-poster set actually render.
+  const sourceInputRef = useRef<HTMLInputElement | null>(null);
+  const [replaceAsPoster, setReplaceAsPoster] = useState(false);
+  const handleReplaceSource = useCallback(
+    async (file: File | null) => {
+      if (!file) return;
+      setBusy("source");
+      setError(null);
+      try {
+        const form = new FormData();
+        form.append("image", file);
+        if (replaceAsPoster) form.append("set_as_poster", "true");
+        const res = await fetch(`/api/v3/assets/${assetId}/title-treatment/source`, {
+          method: "POST",
+          body: form,
+        });
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const body = (await res.json()) as { detail?: unknown };
+            if (typeof body.detail === "string") detail = body.detail;
+          } catch {
+            // fall through with status text
+          }
+          throw new Error(`Replace source failed: ${detail}`);
+        }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Replace source failed");
+      } finally {
+        setBusy(null);
+        if (sourceInputRef.current) sourceInputRef.current.value = "";
+      }
+    },
+    [assetId, replaceAsPoster],
+  );
 
   const handleRemove = useCallback(async () => {
     try {
@@ -990,6 +1033,36 @@ export function TitleTreatmentStudio({ assetId, assetTitle, posterUrl, onSaved }
                 >
                   {busy === "edit" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Pencil className="h-3.5 w-3.5" />}
                   Edit values
+                </button>
+                <input
+                  ref={sourceInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => void handleReplaceSource(e.target.files?.[0] ?? null)}
+                  className="hidden"
+                />
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-text-secondary">
+                  <input
+                    type="checkbox"
+                    checked={replaceAsPoster}
+                    onChange={(e) => setReplaceAsPoster(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-white"
+                  />
+                  Also use as title poster (Processing modal, Watchlist, History)
+                </label>
+                <button
+                  type="button"
+                  disabled={busy === "source"}
+                  onClick={() => sourceInputRef.current?.click()}
+                  title="Swap the stored source poster (for future re-edits) without changing the saved overlay"
+                  className="flex h-9 items-center gap-1.5 rounded-[8px] border border-architectural-subtle px-3.5 text-xs font-semibold text-white transition-colors duration-150 ease-out hover:border-[#333333] disabled:opacity-50"
+                >
+                  {busy === "source" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Layers className="h-3.5 w-3.5" />
+                  )}
+                  Replace source
                 </button>
                 <button
                   type="button"

@@ -1,6 +1,6 @@
 """Hafflix Ops — Redesigned Fullscreen Terminal Command Center.
 
-Dual-pane live streaming console (Transcode logs + Cloudflare/HLS network logs),
+Dual-pane live streaming console (Transcode logs + Funnel/HLS network logs),
 prominent public access link banner, active transcode telemetry card,
 and interactive controls.
 """
@@ -69,7 +69,7 @@ LEVEL_STYLE = {
 }
 
 SOURCE_STYLE = {
-    "CLOUDFLARE": "bold #00D1FF",
+    "FUNNEL": "bold #00D1FF",
     "HLS VIDEO": "bold #33D17A",
     "HLS AUDIO": "bold #A78BFA",
     "HLS MANIFEST": "bold #F59E0B",
@@ -248,10 +248,8 @@ class HafflixTop(App):
         self.use_videotoolbox = platform.system() == "Darwin"
         self.eta_samples: list[tuple[float, float]] = []
         self.public_info: dict = {
-            "cloudflare_url": None,
-            "cloudflare_location": "BOM",
-            "cloudflare_protocol": "QUIC",
-            "cloudflare_status": "SEARCHING",
+            "funnel_url": None,
+            "funnel_status": "UNKNOWN",
             "ipv6_url": None,
             "ipv6_address": None,
         }
@@ -285,7 +283,7 @@ class HafflixTop(App):
                 yield RichLog(id="worker-logs", highlight=False, markup=False, max_lines=2500)
             with Vertical(id="network-pane"):
                 yield Static(
-                    "🌐 NETWORK, CLOUDFLARE & HLS TRAFFIC  [Live Stream]",
+                    "🌐 NETWORK, FUNNEL & HLS TRAFFIC  [Live Stream]",
                     id="network-title",
                     classes="log-title-bar",
                 )
@@ -318,9 +316,9 @@ class HafflixTop(App):
             b_log = self.log_dir / "backend.log"
             if b_log.is_file():
                 self.file_offsets["backend.log"] = max(0, b_log.stat().st_size - 15000)
-            cf_log = self.log_dir / "cloudflare.log"
-            if cf_log.is_file():
-                self.file_offsets["cloudflare.log"] = max(0, cf_log.stat().st_size - 10000)
+            funnel_log = self.log_dir / "funnel.log"
+            if funnel_log.is_file():
+                self.file_offsets["funnel.log"] = max(0, funnel_log.stat().st_size - 10000)
 
         self.set_interval(self.poll_seconds, self.refresh_data)
         self.refresh_data()
@@ -352,7 +350,7 @@ class HafflixTop(App):
             self.hide_confirm()
 
     def action_copy_link(self) -> None:
-        url = self.public_info.get("cloudflare_url")
+        url = self.public_info.get("funnel_url")
         if url:
             try:
                 proc = subprocess.Popen(["pbcopy"], stdin=subprocess.PIPE)
@@ -361,7 +359,7 @@ class HafflixTop(App):
             except Exception:
                 self.notify(f"Link: {url}", title="Public URL", severity="information")
         else:
-            self.notify("No active Cloudflare link found yet", severity="warning")
+            self.notify("Funnel link not serving yet", severity="warning")
 
     def action_toggle_pause(self) -> None:
         self.logs_paused = not self.logs_paused
@@ -374,11 +372,11 @@ class HafflixTop(App):
         n_title = self.query_one("#network-title", Static)
         if self.logs_paused:
             w_title.update("⚙ ENCODING PIPELINE (FFmpeg / Worker)  [PAUSED — press 'p' to resume]")
-            n_title.update("🌐 NETWORK, CLOUDFLARE & HLS TRAFFIC  [PAUSED — press 'p' to resume]")
+            n_title.update("🌐 NETWORK, FUNNEL & HLS TRAFFIC  [PAUSED — press 'p' to resume]")
             self.notify("Logs paused — press 'p' to resume or 'g' for latest")
         else:
             w_title.update("⚙ ENCODING PIPELINE (FFmpeg / Worker)  [Live]")
-            n_title.update("🌐 NETWORK, CLOUDFLARE & HLS TRAFFIC  [Live Stream]")
+            n_title.update("🌐 NETWORK, FUNNEL & HLS TRAFFIC  [Live Stream]")
             self.notify("Logs live")
 
     def action_jump_latest(self) -> None:
@@ -498,34 +496,29 @@ class HafflixTop(App):
         line1.append("   ")
         line1.append(f"{titles} titles", style="#A8A8A8")
         line1.append("   ")
-        cf_status = self.public_info.get("cloudflare_status", "OFFLINE")
-        cf_color = "#33D17A" if cf_status == "CONNECTED" else "#F59E0B" if cf_status == "CONNECTING" else "#888888"
-        line1.append(f"● TUNNEL {cf_status}", style=f"bold {cf_color}")
+        cf_status = self.public_info.get("funnel_status", "UNKNOWN")
+        cf_color = "#33D17A" if cf_status == "SERVING" else "#F59E0B" if cf_status == "CHECKING" else "#888888"
+        line1.append(f"● FUNNEL {cf_status}", style=f"bold {cf_color}")
         line1.append("   ")
         line1.append(clock, style="#666666")
 
-        # Line 2: Prominent Cloudflare Link Banner
+        # Line 2: Prominent Funnel Link Banner
         line2 = Text()
-        cf_url = self.public_info.get("cloudflare_url")
+        cf_url = self.public_info.get("funnel_url")
         if cf_url:
-            line2.append("🌐 PUBLIC CLOUDFLARE LINK: ", style="bold #A8A8A8")
+            line2.append("🌐 PUBLIC FUNNEL LINK: ", style="bold #A8A8A8")
             line2.append(f" {cf_url} ", style="bold #00D1FF on #002233")
             line2.append("  [Press 'c' to copy]", style="bold #F59E0B")
         else:
-            line2.append("🌐 PUBLIC CLOUDFLARE LINK: ", style="bold #A8A8A8")
-            line2.append("Starting tunnel / awaiting connection...", style="#888888")
+            line2.append("🌐 PUBLIC FUNNEL LINK: ", style="bold #A8A8A8")
+            line2.append("Funnel down — start.sh attaches it on boot.", style="#888888")
 
-        # Line 3: Direct IPv6 & Ports
+        # Line 3: Tailnet & Ports
         line3 = Text()
-        ipv6_url = self.public_info.get("ipv6_url")
-        if ipv6_url:
-            line3.append("🔗 DIRECT IPv6: ", style="bold #A8A8A8")
-            line3.append(ipv6_url, style="#33D17A")
+        tailnet = self.public_info.get("tailnet")
+        if tailnet:
+            line3.append(f"TAILNET: {tailnet}", style="#00D1FF")
             line3.append("  ·  ", style="#444444")
-        edge_loc = self.public_info.get("cloudflare_location", "BOM")
-        edge_proto = self.public_info.get("cloudflare_protocol", "QUIC")
-        line3.append(f"EDGE: {edge_loc} ({edge_proto})", style="#00D1FF")
-        line3.append("  ·  ", style="#444444")
         line3.append("PORTS: Dev :3000 | Prod :3001 | API :8000 | Admin :3000/admin", style="#777777")
 
         self.query_one("#topbar", Static).update(Text.assemble(line1, "\n", line2, "\n", line3))
@@ -841,7 +834,7 @@ class HafflixTop(App):
         return line
 
     def render_network_logs(self, snap: dict) -> None:
-        """Render live streaming logs: Cloudflare tunnel, HLS video requests, and playback telemetry."""
+        """Render live streaming logs: funnel daemon, HLS requests, and playback telemetry."""
         n_log_widget = self.query_one("#network-logs", RichLog)
         net_entries: list[dict] = snap.get("network_logs", [])
         telemetry: list[dict] = snap.get("telemetry", [])
@@ -881,7 +874,7 @@ class HafflixTop(App):
                 src_style = SOURCE_STYLE.get(source, "#888888")
                 line.append(f"[{source:12}] ", style=src_style)
 
-                if "raw" in entry and entry.get("source") == "CLOUDFLARE":
+                if "raw" in entry and entry.get("source") == "FUNNEL":
                     line.append(entry.get("message", ""), style="white")
                 else:
                     status = entry.get("status", 200)

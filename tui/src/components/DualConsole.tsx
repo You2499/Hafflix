@@ -11,6 +11,9 @@ interface DualConsoleProps {
   isPaused: boolean;
   activePane: 'worker' | 'network';
   maxLines?: number;
+  // Full-width single pane (tab 3 = worker only, tab 4 = network only).
+  // Without it, wide terminals split worker|network side by side.
+  only?: 'worker' | 'network';
 }
 
 export const DualConsole: React.FC<DualConsoleProps> = ({
@@ -21,9 +24,10 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
   isPaused,
   activePane,
   maxLines = 8,
+  only,
 }) => {
-  const isSplit = columns >= 110;
-  const paneWidth = isSplit ? Math.floor((columns - 4) / 2) : columns - 2;
+  const isSplit = !only && columns >= 110;
+  const paneWidth = only ? columns : isSplit ? Math.floor((columns - 4) / 2) : columns - 2;
 
   // Use the explicit maxLines budget, clamped safely
   const visibleLineCount = Math.max(3, maxLines);
@@ -31,7 +35,7 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
   const visibleWorker = (workerLogs || []).slice(-visibleLineCount);
   const visibleNetwork = (networkLogs || []).slice(-visibleLineCount);
 
-  const formatWorkerLine = (log: JobLog, width: number) => {
+  const formatWorkerLine = (log: JobLog, width: number, fallbackIdx: number) => {
     const time = (log?.created_at || '').split(' ')[1]?.slice(0, 8) || '--:--:--';
     let levelColor = '#888888';
     if (log?.level === 'ERROR') levelColor = 'redBright';
@@ -39,16 +43,26 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
     else if (log?.level === 'SUCCESS') levelColor = 'greenBright';
     else if (log?.level === 'INFO') levelColor = 'white';
 
-    const stageTag = `[${log?.stage || 'PIPE'}]`.padEnd(9);
-    const prefixLen = 9 + 10;
+    const stageTag = `[${log?.stage || 'PIPE'}]`;
+    // Stage names run long ([QUALITY_SEARCH] is 16 chars) — padEnd never
+    // truncates, so the old 9-wide assumption overflowed every worker row
+    // into 2-3 wrapped lines and blew the height budget (TopBar scrolled
+    // clean off). Fixed 13-wide field: truncate the name, never the row.
+    const stageField = stageTag.length > 13
+      ? `${stageTag.slice(0, 12)}…`
+      : stageTag.padEnd(13);
+    const prefixLen = 9 + 13;
     const avail = Math.max(10, width - prefixLen - 3);
     const rawMsg = log?.message || '';
     const msg = rawMsg.length > avail ? `${rawMsg.slice(0, avail - 1)}…` : rawMsg;
+    // Stable key: shifting slice windows + random fallbacks remount every
+    // row on each tick (full-pane flicker). Content-anchored instead.
+    const rowKey = log?.id ?? `noidx-${fallbackIdx}-${time}-${stageTag.trim()}`;
 
     return (
-      <Box key={log?.id ?? Math.random()} width={width} flexDirection="row" flexWrap="nowrap">
+      <Box key={rowKey} width={width} flexDirection="row" flexWrap="nowrap">
         <Text color="#555555">{time} </Text>
-        <Text color="cyan">{stageTag} </Text>
+        <Text color="cyan">{stageField} </Text>
         <Text color={levelColor as any}>{msg}</Text>
       </Box>
     );
@@ -57,7 +71,7 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
   const formatNetworkLine = (entry: NetworkLogEntry, idx: number, width: number) => {
     let sourceColor = '#888888';
     const source = entry?.source || 'HTTP';
-    if (source === 'CLOUDFLARE') sourceColor = 'cyanBright';
+    if (source === 'FUNNEL') sourceColor = 'cyanBright';
     else if (source === 'HLS VIDEO') sourceColor = 'greenBright';
     else if (source === 'HLS AUDIO') sourceColor = 'magentaBright';
     else if (source === 'HLS MANIFEST') sourceColor = 'yellowBright';
@@ -75,9 +89,13 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
         ? `${entry.status || 200} ${entry.method} ${entry.path} (${entry.ip || ''})`
         : entry?.raw || '');
     const msg = rawMsg.length > avail ? `${rawMsg.slice(0, avail - 1)}…` : rawMsg;
+    // Content-anchored key: the visible window is slice(-N), so positional
+    // indices shift on every append and repaint the whole pane. Key on the
+    // entry payload instead so React appends one row per tick.
+    const rowKey = `${time}|${source}|${entry?.method || ''}|${entry?.path || entry?.message || entry?.raw || ''}|${entry?.status || ''}|${idx}`;
 
     return (
-      <Box key={idx} width={width} flexDirection="row" flexWrap="nowrap">
+      <Box key={rowKey} width={width} flexDirection="row" flexWrap="nowrap">
         <Text color="#555555">{time} </Text>
         <Text color={sourceColor as any}>{tag} </Text>
         <Text color="white">{msg}</Text>
@@ -93,7 +111,7 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
       flexWrap="nowrap"
     >
       {/* Pane 1: Worker Telemetry */}
-      {(isSplit || activePane === 'worker') && (
+      {(!only || only === 'worker') && (isSplit || only || activePane === 'worker') && (
         <Box
           flexDirection="column"
           borderStyle="round"
@@ -119,14 +137,14 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
             {visibleWorker.length === 0 ? (
               <Text color="#555555">No logs captured yet from active pipeline stage.</Text>
             ) : (
-              visibleWorker.map((l) => formatWorkerLine(l, paneWidth - 2))
+              visibleWorker.map((l, i) => formatWorkerLine(l, paneWidth - 2, i))
             )}
           </Box>
         </Box>
       )}
 
-      {/* Pane 2: Network & Edge Stream */}
-      {(isSplit || activePane === 'network') && (
+      {/* Pane 2: Network & Access Stream */}
+      {(!only || only === 'network') && (isSplit || only || activePane === 'network') && (
         <Box
           flexDirection="column"
           borderStyle="round"
@@ -139,18 +157,18 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
             <Box gap={1} alignItems="center" flexDirection="row">
               <Radio />
               <Text color="white" bold>
-                CLOUDFLARE EDGE & ACCESS LOGS
+                NETWORK & ACCESS LOGS
               </Text>
             </Box>
             <Text color={isPaused ? 'yellowBright' : 'cyanBright'}>
-              {isPaused ? '⏸ PAUSED' : '● TUNNEL ACTIVE'}
+              {isPaused ? '⏸ PAUSED' : '● LIVE'}
             </Text>
           </Box>
 
           {/* Log Lines */}
           <Box flexDirection="column" marginTop={0}>
             {visibleNetwork.length === 0 ? (
-              <Text color="#555555">Listening on Cloudflare quick tunnel & HLS stream...</Text>
+              <Text color="#555555">Listening for HLS & access traffic…</Text>
             ) : (
               visibleNetwork.map((e, idx) => formatNetworkLine(e, idx, paneWidth - 2))
             )}

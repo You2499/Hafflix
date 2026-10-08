@@ -54,11 +54,31 @@ export function openInBrowser(url: string): boolean {
   }
 }
 
+let cachedWorker: { at: number; up: boolean } | null = null;
+const WORKER_TTL_MS = 5000;
+
+export function restartFunnel(): boolean {
+  // SIGTERM the funnel daemon; start.sh's supervisor re-attaches within
+  // seconds (or the next boot does). Never touches tailscaled itself.
+  try {
+    execSync('pkill -f "tailscale funnel" 2>/dev/null || true');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function checkWorkerRunning(): boolean {
+  // A process spawn every 1.5s tick jitters the render loop; worker
+  // presence never flips faster than seconds.
+  const now = Date.now();
+  if (cachedWorker && now - cachedWorker.at < WORKER_TTL_MS) return cachedWorker.up;
   try {
     const stdout = execSync('pgrep -f "app\\.worker\\.cli" 2>/dev/null || true').toString().trim();
-    return stdout.length > 0;
+    cachedWorker = { at: now, up: stdout.length > 0 };
+    return cachedWorker.up;
   } catch {
+    cachedWorker = { at: now, up: false };
     return false;
   }
 }

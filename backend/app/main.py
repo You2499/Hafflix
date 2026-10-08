@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -23,10 +24,30 @@ from app.db import SessionLocal, initialize_database
 from app.worker.reconciliation import reconcile_publication_intents, reconcile_startup
 
 
+class _DropHealthzFilter(logging.Filter):
+    """Keep uvicorn access logs useful: the TUI polls /healthz every ~1.5s
+    and the network pane parses backend.log for HLS/API traffic, so health
+    checks are pure noise while every media request must stay logged."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            return "/healthz" not in record.getMessage()
+        except Exception:
+            return True
+
+
+def silence_healthz_access_log() -> None:
+    for logger_name in ("uvicorn.access",):
+        logger = logging.getLogger(logger_name)
+        if not any(isinstance(f, _DropHealthzFilter) for f in logger.filters):
+            logger.addFilter(_DropHealthzFilter())
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app.worker.broker import log_broker
 
+    silence_healthz_access_log()
     log_broker.reset_shutdown()
     with SessionLocal() as session:
         reconcile_startup(session)

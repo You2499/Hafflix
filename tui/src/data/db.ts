@@ -1,12 +1,39 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { ProcessingJob, JobStage, VideoRendition, JobLog } from './types.js';
 
 let cachedDb: DatabaseSync | null = null;
 let cachedDbPath = '';
+let lastDbError: string | null = null;
+
+/** A literal ~/... (quoted CLI arg, env var, or direct caller) never
+ * expands in Node — resolve it here at the point of use so no caller can
+ * silently open a nonexistent database and render an empty universe. */
+export function resolveDbPath(dbPath: string): string {
+  if (dbPath === '~') return os.homedir();
+  if (dbPath.startsWith('~/')) return path.join(os.homedir(), dbPath.slice(2));
+  return dbPath;
+}
+
+export function clearDbError(): void {
+  lastDbError = null;
+}
+
+export function getLastDbError(): string | null {
+  return lastDbError;
+}
+
+function noteDbError(context: string, err: unknown): void {
+  const detail = err instanceof Error ? err.message : String(err);
+  lastDbError = `${context}: ${detail.slice(0, 160)}`;
+}
 
 export function getDb(dbPath: string): DatabaseSync | null {
+  dbPath = resolveDbPath(dbPath);
   if (!fs.existsSync(dbPath)) {
+    lastDbError = `database file missing: ${dbPath}`;
     return null;
   }
   if (cachedDb && cachedDbPath === dbPath) {
@@ -16,7 +43,8 @@ export function getDb(dbPath: string): DatabaseSync | null {
     cachedDb = new DatabaseSync(dbPath, { readOnly: true });
     cachedDbPath = dbPath;
     return cachedDb;
-  } catch {
+  } catch (err) {
+    noteDbError('open', err);
     return null;
   }
 }
@@ -43,7 +71,8 @@ export function fetchJobs(dbPath: string): ProcessingJob[] {
       ORDER BY j.updated_at DESC
     `).all() as unknown as ProcessingJob[];
     return rows;
-  } catch {
+  } catch (err) {
+    noteDbError('query', err);
     return [];
   }
 }
@@ -66,7 +95,8 @@ export function fetchJobStages(dbPath: string, jobId: string): JobStage[] {
       ORDER BY rowid ASC
     `).all(jobId) as unknown as JobStage[];
     return rows;
-  } catch {
+  } catch (err) {
+    noteDbError('query', err);
     return [];
   }
 }
@@ -85,7 +115,8 @@ export function fetchRenditions(dbPath: string, assetVersionId: string | null): 
       ORDER BY codec, height, width
     `).all(assetVersionId) as unknown as VideoRendition[];
     return rows;
-  } catch {
+  } catch (err) {
+    noteDbError('query', err);
     return [];
   }
 }
@@ -102,7 +133,8 @@ export function fetchRecentLogs(dbPath: string, jobId: string, limit = 150): Job
       LIMIT ?
     `).all(jobId, limit) as unknown as JobLog[];
     return rows.reverse();
-  } catch {
+  } catch (err) {
+    noteDbError('query', err);
     return [];
   }
 }
@@ -131,14 +163,16 @@ export function fetchCounts(dbPath: string) {
       else if (r.status === 'FAILED') result.failedJobs = Number(r.count);
       else if (r.status === 'QUEUED') result.queuedJobs = Number(r.count);
     }
-  } catch {
+  } catch (err) {
+    noteDbError('query', err);
     // fallback
   }
 
   try {
     const row = db.prepare(`SELECT COUNT(*) AS count FROM assets`).get() as unknown as { count: number };
     if (row) result.totalTitles = Number(row.count);
-  } catch {
+  } catch (err) {
+    noteDbError('query', err);
     // fallback
   }
 
@@ -150,7 +184,8 @@ export function fetchAssets(dbPath: string): { id: string; title: string }[] {
   if (!db) return [];
   try {
     return db.prepare(`SELECT id, title FROM assets ORDER BY title ASC`).all() as unknown as { id: string; title: string }[];
-  } catch {
+  } catch (err) {
+    noteDbError('query', err);
     return [];
   }
 }

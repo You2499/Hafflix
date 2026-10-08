@@ -10,7 +10,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ columns }) => {
   const commands = [
     { key: 'q', desc: 'Detach from command center (stack keeps running)' },
     { key: 's', desc: 'Stop all services cleanly (prompts for confirmation)' },
-    { key: 'c', desc: 'Copy live public Cloudflare URL to clipboard' },
+    { key: 'c', desc: 'Copy live public funnel URL to clipboard' },
     { key: 'o', desc: 'Open Admin and Player web app in browser' },
     { key: 'p', desc: 'Toggle pause / resume on live streaming logs' },
     { key: 'r', desc: 'Retry selected failed transcode job via REST API' },

@@ -11,7 +11,6 @@ class ThumbnailCandidate:
     time_seconds: float
     sharpness: float
     exposure: float
-    face_score: float = 0.0
 
     def __post_init__(self) -> None:
         if self.time_seconds < 0:
@@ -20,13 +19,11 @@ class ThumbnailCandidate:
             raise ValueError("sharpness must be between 0 and 1")
         if not 0.0 <= self.exposure <= 1.0:
             raise ValueError("exposure must be between 0 and 1")
-        if not 0.0 <= self.face_score <= 1.0:
-            raise ValueError("face_score must be between 0 and 1")
 
     @property
     def quality_score(self) -> float:
         exposure_score = 1.0 - min(abs(self.exposure - 0.5) * 2.0, 1.0)
-        return 0.60 * self.sharpness + 0.25 * exposure_score + 0.15 * self.face_score
+        return 0.75 * self.sharpness + 0.25 * exposure_score
 
 
 @dataclass(frozen=True)
@@ -39,9 +36,20 @@ def select_thumbnails(
     scenes: tuple[SceneComplexity, ...],
     candidates: tuple[ThumbnailCandidate, ...],
     minimum_spacing_seconds: float = 2.0,
+    max_gap_seconds: float | None = None,
 ) -> tuple[ThumbnailChoice, ...]:
+    """One best thumb per scene, then optional gap-fill.
+
+    Per-scene picks alone leave 15-20s dead zones inside long scenes where
+    the seek preview goes stale (Invite: 360 cues / 6427s ≈ 18s avg). When
+    ``max_gap_seconds`` is set, bisect any wider gap with synthetic
+    midpoints (score 0.0) so scrub previews stay live. ``None`` (default)
+    preserves the legacy per-scene-only behavior.
+    """
     if minimum_spacing_seconds < 0:
         raise ValueError("minimum_spacing_seconds must be non-negative")
+    if max_gap_seconds is not None and max_gap_seconds <= 0:
+        raise ValueError("max_gap_seconds must be positive")
 
     by_scene: dict[int, list[ThumbnailCandidate]] = {}
     for candidate in candidates:
@@ -72,7 +80,50 @@ def select_thumbnails(
                 break
 
     selected.sort(key=lambda item: item.time_seconds)
+    if max_gap_seconds is not None:
+        return _fill_gaps(tuple(selected), max_gap_seconds, minimum_spacing_seconds)
     return tuple(selected)
+
+
+def _fill_gaps(
+    selected: tuple[ThumbnailChoice, ...],
+    max_gap_seconds: float,
+    minimum_spacing_seconds: float,
+) -> tuple[ThumbnailChoice, ...]:
+    """Bisect gaps wider than ``max_gap_seconds`` with midpoint fillers.
+
+    Midpoints of a >2x-minimum gap always respect spacing; the loop halves
+    the remainder each pass so it terminates. Fillers carry score 0.0 (never
+    mistaken for quality picks) and keep time order.
+    """
+    if len(selected) < 2:
+        return selected
+    filled: list[ThumbnailChoice] = [selected[0]]
+    for nxt in selected[1:]:
+        filled.extend(_split_segment(filled[-1], nxt, max_gap_seconds, minimum_spacing_seconds))
+        filled.append(nxt)
+    return tuple(filled)
+
+
+def _split_segment(
+    start: ThumbnailChoice,
+    end: ThumbnailChoice,
+    max_gap_seconds: float,
+    minimum_spacing_seconds: float,
+) -> list[ThumbnailChoice]:
+    """Fillers strictly between ``start`` and ``end`` (recursive bisection)."""
+    gap = end.time_seconds - start.time_seconds
+    if gap <= max_gap_seconds:
+        return []
+    mid_time = start.time_seconds + gap / 2.0
+    if min(mid_time - start.time_seconds, end.time_seconds - mid_time) < minimum_spacing_seconds:
+        return []
+    mid = ThumbnailChoice(mid_time, 0.0)
+    return [
+        *_split_segment(start, mid, max_gap_seconds, minimum_spacing_seconds),
+        mid,
+        *_split_segment(mid, end, max_gap_seconds, minimum_spacing_seconds),
+    ]
 
 
 def perceptual_distance(

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { Activity, Radio, Server, Database, Clapperboard } from './Icons.js';
-import type { ProcessingJob, SystemHealth, PublicAccessInfo } from '../data/types.js';
+import type { ProcessingJob, SystemHealth, ServeInfo } from '../data/types.js';
 import { STAGE_METADATA } from '../data/constants.js';
 import { formatDuration } from '../data/metrics.js';
 
@@ -9,7 +9,7 @@ interface TopBarProps {
   columns: number;
   activeJob: ProcessingJob | null;
   health: SystemHealth;
-  publicInfo: PublicAccessInfo;
+  publicInfo: ServeInfo;
   activeTab: number;
 }
 
@@ -31,16 +31,14 @@ export const TopBar: React.FC<TopBarProps> = ({
     ? [
         { id: 1, label: 'Overview' },
         { id: 2, label: 'Pipe' },
-        { id: 3, label: 'Rungs' },
-        { id: 4, label: 'Logs' },
-        { id: 5, label: 'Net' },
+        { id: 3, label: 'Logs' },
+        { id: 4, label: 'Serve' },
       ]
     : [
         { id: 1, label: 'Overview' },
-        { id: 2, label: 'Pipeline (21)' },
-        { id: 3, label: 'Renditions' },
-        { id: 4, label: 'Console' },
-        { id: 5, label: 'Network' },
+        { id: 2, label: 'Pipeline + Rungs' },
+        { id: 3, label: 'Console' },
+        { id: 4, label: 'Serve' },
       ];
 
   return (
@@ -90,8 +88,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           {!isCompact && (
             <Box gap={1} alignItems="center" flexDirection="row" flexWrap="nowrap">
               <Radio />
-              <Text color={publicInfo.cloudflareStatus === 'CONNECTED' ? 'cyanBright' : 'yellow'} bold>
-                TUNNEL:{publicInfo.cloudflareStatus}
+              <Text color={publicInfo.funnelStatus === 'SERVING' ? 'cyanBright' : 'yellow'} bold>
+                FUNNEL:{publicInfo.funnelStatus}
               </Text>
             </Box>
           )}

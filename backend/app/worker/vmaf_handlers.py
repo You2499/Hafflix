@@ -14,7 +14,12 @@ from sqlalchemy import select
 
 from app.db import Scene, VideoRendition
 from app.domain.models import ProcessingStage
-from app.encode.planner import build_verified_plan
+from app.encode.dolby_vision import (
+    HLG_FALLBACK_COLORS,
+    HDR10_FALLBACK_COLORS,
+    dolby_vision_fallback_kind,
+)
+from app.encode.planner import VideoRenditionSpec, build_verified_plan
 from app.encode.quality_search import QualitySearchPolicy, search_bitrate
 from app.encode.scene_rate import (
     SceneRateAllocation,
@@ -31,6 +36,52 @@ if TYPE_CHECKING:
 
 _SAMPLE_DURATION_SECONDS = 8.0
 _SCENE_RATE_PREFIX = "SCENE_RATES:"
+
+
+def sample_search_spec(base_spec: VideoRenditionSpec) -> VideoRenditionSpec:
+    """Spec actually encoded during VMAF quality search.
+
+    DV sample encodes are impossible by construction: search samples are
+    cut from SDR reference slices (CRF-0 libx264), which can never carry
+    per-frame RPU — x265 hard-fails on frame 0 demanding
+    AV_FRAME_DATA_DOVI_METADATA. So DV rungs search their compatibility
+    twin instead (same codec/geometry, HDR10 or HLG base, tonemapped SDR
+    for Profile 5): VMAF needs consistent grades on both sides anyway.
+    The converged bitrate still applies to the DV rung; the real DV encode
+    happens at VIDEO time from the true source, where the plan-time RPU
+    probe governs. Non-DV specs pass through untouched (identity).
+    """
+    if base_spec.dolby_vision_profile is None:
+        return base_spec
+    fallback = dolby_vision_fallback_kind(
+        base_spec.dolby_vision_profile,
+        base_spec.dolby_vision_compatibility_id,
+    ) or "hdr10"
+    if fallback == "sdr":
+        return replace(
+            base_spec,
+            dolby_vision_profile=None,
+            dolby_vision_level=None,
+            dolby_vision_compatibility_id=None,
+            color_primaries="bt709",
+            transfer="bt709",
+            matrix="bt709",
+            tonemap_sdr=True,
+            source_transfer=base_spec.transfer,
+            is_10bit=False,
+        )
+    primaries, transfer, matrix = (
+        HLG_FALLBACK_COLORS if fallback == "hlg" else HDR10_FALLBACK_COLORS
+    )
+    return replace(
+        base_spec,
+        dolby_vision_profile=None,
+        dolby_vision_level=None,
+        dolby_vision_compatibility_id=None,
+        color_primaries=primaries,
+        transfer=transfer,
+        matrix=matrix,
+    )
 
 
 def _parse_time_seconds(time_val: Any) -> float:
@@ -236,6 +287,19 @@ class VmafProductionHandlers(ProductionHandlers):
             r_height = snapshot["height"]
             maximum_bitrate = snapshot["bitrate_bps"]
             base_spec = snapshot["spec"]
+            # DV rungs search their compatibility twin: SDR reference slices
+            # can never feed x265 the per-frame RPU a DV sample encode
+            # demands (frame-0 AV_FRAME_DATA_DOVI_METADATA crash). The
+            # converged bitrate still lands on the DV rung below.
+            search_spec = sample_search_spec(base_spec)
+            if search_spec is not base_spec:
+                _safe_log(
+                    context,
+                    f"[QUALITY_SEARCH] [{snapshot['r_idx']}/{total_renditions}] Dolby Vision rung searches its "
+                    f"{search_spec.transfer or 'HDR'} twin instead (VMAF compares consistent grades; "
+                    "DV encodes from the true source at VIDEO time)",
+                    "WARNING",
+                )
             r_idx = snapshot["r_idx"]
             records: list[tuple[str, str, str, dict | None]] = []
             last_vmaf: VmafResult | None = None
@@ -282,7 +346,7 @@ class VmafProductionHandlers(ProductionHandlers):
                 if cancel_event.is_set():
                     raise RuntimeError("video encode cancelled")
                 eval_iter += 1
-                spec = replace(base_spec, max_bitrate_bps=bitrate)
+                spec = replace(search_spec, max_bitrate_bps=bitrate)
 
                 record(
                     f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} | "
@@ -394,7 +458,12 @@ class VmafProductionHandlers(ProductionHandlers):
                 "vmaf": result.vmaf,
                 "frames": last_vmaf.frames,
                 "allocations": serialize_scene_rates(allocations),
-                "records": records,
+                # records[] were already emitted live via record() above —
+                # return empty so the completion driver below doesn't replay
+                # the whole rung block a second time (cache-hit/saturated
+                # paths keep theirs: those never logged live, replay is
+                # their only emission).
+                "records": [],
                 "cached": False,
                 "saturated": not result.target_reached,
             }

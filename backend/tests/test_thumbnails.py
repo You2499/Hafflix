@@ -36,6 +36,64 @@ def test_select_thumbnails_enforces_spacing_deterministically() -> None:
     assert [item.time_seconds for item in chosen] == [2.0]
 
 
+def test_select_thumbnails_fills_long_gaps_with_midpoints() -> None:
+    scenes = (
+        SceneComplexity(1, 0.0, 5.0, 0.5, 0.5, 0.1, 0.5),
+        SceneComplexity(2, 25.0, 30.0, 0.5, 0.5, 0.1, 0.5),
+    )
+    candidates = (
+        ThumbnailCandidate(2.0, 0.9, 0.5),
+        ThumbnailCandidate(27.0, 0.9, 0.5),
+    )
+    chosen = select_thumbnails(scenes, candidates, max_gap_seconds=8.0)
+    times = [item.time_seconds for item in chosen]
+    assert times[0] == 2.0
+    assert times[-1] == 27.0
+    assert all(b - a <= 8.0 for a, b in zip(times, times[1:]))
+    # Legacy default stays per-scene-only.
+    legacy = select_thumbnails(scenes, candidates)
+    assert [item.time_seconds for item in legacy] == [2.0, 27.0]
+
+
+def test_frame_quality_rejects_blank_frames() -> None:
+    from PIL import Image
+
+    from app.analysis.thumbnail_builder import _frame_quality
+
+    assert _frame_quality(Image.new("RGB", (32, 32), (0, 0, 0))) == -1.0
+    assert _frame_quality(Image.new("RGB", (32, 32), (255, 255, 255))) == -1.0
+    assert _frame_quality(Image.new("RGB", (32, 32), (128, 128, 128))) == -1.0
+
+
+def test_extract_frame_nudges_away_from_black() -> None:
+    """A black pick must resolve to a later non-black nudge, not ship black."""
+    import numpy as np
+
+    from app.analysis.thumbnail_builder import _extract_frame
+    from PIL import Image
+
+    calls: list[float] = []
+
+    def fake_at(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
+        calls.append(time_seconds)
+        # Black at t=10 (the pick), bright checkerboard elsewhere.
+        if abs(time_seconds - 10.0) < 0.01:
+            return Image.new("RGB", (width, height), (0, 0, 0))
+        rng = np.random.default_rng(7)
+        return Image.fromarray(rng.integers(0, 255, (height, width, 3), dtype=np.uint8))
+
+    import app.analysis.thumbnail_builder as builder
+
+    original = builder._extract_frame_at
+    builder._extract_frame_at = fake_at  # type: ignore[method-assign]
+    try:
+        image = _extract_frame("src", 10.0, 48, 27)
+    finally:
+        builder._extract_frame_at = original  # type: ignore[method-assign]
+    assert len(calls) > 1
+    assert np.asarray(image.convert("L"), dtype=np.float32).mean() > 12
+
+
 def test_perceptual_distance_is_zero_for_identical_triplets() -> None:
     assert perceptual_distance((0.2, 0.3, 0.4), (0.2, 0.3, 0.4)) == 0.0
 

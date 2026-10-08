@@ -20,10 +20,58 @@ def _format_vtt_time(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}.{ms:03d}"
 
 
+def _frame_quality(image: Image.Image) -> float:
+    """Quality score for one extracted thumbnail (higher is better).
+
+    Rejects blank frames outright: near-black fades (mean < 12), blown-out
+    white (mean > 243) and flat solid-color frames (std < 4) score -1.
+    Everything else scores by Laplacian sharpness, so a blurry frame loses
+    to a crisp nudge retry. Conservative by design: soft-but-legit content
+    (animation, bokeh) still scores >= 0 and ships rather than retrying
+    forever.
+    """
+    import numpy as np
+
+    gray = np.asarray(image.convert("L"), dtype=np.float32)
+    brightness = float(gray.mean())
+    contrast = float(gray.std())
+    if brightness < 12 or brightness > 243 or contrast < 4:
+        return -1.0
+    lap = cv2.Laplacian(gray, cv2.CV_32F)
+    return float(lap.var())
+
+
+# Nudge offsets (seconds) tried when a pick lands on a blank/blurry frame.
+# Midpoints are advisory — a sharp frame 2-4s away beats a black frame
+# on-time for scrub previews. Bounded: original + 3 retries max, so bad
+# frames cost at most 4 extracts and good frames (the vast majority) cost 1.
+_NUDGE_OFFSETS = (0.0, 2.0, -2.0, 4.0)
+
+
 def _extract_frame(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
-    """Pure compute: fast container keyframe seek via FFmpeg with fallback to cv2."""
+    """Best-of-N extract: keep the sharpest non-blank frame near the target."""
     if time_seconds < 0:
         raise ValueError("thumbnail time must be non-negative")
+    best: Image.Image | None = None
+    best_score = float("-inf")
+    seen: set[float] = set()
+    for offset in _NUDGE_OFFSETS:
+        attempt = time_seconds + offset
+        if attempt < 0 or attempt in seen:
+            continue
+        seen.add(attempt)
+        image = _extract_frame_at(source, attempt, width, height)
+        score = _frame_quality(image)
+        if score > best_score:
+            best, best_score = image, score
+        if score >= 15.0:
+            break
+    assert best is not None
+    return best
+
+
+def _extract_frame_at(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
+    """Single extract at an exact timestamp (no quality judgment)."""
     # For unit tests or mocks that monkeypatch cv2.VideoCapture:
     if getattr(cv2.VideoCapture, "__module__", "") != "cv2":
         capture = cv2.VideoCapture(source)
@@ -40,6 +88,15 @@ def _extract_frame(source: str, time_seconds: float, width: int, height: int) ->
         return Image.fromarray(rgb).resize((width, height), Image.Resampling.LANCZOS)
 
     # Fast input seek via ffmpeg (seeks to nearest keyframe in container header in ~20ms):
+    # -threads 2: each worker decodes with 2 threads instead of grabbing all
+    # cores (4 workers x auto-threads thrashed on 8-core boxes). Paired with
+    # 6 workers below this packs ~12 decode threads onto the machine instead
+    # of 4 workers fighting over the same cores.
+    # -skip_frame nokey: emit the seek keyframe itself instead of decoding
+    # forward to the exact timestamp. Thumbnails need a representative
+    # picture, not a frame-accurate one, and skipping the 4K forward-decode
+    # chain is the single biggest speedup here (typically 5-10x per extract
+    # on HEVC). Worst case the picture is up to one keyframe interval early.
     try:
         import io
         import subprocess
@@ -47,8 +104,12 @@ def _extract_frame(source: str, time_seconds: float, width: int, height: int) ->
             "ffmpeg",
             "-hide_banner",
             "-nostdin",
+            "-threads",
+            "2",
             "-ss",
             f"{time_seconds:.3f}",
+            "-skip_frame",
+            "nokey",
             "-i",
             source,
             "-frames:v",
@@ -93,7 +154,10 @@ def build_thumbnail_atlas(
     width: int = 480,
     height: int = 270,
     columns: int = 5,
-    max_rows_per_sheet: int = 20,
+    # 10 rows/sheet = 50 tiles ≈ 6.5MP per sheet. The old 20-row sheets were
+    # ~13MP/1.2MB each: browsers had to fetch+decode the whole sheet to show
+    # one CSS-cropped tile, so every sheet crossing janked mid-scrub.
+    max_rows_per_sheet: int = 10,
     heartbeat: Callable[[], None] | None = None,
     on_log: Callable[[str, str], None] | None = None,
     on_progress: Callable[[float, dict[str, Any] | None], None] | None = None,
@@ -131,7 +195,11 @@ def build_thumbnail_atlas(
 
     # Phase 1 — extract every frame in parallel. Each worker owns a
     # private capture (seeks dominate); assembly stays ordered below.
-    workers = max(2, min(4, (os.cpu_count() or 4) // 2))
+    # 6 workers x 2 threads each: extraction is one-ffmpeg-per-photo, so
+    # throughput scales with worker count until the CPUs saturate. The old
+    # cap of 4 left cores idle on 8-core boxes; beyond 6 the decoders just
+    # thrash each other (each 4K HEVC decode is already multithreaded).
+    workers = max(2, min(6, (os.cpu_count() or 4)))
     source_str = str(source)
     total_choices = len(choices)
     images: dict[int, Image.Image] = {}
@@ -189,8 +257,12 @@ def build_thumbnail_atlas(
                 )
 
     # Phase 2 — assemble sheets in choice order (pixel-identical layout).
+    # Poster = sharpest non-blank extracted frame by measured quality (the
+    # extraction gate already scored every image; reusing it here beats the
+    # old fixed 25%-index pick landing on a fade). Strict > keeps the
+    # earliest frame on ties, so output stays deterministic.
     poster_image: Image.Image | None = None
-    poster_index = min(len(choices) // 4, len(choices) - 1)
+    poster_score = float("-inf")
 
     for sheet_idx in range(total_sheets):
         sheet_choices = choices[sheet_idx * max_per_sheet : (sheet_idx + 1) * max_per_sheet]
@@ -205,7 +277,9 @@ def build_thumbnail_atlas(
             y = (local_idx // columns) * height
             sheet_atlas.paste(image, (x, y))
 
-            if global_idx == poster_index:
+            measured = _frame_quality(image)
+            if measured > poster_score:
+                poster_score = measured
                 poster_image = image.copy()
 
             start_str = _format_vtt_time(choice.time_seconds)

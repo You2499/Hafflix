@@ -400,63 +400,72 @@ def post_retry(backend_url: str, job_id: str, timeout_seconds: float = 10.0) -> 
 
 
 def detect_public_links(log_dir: Path | None = None, public_port: int = 3001) -> dict:
-    """Detect live Cloudflare tunnel URL, tunnel status, and public IPv6 address."""
-    info = {
-        "cloudflare_url": None,
-        "cloudflare_location": "BOM",
-        "cloudflare_protocol": "QUIC",
-        "cloudflare_status": "OFFLINE",
-        "ipv6_url": None,
-        "ipv6_address": None,
+    """Detect live Tailscale Funnel URL and node status (cached 5s).
+
+    Signature kept for dashboard callers; log_dir is now unused (funnel
+    state comes from the tailscale CLI, not log scraping).
+    """
+    return detect_serve_access()
+
+
+_serve_cache: dict[str, object] = {}
+_SERVE_TTL_SECONDS = 5.0
+
+
+def detect_serve_access() -> dict:
+    """Funnel/node status via local tailscale CLI (fast, no log scraping)."""
+    import time as _time
+
+    now = _time.monotonic()
+    cached = _serve_cache.get("at")
+    if isinstance(cached, float) and now - cached < _SERVE_TTL_SECONDS and "info" in _serve_cache:
+        cached_info = _serve_cache["info"]
+        if isinstance(cached_info, dict):
+            return cached_info
+    info: dict = {
+        "funnel_url": None,
+        "funnel_status": "UNKNOWN",
+        "tailnet": None,
+        "node_name": None,
+        "node_online": False,
     }
-
-    if log_dir and log_dir.is_dir():
-        cf_log = log_dir / "cloudflare.log"
-        if cf_log.is_file():
-            try:
-                size = cf_log.stat().st_size
-                with open(cf_log, "r", errors="ignore") as f:
-                    if size > 16384:
-                        f.seek(size - 16384)
-                    text = f.read()
-
-                urls = re.findall(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", text)
-                if urls:
-                    info["cloudflare_url"] = urls[-1]
-
-                locs = re.findall(r"location=([a-zA-Z0-9]+)", text)
-                if locs:
-                    info["cloudflare_location"] = locs[-1].upper()
-
-                protos = re.findall(r"protocol=([a-zA-Z0-9]+)", text)
-                if protos:
-                    info["cloudflare_protocol"] = protos[-1].upper()
-
-                if "Registered tunnel connection" in text or "Connection registered" in text:
-                    info["cloudflare_status"] = "CONNECTED"
-                elif info["cloudflare_url"]:
-                    info["cloudflare_status"] = "CONNECTING"
-            except Exception:
-                pass
-
-    # Detect global IPv6 address from network interfaces
     try:
         res = subprocess.run(
-            ["ifconfig", "en0"],
+            ["tailscale", "funnel", "status"],
             capture_output=True,
             text=True,
-            timeout=0.8,
+            timeout=4.0,
         )
-        m = re.search(r"inet6\s+(2[0-9a-fA-F:]+)\s+prefixlen\s+64\s+autoconf\s+secured", res.stdout)
-        if not m:
-            m = re.search(r"inet6\s+(2[0-9a-fA-F:]+)\s+prefixlen", res.stdout)
-        if m:
-            ipv6 = m.group(1)
-            info["ipv6_address"] = ipv6
-            info["ipv6_url"] = f"http://[{ipv6}]:{public_port}"
+        if res.returncode == 0:
+            urls = re.findall(r"https://[A-Za-z0-9.-]+\.ts\.net", res.stdout)
+            if urls:
+                info["funnel_url"] = urls[0]
+                info["funnel_status"] = "SERVING"
+            elif "no serve config" in res.stdout.lower():
+                info["funnel_status"] = "DOWN"
     except Exception:
         pass
-
+    try:
+        res = subprocess.run(
+            ["tailscale", "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=4.0,
+        )
+        if res.returncode == 0:
+            payload = json.loads(res.stdout)
+            if isinstance(payload, dict):
+                if payload.get("MagicDNSSuffix"):
+                    info["tailnet"] = str(payload["MagicDNSSuffix"])
+                self_info = payload.get("Self") or {}
+                if isinstance(self_info, dict):
+                    if self_info.get("DNSName"):
+                        info["node_name"] = str(self_info["DNSName"]).split(".")[0]
+                    info["node_online"] = bool(self_info.get("Online"))
+    except Exception:
+        pass
+    _serve_cache["at"] = now
+    _serve_cache["info"] = info
     return info
 
 
@@ -487,7 +496,7 @@ _UVICORN_PATTERN = re.compile(
 def tail_network_and_stream_logs(
     log_dir: Path, offsets: dict[str, int], max_lines: int = 80
 ) -> tuple[list[dict], dict[str, int]]:
-    """Read newly appended lines from backend.log and cloudflare.log without re-reading."""
+    """Read newly appended lines from backend.log and funnel.log without re-reading."""
     entries: list[dict] = []
     new_offsets = dict(offsets)
 
@@ -553,45 +562,32 @@ def tail_network_and_stream_logs(
         except Exception:
             pass
 
-    # 2. Read cloudflare.log (tunnel connection health, edge events)
-    cf_log = log_dir / "cloudflare.log"
-    if cf_log.is_file():
+    # 2. Read funnel.log (tailscale funnel daemon output, supervised by start.sh)
+    funnel_log = log_dir / "funnel.log"
+    if funnel_log.is_file():
         try:
-            curr_size = cf_log.stat().st_size
-            last_pos = offsets.get("cloudflare.log", max(0, curr_size - 15000))
+            curr_size = funnel_log.stat().st_size
+            last_pos = offsets.get("funnel.log", max(0, curr_size - 15000))
             if curr_size < last_pos:
                 last_pos = 0
 
-            with open(cf_log, "r", errors="ignore") as f:
+            with open(funnel_log, "r", errors="ignore") as f:
                 f.seek(last_pos)
-                cf_lines = f.readlines()
-                new_offsets["cloudflare.log"] = f.tell()
+                funnel_lines = f.readlines()
+                new_offsets["funnel.log"] = f.tell()
 
-            for line in cf_lines:
+            for line in funnel_lines:
                 line_str = line.strip()
                 if not line_str:
                     continue
-                if any(k in line_str for k in ("Registered tunnel connection", "Connection registered", "Your quick Tunnel", "tunnel connection curve")):
-                    clock = time.strftime("%H:%M:%S")
-                    msg = line_str
-                    if "INF" in msg:
-                        msg = msg.split("INF", 1)[-1].strip()
-                    entries.append({
-                        "timestamp": clock,
-                        "source": "CLOUDFLARE",
-                        "level": "SUCCESS",
-                        "message": msg,
-                        "raw": f"[CLOUDFLARE  ] 🟢 {msg}",
-                    })
-                elif "ERR" in line_str or "error" in line_str.lower():
-                    clock = time.strftime("%H:%M:%S")
-                    entries.append({
-                        "timestamp": clock,
-                        "source": "CLOUDFLARE",
-                        "level": "ERROR",
-                        "message": line_str,
-                        "raw": f"[CLOUDFLARE  ] 🔴 {line_str}",
-                    })
+                clock = time.strftime("%H:%M:%S")
+                entries.append({
+                    "timestamp": clock,
+                    "source": "FUNNEL",
+                    "level": "ERROR" if ("ERR" in line_str or "error" in line_str.lower()) else "INFO",
+                    "message": line_str[:200],
+                    "raw": f"[FUNNEL      ] {line_str[:200]}",
+                })
         except Exception:
             pass
 

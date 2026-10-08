@@ -24,14 +24,14 @@ export const Footer: React.FC<FooterProps> = ({ columns, statusMessage }) => {
       <Box flexDirection="row" flexWrap="nowrap">
         {isUltraCompact ? (
           <Text>
-            <Text color="yellowBright" bold>[1-5]</Text><Text color="#A3A3A3"> View </Text>
+            <Text color="yellowBright" bold>[1-4]</Text><Text color="#A3A3A3"> View </Text>
             <Text color="yellowBright" bold>[j/k]</Text><Text color="#A3A3A3"> Job </Text>
             <Text color="yellowBright" bold>[q]</Text><Text color="#A3A3A3"> Detach </Text>
             <Text color="yellowBright" bold>[?]</Text><Text color="#A3A3A3"> Help</Text>
           </Text>
         ) : isCompact ? (
           <Text>
-            <Text color="yellowBright" bold>[1-5]</Text><Text color="#A3A3A3"> Views </Text>
+            <Text color="yellowBright" bold>[1-4]</Text><Text color="#A3A3A3"> Views </Text>
             <Text color="yellowBright" bold>[j/k]</Text><Text color="#A3A3A3"> Select </Text>
             <Text color="yellowBright" bold>[p]</Text><Text color="#A3A3A3"> Pause </Text>
             <Text color="yellowBright" bold>[c]</Text><Text color="#A3A3A3"> Copy </Text>
@@ -41,7 +41,7 @@ export const Footer: React.FC<FooterProps> = ({ columns, statusMessage }) => {
           </Text>
         ) : (
           <Text>
-            <Text color="yellowBright" bold>[1-5]</Text><Text color="#A3A3A3"> Views  </Text>
+            <Text color="yellowBright" bold>[1-4]</Text><Text color="#A3A3A3"> Views  </Text>
             <Text color="yellowBright" bold>[j/k]</Text><Text color="#A3A3A3"> Select  </Text>
             <Text color="yellowBright" bold>[p]</Text><Text color="#A3A3A3"> Pause  </Text>
             <Text color="yellowBright" bold>[c]</Text><Text color="#A3A3A3"> Copy URL  </Text>

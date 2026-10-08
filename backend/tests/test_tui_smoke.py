@@ -102,7 +102,7 @@ def _run() -> None:
                 table = app.query_one("#jobs-table", DataTable)
                 assert table.row_count == 1
                 assert app.selected_id == "j1"
-                assert app.last_log_id == 2
+                assert app.last_worker_log_id == 2
                 assert app.stage_signature == (("VIDEO", "RUNNING", 42),)
                 await pilot.press("g")
                 await pilot.press("q")

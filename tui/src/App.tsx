@@ -5,19 +5,20 @@ import { MetricsHUD } from './components/MetricsHUD.js';
 import { StageStepper } from './components/StageStepper.js';
 import { JobsTable } from './components/JobsTable.js';
 import { DualConsole } from './components/DualConsole.js';
-import { PublicAccessBanner } from './components/PublicAccessBanner.js';
+import { ServeView } from './components/ServeView.js';
 import { RenditionLadderView } from './components/RenditionLadderView.js';
 import { ConfirmModal } from './components/ConfirmModal.js';
 import { HelpModal } from './components/HelpModal.js';
 import { Footer } from './components/Footer.js';
 
 import type {
+  FunnelLogEntry,
   ProcessingJob,
   JobStage,
   VideoRendition,
   JobLog,
   NetworkLogEntry,
-  PublicAccessInfo,
+  ServeInfo,
   SystemHealth,
   TelemetryMetrics,
 } from './data/types.js';
@@ -28,8 +29,10 @@ import {
   fetchRenditions,
   fetchRecentLogs,
   fetchCounts,
+  clearDbError,
+  getLastDbError,
 } from './data/db.js';
-import { LogWatcher, detectPublicAccess } from './data/logs.js';
+import { LogWatcher, detectServeAccess } from './data/logs.js';
 import { extractLatestMetrics } from './data/metrics.js';
 import {
   checkBackendHealth,
@@ -37,6 +40,7 @@ import {
   copyToClipboard,
   openInBrowser,
   checkWorkerRunning,
+  restartFunnel,
 } from './data/api.js';
 
 interface AppProps {
@@ -52,9 +56,11 @@ interface DashboardState {
   renditions: VideoRendition[];
   workerLogs: JobLog[];
   networkLogs: NetworkLogEntry[];
+  funnelLogs: FunnelLogEntry[];
   metrics: TelemetryMetrics;
   health: SystemHealth;
-  publicInfo: PublicAccessInfo;
+  publicInfo: ServeInfo;
+  dbError: string | null;
 }
 
 export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) => {
@@ -82,7 +88,9 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
     renditions: [],
     workerLogs: [],
     networkLogs: [],
+    funnelLogs: [],
     metrics: {},
+    dbError: null,
     health: {
       backendOk: false,
       backendLatencyMs: null,
@@ -95,12 +103,11 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
       totalTitles: 0,
     },
     publicInfo: {
-      cloudflareUrl: null,
-      cloudflareLocation: 'EDGE',
-      cloudflareProtocol: 'HTTP/2',
-      cloudflareStatus: 'OFFLINE',
-      ipv6Url: null,
-      ipv6Address: null,
+      funnelUrl: null,
+      funnelStatus: 'UNKNOWN',
+      tailnet: null,
+      nodeName: null,
+      nodeOnline: false,
       localDevUrl: 'http://127.0.0.1:3000',
       adminUrl: 'http://127.0.0.1:3000/admin',
       backendDocsUrl: 'http://127.0.0.1:8000/docs',
@@ -110,6 +117,10 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
   const logWatcherRef = useRef<LogWatcher>(new LogWatcher());
   const selectedIndexRef = useRef<number>(0);
   selectedIndexRef.current = selectedJobIndex;
+  // Overlap guard: health fetch alone can take 1.8s on a loaded box while
+  // the tick is 1.5s. Without this, slow ticks stack and render out of
+  // order (flicker bursts + wasted full-screen repaints).
+  const pollInFlightRef = useRef<boolean>(false);
 
   const isPausedRef = useRef<boolean>(false);
   isPausedRef.current = isPaused;
@@ -130,6 +141,9 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
 
   // Unified single-pass polling loop
   const pollData = async () => {
+    if (pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
+    clearDbError();
     try {
       const freshJobs = fetchJobs(dbPath);
       const counts = fetchCounts(dbPath);
@@ -168,7 +182,13 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
         }
       }
 
-      const freshPublic = detectPublicAccess(logDir);
+      // Funnel daemon log is tiny; always tail (pause only freezes consoles).
+      const newFunnel = logWatcherRef.current.tailFunnelLog(logDir, 30);
+      const updatedFunnelLogs = newFunnel.length > 0
+        ? [...dataRef.current.funnelLogs.slice(-120), ...newFunnel]
+        : dataRef.current.funnelLogs;
+
+      const freshPublic = detectServeAccess();
       const [backendHealth, isWorkerUp] = await Promise.all([
         checkBackendHealth(backendUrl),
         Promise.resolve(checkWorkerRunning()),
@@ -193,12 +213,16 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
         renditions: freshRenditions,
         workerLogs: freshLogs,
         networkLogs: updatedNetLogs,
+        funnelLogs: updatedFunnelLogs,
         metrics: freshMetrics,
         health: freshHealth,
         publicInfo: freshPublic,
+        dbError: getLastDbError(),
       });
     } catch {
       // Safe fallback
+    } finally {
+      pollInFlightRef.current = false;
     }
   };
 
@@ -266,13 +290,19 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
     }
 
     if (input === 'c') {
-      if (data.publicInfo.cloudflareUrl) {
-        copyToClipboard(data.publicInfo.cloudflareUrl);
+      if (data.publicInfo.funnelUrl) {
+        copyToClipboard(data.publicInfo.funnelUrl);
         setCopiedFeedback(true);
-        setStatusMessage('✔ Public Cloudflare link copied to clipboard');
+        setStatusMessage('✔ Public funnel link copied to clipboard');
       } else {
-        setStatusMessage('Tunnel URL not ready yet');
+        setStatusMessage('Funnel link not serving yet');
       }
+      return;
+    }
+
+    if (input === 't') {
+      const ok = restartFunnel();
+      setStatusMessage(ok ? '↻ Funnel restarting — supervisor re-attaches shortly' : '▲ Funnel restart failed');
       return;
     }
 
@@ -305,15 +335,14 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
       return;
     }
 
-    // 3. Tab Switching
+    // 3. Tab Switching (4 tabs: Overview, Pipeline+Rungs, Console, Serve)
     if (input === '1') { setActiveTab(1); return; }
     if (input === '2') { setActiveTab(2); return; }
     if (input === '3') { setActiveTab(3); return; }
     if (input === '4') { setActiveTab(4); return; }
-    if (input === '5') { setActiveTab(5); return; }
 
     if (key.tab) {
-      setActiveTab((prev) => (prev % 5) + 1);
+      setActiveTab((prev) => (prev % 4) + 1);
       return;
     }
 
@@ -348,16 +377,14 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
   const footerHeight = 3;
   const availableContentHeight = Math.max(6, safeRows - topBarHeight - footerHeight - 1);
 
-  // Overview Tab Line Budgeting
-  const showPublicBannerInOverview = safeRows >= 38;
-  const bannerLines = showPublicBannerInOverview ? 5 : 0;
+  // Overview Tab Line Budgeting (HUD + queue + one-line serve link)
   const metricsHudHeight = 3; // 1 row HUD + 2 border lines
-  const remainingForJobsAndConsole = Math.max(4, availableContentHeight - metricsHudHeight - bannerLines);
+  const serveLineHeight = 1;
+  const remainingForJobs = Math.max(4, availableContentHeight - metricsHudHeight - serveLineHeight);
 
   const isSmallTerminal = safeRows < 28;
-  const maxJobsVisible = isSmallTerminal ? 1 : Math.max(1, Math.min(3, Math.floor(remainingForJobsAndConsole / 4)));
+  const maxJobsVisible = isSmallTerminal ? 1 : Math.max(1, Math.min(3, Math.floor(remainingForJobs / 4)));
   const jobsTableHeight = 4 + maxJobsVisible; // 2 border lines + 1 title line + 1 header line + maxJobs
-  const maxConsoleLines = Math.max(3, remainingForJobsAndConsole - jobsTableHeight - 3);
 
   return (
     <Box flexDirection="column" width={safeColumns}>
@@ -382,8 +409,14 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
       ) : (
         <Box flexDirection="column" width={safeColumns}>
           {activeTab === 1 && (
-            // VIEW 1: Overview HUD + Compact Queue + Console
+            // VIEW 1: Overview HUD + queue + one-line serve link
+            // (consoles live on tab 3 — no more duplicated panes)
             <Box flexDirection="column" width={safeColumns}>
+              {data.dbError && (
+                <Box borderStyle="round" borderColor="redBright" paddingX={1} width={safeColumns}>
+                  <Text color="redBright" bold>DB ERROR: {data.dbError}</Text>
+                </Box>
+              )}
               <MetricsHUD columns={safeColumns} job={selectedJob} metrics={data.metrics} />
               <JobsTable
                 columns={safeColumns}
@@ -391,47 +424,29 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
                 selectedIndex={selectedJobIndex}
                 maxRows={maxJobsVisible}
               />
-              <DualConsole
-                columns={safeColumns}
-                rows={safeRows}
-                workerLogs={data.workerLogs}
-                networkLogs={data.networkLogs}
-                isPaused={isPaused}
-                activePane={activeConsolePane}
-                maxLines={maxConsoleLines}
-              />
-              {showPublicBannerInOverview && (
-                <PublicAccessBanner
-                  columns={safeColumns}
-                  publicInfo={data.publicInfo}
-                  copiedFeedback={copiedFeedback}
-                />
-              )}
+              <Box width={safeColumns} paddingX={1}>
+                <Text>
+                  <Text color="#737373">Serve: </Text>
+                  <Text color={data.publicInfo.funnelUrl ? 'cyanBright' : '#737373'} bold>
+                    {data.publicInfo.funnelUrl || 'funnel down'}
+                  </Text>
+                  <Text color="#555555">  (tab 4 for details · [c] copy · [t] restart)</Text>
+                </Text>
+              </Box>
             </Box>
           )}
 
           {activeTab === 2 && (
-            // VIEW 2: 21-Stage Pipeline Stepper
+            // VIEW 2: Pipeline stepper + bitrate ladder (merged — the old
+            // separate Renditions tab repeated the same job context)
             <Box flexDirection="column" width={safeColumns}>
               <StageStepper columns={safeColumns} job={selectedJob} stages={data.stages} />
-              {safeRows >= 38 && (
-                <MetricsHUD columns={safeColumns} job={selectedJob} metrics={data.metrics} />
-              )}
+              <RenditionLadderView columns={safeColumns} job={selectedJob} renditions={data.renditions} />
             </Box>
           )}
 
           {activeTab === 3 && (
-            // VIEW 3: Adaptive Bitrate Ladder
-            <Box flexDirection="column" width={safeColumns}>
-              <RenditionLadderView columns={safeColumns} job={selectedJob} renditions={data.renditions} />
-              {safeRows >= 32 && (
-                <MetricsHUD columns={safeColumns} job={selectedJob} metrics={data.metrics} />
-              )}
-            </Box>
-          )}
-
-          {activeTab === 4 && (
-            // VIEW 4: Fullscreen Dual Console
+            // VIEW 3: Worker telemetry, full width (network lives on tab 4)
             <Box flexDirection="column" width={safeColumns}>
               <DualConsole
                 columns={safeColumns}
@@ -440,18 +455,21 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
                 networkLogs={data.networkLogs}
                 isPaused={isPaused}
                 activePane={activeConsolePane}
+                only="worker"
                 maxLines={Math.max(4, availableContentHeight - 3)}
               />
             </Box>
           )}
 
-          {activeTab === 5 && (
-            // VIEW 5: Public Network & Cloudflare Edge Tunnel Stream
+          {activeTab === 4 && (
+            // VIEW 4: Serve status + network/access log, both full width.
             <Box flexDirection="column" width={safeColumns}>
-              <PublicAccessBanner
+              <ServeView
                 columns={safeColumns}
-                publicInfo={data.publicInfo}
+                serve={data.publicInfo}
+                funnelLogs={data.funnelLogs}
                 copiedFeedback={copiedFeedback}
+                maxLines={6}
               />
               <DualConsole
                 columns={safeColumns}
@@ -460,7 +478,8 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
                 networkLogs={data.networkLogs}
                 isPaused={isPaused}
                 activePane="network"
-                maxLines={Math.max(3, availableContentHeight - 8)}
+                only="network"
+                maxLines={Math.max(4, availableContentHeight - 21)}
               />
             </Box>
           )}

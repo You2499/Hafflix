@@ -2,8 +2,11 @@
 # ==============================================================================
 # HAFFLIX CINEMA · ZERO-DOWNTIME PUBLIC REBUILD & HOT DEPLOY
 # Rebuilds and hot-swaps the public frontend (:3001) with ZERO downtime.
-# Backend (:8000), transcode worker, dev server (:3000), Cloudflare tunnels,
+# Backend (:8000), transcode worker, dev server (:3000), Tailscale Funnel,
 # and terminal dashboard are left completely UNTOUCHED throughout.
+# (Funnel URLs are stable across reconnects, so unlike the old quick
+# tunnels there is no URL to strand — the gate below just confirms the
+# public link is up before and after.)
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -20,9 +23,9 @@ PREV_DIR="$FRONTEND_DIR/.next-prod-prev"
 NEXT_BIN="$FRONTEND_DIR/node_modules/.bin/next"
 DETACH_PYTHON="${DETACH_PYTHON:-/usr/bin/python3}"
 # Supervisor hold: while this file exists and is fresh, start.sh's supervisor
-# must not restart :3001 or replace the tunnel connector. Rebuild owns the
-# :3001 listener during the swap, and a supervisor health probe firing in
-# that window would double-launch :3001 and/or rotate the tunnel URL.
+# must not restart :3001. Rebuild owns the :3001 listener during the swap,
+# and a supervisor health probe firing in that window would double-bind the
+# port. (Funnel needs no hold: its URL never rotates.)
 HOLD_FILE="$LOG_DIR/.rebuild-hold"
 
 hold_on() {
@@ -89,7 +92,18 @@ os.execvpe(sys.argv[1], sys.argv[1:], os.environ)
 }
 
 tunnel_url() {
-  grep -oE "https://[A-Za-z0-9-]+\.trycloudflare\.com" "$LOG_DIR/cloudflare.log" 2>/dev/null | tail -n 1 || true
+  # Truth-based like start.sh: `funnel status` serve-config output has lied
+  # ("No serve config" while the URL demonstrably serves — the config can
+  # outlive any CLI process inside the tailscaled daemon). The URL itself
+  # is the arbiter.
+  local dns url
+  dns=$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("Self", {}).get("DNSName", "").rstrip("."))' 2>/dev/null || true)
+  url=""
+  [[ -n "$dns" ]] && url="https://${dns}"
+  if [[ -n "$url" ]] && curl -fsS -o /dev/null --connect-timeout 3 --max-time 8 "$url/" 2>/dev/null; then
+    printf '%s' "$url"
+  fi
+  return 0
 }
 
 probe_3001() {
@@ -122,14 +136,13 @@ rollback() {
   return 1
 }
 
-# --- 1. Preconditions & Tunnel Guard ---
-log_step "Phase 1: Preconditions & Cloudflare Tunnel Verification"
+# --- 1. Preconditions & Funnel Guard ---
+log_step "Phase 1: Preconditions & Funnel Verification"
 trap hold_off EXIT
 hold_on
-CLOUDFLARED_PID="$(pgrep -f "cloudflared tunnel.*http://127.0.0.1:${PUBLIC_PORT}" || true)"
-[[ -n "$CLOUDFLARED_PID" ]] || fail "Cloudflare tunnel for port :${PUBLIC_PORT} is not running — refusing to strand public link."
 URL_BEFORE="$(tunnel_url)"
-log_info "Tunnel PID ${CLOUDFLARED_PID} active, live public URL: ${URL_BEFORE:-unknown}"
+[[ -n "$URL_BEFORE" ]] || fail "Funnel is not serving :${PUBLIC_PORT} — refusing to strand public link. Run: tailscale funnel ${PUBLIC_PORT}"
+log_info "Funnel active, live public URL: ${URL_BEFORE:-unknown}"
 
 for pid in $(port_pids); do
   comm="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
@@ -138,7 +151,7 @@ for pid in $(port_pids); do
     *) fail "Unexpected listener on port :${PUBLIC_PORT} (PID $pid, comm $comm) — aborting safely." ;;
   esac
 done
-log_ok "Preconditions verified: Tunnel locked, live port listener confirmed."
+log_ok "Preconditions verified: Funnel live, port listener confirmed."
 
 # --- 2. Staging build (live server completely untouched) ---
 log_step "Phase 2: Compiling Production Bundle in Staging (live :3001 untouched)"
@@ -190,17 +203,15 @@ fi
 rm -rf "$PREV_DIR"
 log_ok "Health gate passed: HTTP 200 OK received from fresh build."
 
-# --- 5. Tunnel + neighbor verification ---
-log_step "Phase 5: Edge Tunnel Continuity & Neighbor Stack Integrity Probe"
+# --- 5. Funnel continuity & neighbor verification ---
+log_step "Phase 5: Funnel Continuity & Neighbor Stack Integrity Probe"
 sleep 2
-CLOUDFLARED_AFTER="$(pgrep -f "cloudflared tunnel.*http://127.0.0.1:${PUBLIC_PORT}" || true)"
-[[ -n "$CLOUDFLARED_AFTER" ]] || fail "Cloudflare tunnel process vanished during rebuild!"
 URL_AFTER="$(tunnel_url)"
+[[ -n "$URL_AFTER" ]] || fail "Funnel stopped serving during rebuild!"
 if [[ -n "$URL_BEFORE" && -n "$URL_AFTER" && "$URL_BEFORE" != "$URL_AFTER" ]]; then
-  # The deploy itself succeeded (new build is live and health-gated above);
-  # a rotated tunnel URL orphans the previously shared public link, which
-  # the operator must know about — but it must not masquerade as a failed
-  # deploy, so warn loudly and keep the success exit code.
+  # Defensive only — funnel URLs never rotate, so a mismatch here would mean
+  # something fundamental changed under us. Warn loudly but keep the success
+  # exit code: the deploy itself is verified healthy above.
   log_warn "Public URL changed (${URL_BEFORE} -> ${URL_AFTER})! Update any shared links."
 fi
 

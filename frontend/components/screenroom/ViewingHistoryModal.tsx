@@ -7,6 +7,7 @@ import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
 import { DialogShell } from "./primitives/DialogShell";
 import { SkeletonImage } from "./primitives/SkeletonImage";
+import { useTreatmentSourceMap } from "@/hooks/useTreatmentSource";
 import type { LibraryAsset } from "@/types/v3";
 
 interface ViewingHistoryModalProps {
@@ -71,6 +72,12 @@ export function ViewingHistoryModal({
 
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+  // Fresh versioned treatment-source URLs for items the READY-only
+  // library payload doesn't cover — same optimizer-cache staleness as
+  // Watchlist after an admin source swap.
+  const liveSources = useTreatmentSourceMap(
+    useMemo(() => (historyItems ?? []).map((item) => item.assetId), [historyItems]),
+  );
 
   // Group items by date header, most recent group first. Labels are
   // dynamic calendar dates (not fixed buckets), so groups sort by their
@@ -256,6 +263,7 @@ export function ViewingHistoryModal({
                     // Vertical treatment-source poster first, pipeline/TMDB
                     // poster only as fallback — same artwork order as Watchlist.
                     const artSrc =
+                      liveSources[item.assetId] ??
                       asset.titleTreatmentSourceUrl ??
                       (asset.id ? `/media/${asset.id}/title-treatment-source.webp` : asset.posterUrl);
                     const rewatching = watchingIds.has(item.assetId);

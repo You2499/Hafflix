@@ -14,6 +14,10 @@ BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
 BACKEND_PORT="${BACKEND_PORT:-8000}"
 TUI_DB="${HAFFLIX_TUI_DB:-$BACKEND_DIR/cinema/cinema.db}"
 LOG_DIR="${HAFFLIX_LOG_DIR:-$BACKEND_DIR/cinema/logs}"
+# A literal ~/... (quoted or exported) never expands in shell assignment —
+# that failure mode shows an empty dashboard universe, so expand it here.
+case "$TUI_DB" in "~"|"~"/*) TUI_DB="${HOME}${TUI_DB#\~}" ;; esac
+case "$LOG_DIR" in "~"|"~"/*) LOG_DIR="${HOME}${LOG_DIR#\~}" ;; esac
 
 command -v node >/dev/null 2>&1 || {
   printf 'dashboard.sh: Node.js (v22+) is required to run the Hafflix TUI dashboard.\n' >&2

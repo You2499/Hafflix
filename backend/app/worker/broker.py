@@ -40,6 +40,7 @@ class LogDistributor:
         self._ring: dict[str, deque[LogEntry]] = defaultdict(lambda: deque(maxlen=memory_ring_limit))
         self._subscribers: dict[str, set[asyncio.Queue[LogEntry]]] = defaultdict(set)
         self._global_subscribers: set[asyncio.Queue[LogEntry]] = set()
+        self._debug_throttle: dict[tuple[str, str], float] = {}
 
     def shutdown(self) -> None:
         self._shutdown = True
@@ -58,23 +59,42 @@ class LogDistributor:
         now_utc = utc_now()
         ts = now_utc.strftime("%H:%M:%S")
 
-        # 1. Persist to SQLite WAL database
+        # 1. Persist to SQLite WAL database. DEBUG progress ticks fire
+        # several times per second per job (thousands of rows that only the
+        # 1.5s dashboard poll ever reads, and it only needs fresh gauges).
+        # Persist at most one DEBUG row per 5s per (job, stage); everything
+        # still flows through the live memory ring + subscriber fan-out
+        # below untouched, and INFO+ keeps full durability for the audit
+        # trail and checkpoint resume.
         entry_id = 0
-        try:
-            with SessionLocal() as session:
-                log_row = JobLog(
-                    job_id=job_id,
-                    stage=stage,
-                    level=level.upper(),
-                    message=message,
-                    payload_json=json.dumps(payload) if payload else None,
-                    created_at=now_utc,
-                )
-                session.add(log_row)
-                session.commit()
-                entry_id = log_row.id
-        except Exception:
-            pass
+        persist = True
+        if level.upper() == "DEBUG":
+            import time as _time
+
+            key = (job_id, stage)
+            now_mono = _time.monotonic()
+            with self._lock:
+                last = self._debug_throttle.get(key, 0.0)
+                if now_mono - last < 5.0:
+                    persist = False
+                else:
+                    self._debug_throttle[key] = now_mono
+        if persist:
+            try:
+                with SessionLocal() as session:
+                    log_row = JobLog(
+                        job_id=job_id,
+                        stage=stage,
+                        level=level.upper(),
+                        message=message,
+                        payload_json=json.dumps(payload) if payload else None,
+                        created_at=now_utc,
+                    )
+                    session.add(log_row)
+                    session.commit()
+                    entry_id = log_row.id
+            except Exception:
+                pass
 
         with self._lock:
             if not entry_id:
