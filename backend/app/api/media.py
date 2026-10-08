@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.db import Asset, AssetVersion, SessionLocal
+from app.security.playback import PROTECTED_MEDIA_EXTS, require_playback_ticket
 from app.storage.filesystem import LibraryStorage
 
 router = APIRouter(prefix="/media", tags=["media"])
@@ -136,6 +137,13 @@ async def serve_media(
         file_path = parts[1]
 
     storage = LibraryStorage(settings.library_root)
+
+    # Movie delivery artifacts require a short-lived, asset-bound playback
+    # ticket. Artwork remains public so Next.js image optimization and catalog
+    # preloading retain their existing behavior.
+    requested_ext = Path(file_path).suffix.lower()
+    if requested_ext in PROTECTED_MEDIA_EXTS:
+        require_playback_ticket(request, asset_id)
 
     # Check direct asset file (e.g. custom uploaded cover images, posters)
     try:
