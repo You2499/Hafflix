@@ -8,13 +8,13 @@ const MAX_CACHED_SOURCES = 12;
 /**
  * Speculatively pre-warm playback metadata on hover or touchstart (<50ms click-to-play).
  */
-export function preloadPlaybackSource(assetId: string): Promise<PlaybackSource> {
+export function preloadPlaybackSource(assetId: string, playbackTicket: string): Promise<PlaybackSource> {
   const existing = playbackCache.get(assetId);
   if (existing) return existing;
 
   const promise = fetchWithTimeout(
     `/api/v3/playback/${assetId}`,
-    { cache: "default" },
+    { cache: "default", headers: { Authorization: `Bearer ${playbackTicket}` } },
     DEFAULT_API_TIMEOUT_MS,
   )
     .then((res) => {
