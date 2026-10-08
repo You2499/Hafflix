@@ -6,12 +6,17 @@ import { ErrorState } from "@/components/resilience/ErrorState";
 import type { PlaybackSource } from "@/types/v3";
 import { fetchWithTimeout } from "@/lib/api-client";
 import { getCachedPlaybackSource } from "@/lib/playback-cache";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
 
 export default function WatchPage({ params }: { params: Promise<{ assetId: string }> }) {
   const [assetId, setAssetId] = useState<string | null>(null);
   const [source, setSource] = useState<PlaybackSource | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [statusCode, setStatusCode] = useState<number | undefined>(undefined);
+  const { token } = useAuth();
+  const createPlaybackTicket = useMutation(api.playback.createTicket);
 
   useEffect(() => {
     let disposed = false;
@@ -20,11 +25,24 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
       if (disposed) return;
       setAssetId(resolvedAssetId);
 
-      const cachedPromise = getCachedPlaybackSource(resolvedAssetId);
-      void cachedPromise;
-      const dataPromise = fetchWithTimeout(
-        `/api/v3/playback/${resolvedAssetId}`,
-        { cache: "no-store", signal: controller.signal },
+      if (!token) {
+        setError("Playback authorization required.");
+        setStatusCode(401);
+        return;
+      }
+
+      const dataPromise = createPlaybackTicket({
+        authToken: token,
+        assetId: resolvedAssetId,
+      }).then(({ ticket }) =>
+        fetchWithTimeout(
+          `/api/v3/playback/${resolvedAssetId}`,
+          {
+            cache: "no-store",
+            signal: controller.signal,
+            headers: { Authorization: `Bearer ${ticket}` },
+          },
+        ),
       )
         .then(async (response) => {
           if (response.status === 409) {
@@ -48,7 +66,7 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
       disposed = true;
       controller.abort();
     };
-  }, [params]);
+  }, [params, token, createPlaybackTicket]);
 
   if (error) {
     return (
