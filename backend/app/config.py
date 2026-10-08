@@ -11,11 +11,9 @@ def _default_input_dir() -> Path:
     env_val = os.getenv("CINEMA_INPUT_DIR")
     if env_val:
         return Path(env_val).resolve()
-    # Check parent dir (e.g. /movie/data/input) first
     parent_input = Path(__file__).resolve().parent.parent.parent.parent / "data" / "input"
     if parent_input.exists():
         return parent_input
-    # Check current dir (e.g. /movie/data/input)
     local_input = Path(__file__).resolve().parent.parent.parent / "data" / "input"
     return local_input
 
@@ -37,12 +35,10 @@ class Settings(BaseSettings):
     public_media_url: str = "/media"
     tmdb_api_key: str | None = None
     tmdb_read_token: str | None = None
+    playback_secret: str | None = None
 
     @model_validator(mode="after")
     def _anchor_paths(self) -> Settings:
-        # Resolve once at startup: a CWD-relative "./cinema/library" would
-        # otherwise fork databases/libraries whenever a process launches
-        # from a different directory.
         object.__setattr__(self, "library_root", Path(self.library_root).resolve())
         object.__setattr__(self, "input_dir", Path(self.input_dir).resolve())
         return self
