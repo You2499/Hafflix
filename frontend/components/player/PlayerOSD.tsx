@@ -344,24 +344,135 @@ export function PlayerOSD({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [video, onTogglePlay, onToggleStats, showKeyboardHelp, subtitleTracks, onSelectSubtitleTrack, armHideTimer]);
 
+  const pendingSeekRef = useRef<number | null>(null);
+  const seekResumeRef = useRef(false);
+  const clampSeek = (t: number): number => {
+    if (!video) return t;
+    let target = Number.isFinite(t) ? t : 0;
+    target = Math.max(0, target);
+    try {
+      const dur = video.duration;
+      if (Number.isFinite(dur) && dur > 0) target = Math.min(target, Math.max(0, dur - 0.25));
+      const seekable = video.seekable;
+      if (seekable && seekable.length > 0) {
+        // Clamp into the nearest seekable range so Safari native never
+        // lands outside buffered/seekable and parks at 0s forward buffer.
+        let best = target;
+        let bestDist = Infinity;
+        for (let i = 0; i < seekable.length; i += 1) {
+          const s = seekable.start(i);
+          const e = seekable.end(i);
+          if (target >= s && target <= e) {
+            best = target;
+            bestDist = 0;
+            break;
+          }
+          const d = target < s ? s - target : target - e;
+          if (d < bestDist) {
+            bestDist = d;
+            best = target < s ? s + 0.05 : Math.max(s, e - 0.1);
+          }
+        }
+        target = best;
+      }
+    } catch {
+      // ignore — best-effort clamp only
+    }
+    return target;
+  };
+  const doSeek = (timeSeconds: number) => {
+    if (!video) return;
+    const target = clampSeek(timeSeconds);
+    try {
+      const vw = video as HTMLVideoElement & { fastSeek?: (t: number) => void };
+      if (typeof vw.fastSeek === "function" && !video.seeking) {
+        try {
+          vw.fastSeek(target);
+          return;
+        } catch {
+          // fall through to precise seek
+        }
+      }
+      video.currentTime = target;
+    } catch {
+      // ignore seek failures during source swap
+    }
+  };
   const handleSeek = (timeSeconds: number) => {
     if (!video) return;
     // Manual scrub takes over: drop any pending exact-seek correction.
     exactSeekRef.current = null;
-    // Debounce rapid back-to-back seeks (J/L spam, scrub flick): each
-    // currentTime set aborts in-flight fragments; without a seeked gate
-    // the landing error stacks per cycle.
+    // Accumulate rapid +/-10s presses: each press adds to the last
+    // requested target (live element position when idle), never drops.
+    // The old 150ms drop-gate lost presses and left stats/buffer readers
+    // on a stale playhead, reading as "seek broke buffering".
     const now = Date.now();
     const last = (handleSeek as unknown as { _last?: number })._last ?? 0;
-    if (now - last < 150) return;
-    (handleSeek as unknown as { _last?: number })._last = now;
+    const base =
+      pendingSeekRef.current !== null
+        ? pendingSeekRef.current
+        : (() => {
+            try {
+              return video.currentTime;
+            } catch {
+              return timeSeconds;
+            }
+          })();
+    // If this call already carries an absolute target (buttons compute
+    // from live currentTime at click time), prefer it when idle; when a
+    // seek is in flight, accumulate relative deltas instead of jumping
+    // back to a stale base.
+    let target: number;
     try {
-      video.currentTime = timeSeconds;
+      if (pendingSeekRef.current !== null || (video.seeking && now - last < 250)) {
+        const delta = timeSeconds - video.currentTime;
+        target = base + (Number.isFinite(delta) ? delta : 0);
+      } else {
+        target = timeSeconds;
+      }
     } catch {
-      // ignore seek failures during source swap
+      target = timeSeconds;
+    }
+    (handleSeek as unknown as { _last?: number })._last = now;
+    pendingSeekRef.current = clampSeek(target);
+    if (!video.seeking) {
+      seekResumeRef.current = !video.paused;
+      doSeek(pendingSeekRef.current);
+    } else {
+      // Coalesce: fire the latest target on seeked instead of stacking
+      // aborts that leave Safari native parked with 0s forward buffer.
+      return;
     }
     armHideTimer();
   };
+  useEffect(() => {
+    if (!video) return;
+    const onSeekedCoalesced = () => {
+      const pending = pendingSeekRef.current;
+      pendingSeekRef.current = null;
+      if (pending !== null) {
+        try {
+          if (Math.abs(video.currentTime - pending) > 0.35) {
+            pendingSeekRef.current = pending;
+            doSeek(pending);
+            return;
+          }
+        } catch {
+          // fall through to resume
+        }
+      }
+      try {
+        if (seekResumeRef.current && video.paused && video.readyState >= 2) {
+          void video.play().catch(() => undefined);
+        }
+      } catch {
+        // ignore
+      }
+      seekResumeRef.current = false;
+    };
+    video.addEventListener("seeked", onSeekedCoalesced);
+    return () => video.removeEventListener("seeked", onSeekedCoalesced);
+  }, [video]);
 
   // Exact marker jumps: bypass the scrub debounce and correct landing
   // drift once. currentTime sets land on keyframes, so the first 'seeked'
@@ -375,7 +486,7 @@ export function PlayerOSD({
   } | null>(null);
   const handleSeekExact = (timeSeconds: number) => {
     if (!video) return;
-    const target = Math.max(0, timeSeconds);
+    const target = clampSeek(Math.max(0, timeSeconds));
     const prev = exactSeekRef.current;
     if (prev?.timer) window.clearTimeout(prev.timer);
     if (prev) video.removeEventListener("seeked", prev.settled);
@@ -604,7 +715,16 @@ export function PlayerOSD({
 
             <button
               type="button"
-              onClick={() => handleSeek(Math.max(0, currentTime - 10))}
+              onClick={() => {
+                if (!video) return;
+                let base = currentTime;
+                try {
+                  base = video.currentTime;
+                } catch {
+                  // fall back to state
+                }
+                handleSeek(Math.max(0, base - 10));
+              }}
               className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
               aria-label="Back 10 seconds"
             >
@@ -612,7 +732,18 @@ export function PlayerOSD({
             </button>
             <button
               type="button"
-              onClick={() => handleSeek(Math.min(duration, currentTime + 10))}
+              onClick={() => {
+                if (!video) return;
+                let base = currentTime;
+                let dur = duration;
+                try {
+                  base = video.currentTime;
+                  if (Number.isFinite(video.duration)) dur = video.duration;
+                } catch {
+                  // fall back to state
+                }
+                handleSeek(Math.min(dur, base + 10));
+              }}
               className="sr-focusable rounded-full p-2 text-white/75 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white"
               aria-label="Forward 10 seconds"
             >

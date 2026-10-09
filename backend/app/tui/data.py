@@ -219,19 +219,18 @@ def resolve_engine(
     use_videotoolbox: bool = False,
 ) -> str:
     """Mirror app/encode Encoder policy so the box names the real encoder:
-    DV is always software libx265, tonemap/AV1 force software, otherwise
-    the platform VideoToolbox preference decides."""
+    DV is always software libx265 (RPU demands it), AV1 has no Apple Silicon
+    HW encoder ever, otherwise the platform VideoToolbox preference decides —
+    including tonemapped SDR (tonemap+setparams stamps bt709 before VT)."""
     name = (codec or "").lower()
     if dv_profile is not None:
         return "x265 CPU"
-    if tonemap:
-        return {"h264": "x264 CPU", "hevc": "x265 CPU"}.get(name, f"{name} CPU")
+    if name == "av1":
+        return "SVT CPU"
     if name == "h264":
         return "VT HW" if use_videotoolbox else "x264 CPU"
     if name == "hevc":
         return "VT HW" if use_videotoolbox else "x265 CPU"
-    if name == "av1":
-        return "SVT CPU"
     return "—"
 
 

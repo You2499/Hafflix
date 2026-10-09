@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app.analysis.title_treatment import TitleBand, detect_title_bands, extract_title
 from app.config import settings
-from app.db import Asset, SessionLocal
+from app.db import Asset, SessionLocal, utc_now
 from app.storage.filesystem import media_file_url
 
 router = APIRouter(prefix="/api/v3/assets", tags=["title-treatment"])
@@ -135,6 +135,23 @@ def _asset_or_404(session, asset_id: str) -> Asset:
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     return asset
+
+
+def _touch_asset(asset_id: str) -> None:
+    """Bump the asset row so list-level ETags notice artwork-only changes.
+
+    Overlays/posters/sources live on disk, not in the row — without this,
+    a re-cut would keep the old ETag and polling clients would never
+    re-fetch the new `?v=` URLs.
+    """
+    try:
+        with SessionLocal() as session:
+            asset = session.get(Asset, asset_id)
+            if asset is not None:
+                asset.updated_at = utc_now()
+                session.commit()
+    except Exception:
+        pass
 
 
 def _band_payload(band: TitleBand) -> TitleBandPayload:
@@ -292,6 +309,7 @@ def save(asset_id: str, params: TitleParams) -> SaveResponse:
     )
     shutil.rmtree(_token_dir(params.token), ignore_errors=True)
     treatment_url = media_file_url(asset_id, TITLE_FILENAME, target)
+    _touch_asset(asset_id)
     _sync_treatment_to_convex_if_ready(asset_id, treatment_url)
     return SaveResponse(
         url=treatment_url,
@@ -443,6 +461,7 @@ def save_png(
         json.dumps(meta, indent=2), encoding="utf-8"
     )
     treatment_url = media_file_url(asset_id, TITLE_FILENAME, target)
+    _touch_asset(asset_id)
     _sync_treatment_to_convex_if_ready(asset_id, treatment_url)
     return SaveResponse(
         url=treatment_url,
@@ -535,6 +554,7 @@ def replace_source(
             asset_row.poster_url = poster_url
             session.commit()
     source_url = media_file_url(asset_id, target.name, target)
+    _touch_asset(asset_id_val)
     overlay_target = asset_dir / TITLE_FILENAME
     if overlay_target.is_file():
         _sync_treatment_to_convex_if_ready(
@@ -645,8 +665,11 @@ def update_display(asset_id: str, body: DisplayUpdate) -> CurrentResponse:
     display["w"] = body.w
     meta["display"] = {k: v for k, v in display.items() if v is not None or k == "scale"}
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    _touch_asset(asset_id_val)
     return CurrentResponse(
-        url=f"/media/{asset_id}/{TITLE_FILENAME}", params=meta
+        url=media_file_url(asset_id, TITLE_FILENAME, asset_dir / TITLE_FILENAME),
+        params=meta,
+        source_url=media_file_url(asset_id, stored.name, stored) if (stored := _stored_source(asset_dir)) else None,
     )
 
 
@@ -665,4 +688,5 @@ def remove(asset_id: str) -> None:
     for stale in asset_dir.glob(f"{TITLE_SOURCE_STEM}.*"):
         with suppress(OSError):
             stale.unlink(missing_ok=True)
+    _touch_asset(asset_id_val)
     return None

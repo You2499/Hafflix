@@ -206,7 +206,10 @@ def test_resolve_engine_mirrors_encoder_policy() -> None:
     from app.tui import data as ops
 
     assert ops.resolve_engine("hevc", dv_profile="8.1", use_videotoolbox=True) == "x265 CPU"
-    assert ops.resolve_engine("h264", tonemap=True, use_videotoolbox=True) == "x264 CPU"
+    # Tonemapped SDR rides VideoToolbox HW (tonemap+setparams stamps bt709
+    # before VT) — matches Encoder._resolve_use_videotoolbox, HW-only pipeline.
+    assert ops.resolve_engine("h264", tonemap=True, use_videotoolbox=True) == "VT HW"
+    assert ops.resolve_engine("hevc", tonemap=True, use_videotoolbox=True) == "VT HW"
     assert ops.resolve_engine("h264", use_videotoolbox=True) == "VT HW"
     assert ops.resolve_engine("hevc", use_videotoolbox=True) == "VT HW"
     assert ops.resolve_engine("hevc", use_videotoolbox=False) == "x265 CPU"

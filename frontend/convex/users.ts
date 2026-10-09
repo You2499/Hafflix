@@ -32,6 +32,38 @@ async function mintSession(ctx: MutationCtx, userId: string) {
   return row;
 }
 
+/**
+ * Max live tokens per profile. Browsers mint one row per sign-in and
+ * sessionStorage is tab-scoped, so closed tabs orphan their rows until
+ * the 30d TTL — without a cap an active account accumulates dozens.
+ */
+export const MAX_SESSIONS_PER_USER = 10;
+
+/**
+ * Hygiene for one profile: drop its expired rows, then keep only the N
+ * most-recent live rows. Returns counts for logging/support display.
+ */
+export async function pruneSessionsForUser(ctx: MutationCtx, userId: string, keep = MAX_SESSIONS_PER_USER) {
+  const now = Date.now();
+  const rows = (await ctx.db.query("sessions").collect()).filter((s) => s.userId === userId);
+  let expired = 0;
+  for (const r of rows) {
+    if (r.expiresAt <= now) {
+      await ctx.db.delete(r._id);
+      expired += 1;
+    }
+  }
+  const live = rows
+    .filter((r) => r.expiresAt > now)
+    .sort((a, b) => b.createdAt - a.createdAt);
+  let capped = 0;
+  for (const r of live.slice(keep)) {
+    await ctx.db.delete(r._id);
+    capped += 1;
+  }
+  return { expired, capped };
+}
+
 /** Resolve the live user behind a token. Null when unknown, expired, or disabled. */
 async function getSessionUser(ctx: QueryCtx | MutationCtx, token: string) {
   if (!token) return null;
@@ -74,6 +106,9 @@ export async function requireAdminSession(ctx: MutationCtx, token: string) {
 /**
  * List all users for the Admin Console.
  * NOTE: Never return password hashes or salts to the client!
+ * NOTE: Kept open for first-run bootstrap + AdminGuard directoryEmpty check
+ * + public profile directory. The Admin Users hub must use the gated
+ * `adminUsers.adminList` instead so viewer tokens cannot enumerate accounts.
  */
 export const list = query({
   args: {},
@@ -303,6 +338,9 @@ export const createProfile = mutation({
     });
 
     const session = await mintSession(ctx, String(userId));
+
+    // New profile, clean slate — still prune defensively (no-op normally).
+    await pruneSessionsForUser(ctx, String(userId));
 
     return {
       userId,
@@ -742,6 +780,10 @@ export const login = mutation({
 
     const session = await mintSession(ctx, String(user._id));
 
+    // Every sign-in orphans the previous tab's row (sessionStorage is
+    // tab-scoped), so prune here: expired rows go, live rows cap at 10.
+    await pruneSessionsForUser(ctx, String(user._id));
+
     return {
       success: true,
       userId: user._id,
@@ -749,5 +791,46 @@ export const login = mutation({
       role: user.role,
       token: session.token,
     };
+  },
+});
+
+/**
+ * Maintenance: sweep expired sessions table-wide and enforce the per-user
+ * cap. Guarded by the backend sync secret (same credential as the movie
+ * webhooks), so it can run headless via `convex run` and future crons —
+ * never by a user token.
+ */
+export const cleanupExpiredSessions = mutation({
+  args: {
+    secret: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const expected = process.env.CONVEX_SYNC_SECRET || "hafflix-cinema-convex-sync-secret-2026";
+    if (!args.secret || args.secret !== expected) {
+      throw new Error("Unauthorized.");
+    }
+    const now = Date.now();
+    const sessions = await ctx.db.query("sessions").collect();
+    let expired = 0;
+    const liveByUser = new Map<string, typeof sessions>();
+    for (const s of sessions) {
+      if (s.expiresAt <= now) {
+        await ctx.db.delete(s._id);
+        expired += 1;
+      } else {
+        const bucket = liveByUser.get(s.userId);
+        if (bucket) bucket.push(s);
+        else liveByUser.set(s.userId, [s]);
+      }
+    }
+    let capped = 0;
+    for (const rows of liveByUser.values()) {
+      rows.sort((a, b) => b.createdAt - a.createdAt);
+      for (const r of rows.slice(MAX_SESSIONS_PER_USER)) {
+        await ctx.db.delete(r._id);
+        capped += 1;
+      }
+    }
+    return { expired, capped };
   },
 });

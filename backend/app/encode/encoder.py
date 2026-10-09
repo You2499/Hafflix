@@ -136,12 +136,16 @@ class Encoder:
         chunks = self._cap_chunks(chunks)
         # Adaptive gate: calm titles (<150 scenes, <=8 chunks, <20min) take
         # the single-pass path (forced cuts + capped VBR keep ~95% of the
-        # shaping at 4 spawns instead of hundreds). Chunking only pays on
-        # Hardware encoder (VideoToolbox) performs best on a single continuous pass
-        # with native VBR rate control and scene-aligned keyframes (no chunking overhead).
+        # shaping at 4 spawns instead of hundreds). Busy titles take the
+        # chunked path on ANY encoder — including VideoToolbox HW — strictly
+        # sequential (slots=1, one chunk at a time, no parallel): each chunk
+        # is a short HW session (~60-120s) with its own ceiling, stream-copy
+        # concat after. Short HW sessions are more reliable than one 2.5hr
+        # session on fanless Air (VT catatonic bug hits long runs), and the
+        # 60s floor + 80 cap bound spawn tax (~16 min on 8700s x 4 rungs).
+        # No software, no parallel, same hevc_videotoolbox encoder per chunk.
         if (
-            not use_videotoolbox
-            and spec.dolby_vision_profile is None
+            spec.dolby_vision_profile is None
             and len(chunks) > 1
             and not (
                 len(allocations) < 150

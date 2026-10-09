@@ -128,11 +128,14 @@ def build_video_command(
     if encoder == "libsvtav1":
         rate_args = ["-b:v", str(spec.max_bitrate_bps)]
     else:
-        # Constrained VBR: allow 1.50x peak burst headroom for high-complexity/action
-        # scenes with a 2.50x VBV buffer, rather than clamping maxrate == b:v (which
-        # forces CBR and starves action scenes).
-        max_burst_bps = int(spec.max_bitrate_bps * 1.50)
-        buffer_size_bps = int(spec.max_bitrate_bps * 2.50)
+    # Constrained VBR: allow 2.0x peak burst headroom for high-complexity/action
+    # scenes with a 3.5x VBV buffer, rather than clamping maxrate == b:v (which
+    # forces CBR and starves action scenes). HW-only (VideoToolbox + x264/x265
+    # share this path; SVT-AV1 takes -b:v alone above). Larger VBV lets a 12M
+    # average spike to 24M for a 6s swing segment then fall back for dialogue
+    # — same average, correct distribution. Sequential-safe, no extra spawns.
+        max_burst_bps = int(spec.max_bitrate_bps * 2.0)
+        buffer_size_bps = int(spec.max_bitrate_bps * 3.5)
         rate_args = [
             "-b:v", str(spec.max_bitrate_bps),
             "-maxrate", str(max_burst_bps),

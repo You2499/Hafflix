@@ -8,6 +8,11 @@ export const POSTER_SIZES =
   "(max-width: 640px) 70vw, (max-width: 1024px) 35vw, 320px";
 export const WIDE_SIZES =
   "(max-width: 640px) 85vw, (max-width: 1024px) 45vw, 380px";
+// Hero is inset (px-3..px-12) and never needs 3840w: capping sizes at
+// 1920px keeps Next from serving the 3248x2160 / 1.8 MB variant as LCP
+// (Lighthouse: 1197 KB oversize + 633 KB over-compression waste).
+export const HERO_SIZES =
+  "(max-width: 640px) 100vw, (max-width: 1280px) 100vw, 1920px";
 
 interface TitleArtworkProps {
   src: string | null;
@@ -28,7 +33,7 @@ interface TitleArtworkProps {
  */
 export function TitleArtwork({ src, title, layout, eager, dimmed, reveal, onLoad, onError }: TitleArtworkProps) {
   const aspect = layout === "poster" ? "aspect-[2/3]" : layout === "wide" ? "aspect-video" : "absolute inset-0";
-  const sizes = layout === "poster" ? POSTER_SIZES : layout === "wide" ? WIDE_SIZES : "100vw";
+  const sizes = layout === "poster" ? POSTER_SIZES : layout === "wide" ? WIDE_SIZES : HERO_SIZES;
 
   if (!src) {
     return (

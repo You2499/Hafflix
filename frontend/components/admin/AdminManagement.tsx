@@ -21,7 +21,7 @@ const TAB_HEADERS: Record<VisibleTab, { title: string; desc: string }> = {
   processing: { title: "Processing", desc: "Jobs waiting and running. Select a job to inspect stages, metrics, and logs." },
   library: { title: "Library", desc: "Playable titles and artwork. Delete removes files." },
   database: { title: "Database", desc: "Records, storage, and maintenance." },
-  users: { title: "Users", desc: "Viewer and administrator accounts, credentials, and access control." },
+  users: { title: "Users", desc: "Accounts, activity, watch state, and support actions. Select a user to inspect." },
 };
 
 function normalizeTab(raw: string | null): VisibleTab {

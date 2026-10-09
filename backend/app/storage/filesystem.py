@@ -27,6 +27,31 @@ def media_file_url(asset_id: str, filename: str, path: Path) -> str:
     return url
 
 
+def version_artwork_url(
+    asset_id: str, url: str | None, library_root: Path | str
+) -> str | None:
+    """Attach a fresh mtime token to a stored artwork URL.
+
+    The single canonical implementation every reader uses (library,
+    playback, Convex sync, heal branches): rows written before URL
+    versioning hold bare ``/media/{id}/...`` paths, so resolve back to disk
+    and re-stamp. Overwrites bust browser/optimizer caches; external URLs
+    and missing files pass through untouched.
+    """
+    if not url:
+        return url
+    try:
+        clean = url.split("?")[0]
+        prefix = f"/media/{asset_id}/"
+        rel = clean[len(prefix):] if clean.startswith(prefix) else Path(clean).name
+        candidate = Path(library_root) / "assets" / asset_id / rel
+        if candidate.is_file():
+            return media_file_url(asset_id, rel, candidate)
+    except (OSError, ValueError):
+        pass
+    return url
+
+
 class StorageError(RuntimeError):
     pass
 

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
 import { etaLabel, viewerDuration } from "@/lib/catalog-selectors";
+import { optimizedTreatment } from "@/lib/treatment";
 import { TitleArtwork } from "./TitleArtwork";
 import { hrefForWatch, prewarmTitle } from "@/lib/watch-handoff";
 import { ActionButton } from "./primitives/ActionButton";
@@ -225,9 +226,13 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   ref={treatmentRef}
-                  src={treatmentUrl}
+                  src={(treatmentUrl && optimizedTreatment(treatmentUrl, 640)) || treatmentUrl || ""}
                   alt={title}
+                  width={480}
+                  height={160}
                   draggable={false}
+                  loading="eager"
+                  fetchPriority="high"
                   decoding="async"
                   onLoad={handleTreatmentLoad}
                   onError={handleTreatmentError}

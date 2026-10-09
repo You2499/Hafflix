@@ -148,12 +148,17 @@ class VmafProductionHandlers(ProductionHandlers):
                 f"searching in {fallback.upper()} instead of DV (VMAF compares consistent grades)",
                 "WARNING",
             )
+        from app.encode.planner import mean_complexity as _mean_cplx
+
+        _cmean = _mean_cplx([getattr(s, "complexity", 0.0) for s in scenes])
         specs = {
             (spec.codec, spec.width, spec.height): spec
             for spec in build_verified_plan(
                 self._probe(context),
                 source_path=self._source(context),
                 on_dolby_vision_fallback=_note_dolby_vision_fallback,
+                complexity_mean=_cmean,
+                scene_count=len(scenes),
             ).video_renditions
         }
         valid_rows = []
@@ -197,7 +202,9 @@ class VmafProductionHandlers(ProductionHandlers):
 
         _safe_log(
             context,
-            f"[QUALITY_SEARCH] Initiating convex-hull VMAF optimization across {total_renditions} renditions (target VMAF: {QualitySearchPolicy().target_vmaf:.1f})",
+            f"[QUALITY_SEARCH] Initiating worst-case VMAF optimization across {total_renditions} renditions "
+            f"(target worst VMAF: {QualitySearchPolicy().target_vmaf:.1f}, 7 slices incl. short hard cuts + max, "
+            f"HW-only VT samples, strictly sequential)",
             "INFO",
             {"total_renditions": total_renditions},
         )
@@ -218,51 +225,93 @@ class VmafProductionHandlers(ProductionHandlers):
         start_bound = 180.0 if total_duration >= 600.0 else (total_duration * 0.10)
         end_bound = (total_duration - 300.0) if total_duration >= 600.0 else (total_duration * 0.90)
         slice_duration = 4.0
-        # Active scenes: must be long enough for slice and have real visual complexity
-        # (complexity >= 0.15 eliminates static black screens, dark transitions, or title cards)
-        candidates = [
+        # New pipeline: 7 slices incl. short hard cuts + max. Long scenes
+        # (>=4.5s) take centered 4s slices as before; short hard scenes
+        # (2.0-4.5s, complexity>=0.40) are tested via a 4s window centered
+        # on the scene and clamped into bounds — so 2s swings count instead
+        # of being thrown away (Spider-Man lost 66% of scenes before).
+        # Quantiles p15/p30/p50/p70/p85/p95/max guarantee the hardest slice
+        # is always in the set. Sequential, HW-only, no parallel.
+        long_candidates = [
             s for s in scenes
             if s.start_seconds >= start_bound
             and (s.end_seconds - s.start_seconds) >= (slice_duration + 0.5)
             and getattr(s, "complexity", 0.0) >= 0.15
         ]
-        if len(candidates) < 5:
-            candidates = [
+        if len(long_candidates) < 7:
+            long_candidates = [
                 s for s in scenes
                 if s.start_seconds >= start_bound
                 and (s.end_seconds - s.start_seconds) >= (slice_duration + 0.5)
                 and getattr(s, "complexity", 0.0) >= 0.05
             ]
+        short_hard = [
+            s for s in scenes
+            if s.start_seconds >= start_bound
+            and 2.0 <= (s.end_seconds - s.start_seconds) < (slice_duration + 0.5)
+            and getattr(s, "complexity", 0.0) >= 0.40
+        ]
+        short_hard = sorted(short_hard, key=lambda s: getattr(s, "complexity", 0.0), reverse=True)[:2]
+        candidates = list(long_candidates)
+        # Merge short-hards if they outrank the soft tail (avoid duplicates).
+        seen_ids = {id(s) for s in candidates}
+        for s in short_hard:
+            if id(s) not in seen_ids:
+                candidates.append(s)
 
-        if len(candidates) >= 5:
+        def _slice_offset_for(scene) -> float:
+            dur = scene.end_seconds - scene.start_seconds
+            if dur >= slice_duration + 0.5:
+                return scene.start_seconds + max(0.5, (dur - slice_duration) / 2.0)
+            center = (scene.start_seconds + scene.end_seconds) / 2.0
+            off = center - slice_duration / 2.0
+            return min(max(off, max(0.0, start_bound)), max(0.0, end_bound - slice_duration))
+
+        if len(candidates) >= 7:
             sorted_scenes = sorted(candidates, key=lambda s: getattr(s, "complexity", 0.0))
-            p20 = sorted_scenes[int(len(sorted_scenes) * 0.20)]
-            p40 = sorted_scenes[int(len(sorted_scenes) * 0.40)]
-            p60 = sorted_scenes[int(len(sorted_scenes) * 0.60)]
-            p80 = sorted_scenes[int(len(sorted_scenes) * 0.80)]
-            p95 = sorted_scenes[int(len(sorted_scenes) * 0.95)]
-            selected = [p20, p40, p60, p80, p95]
-            slice_offsets = [
-                s.start_seconds + max(0.5, (s.end_seconds - s.start_seconds - slice_duration) / 2.0)
-                for s in selected
+            n = len(sorted_scenes)
+            picks = [
+                sorted_scenes[min(n - 1, int(n * 0.15))],
+                sorted_scenes[min(n - 1, int(n * 0.30))],
+                sorted_scenes[min(n - 1, int(n * 0.50))],
+                sorted_scenes[min(n - 1, int(n * 0.70))],
+                sorted_scenes[min(n - 1, int(n * 0.85))],
+                sorted_scenes[min(n - 1, int(n * 0.95))],
+                sorted_scenes[n - 1],
             ]
+            # De-dupe while keeping max guaranteed last.
+            uniq: list = []
+            for s in picks:
+                if all(s is not u for u in uniq):
+                    uniq.append(s)
+            # Top up from hardest shorts if dedupe shrank us.
+            for s in sorted(short_hard, key=lambda s: getattr(s, "complexity", 0.0), reverse=True):
+                if len(uniq) >= 7:
+                    break
+                if all(s is not u for u in uniq):
+                    uniq.insert(len(uniq) - 1, s)
+            selected = uniq[:7]
+            # Guarantee max-complexity scene overall is represented.
+            hardest = max(candidates, key=lambda s: getattr(s, "complexity", 0.0))
+            if all(hardest is not u for u in selected):
+                selected[-1] = hardest
+            slice_offsets = [_slice_offset_for(s) for s in selected]
         elif len(candidates) >= 3:
             sorted_scenes = sorted(candidates, key=lambda s: getattr(s, "complexity", 0.0))
             low_idx = int(len(sorted_scenes) * 0.25)
             mid_idx = int(len(sorted_scenes) * 0.50)
             high_idx = int(len(sorted_scenes) * 0.80)
             selected = [sorted_scenes[low_idx], sorted_scenes[mid_idx], sorted_scenes[high_idx]]
-            slice_offsets = [
-                s.start_seconds + max(0.5, (s.end_seconds - s.start_seconds - slice_duration) / 2.0)
-                for s in selected
-            ]
+            slice_offsets = [_slice_offset_for(s) for s in selected]
         else:
             slice_offsets = [
-                total_duration * 0.20,
+                total_duration * 0.15,
+                total_duration * 0.25,
                 total_duration * 0.35,
                 total_duration * 0.50,
                 total_duration * 0.65,
                 total_duration * 0.80,
+                total_duration * 0.90,
             ]
         ref_snippets: list[Path] = []
         ref_dir = sample_root / "ref_slices"
@@ -395,14 +444,20 @@ class VmafProductionHandlers(ProductionHandlers):
                 if not scores or total_frames <= 0:
                     raise RuntimeError("VMAF produced no comparable frames")
 
-                composite_score = sum(scores) / len(scores)
-                last_vmaf = VmafResult(score=composite_score, frames=total_frames)
+                # New pipeline: judge by WORST slice, not mean. Mean hid a 90
+                # action slice behind four 97+ dialogue slices (Spider-Man
+                # shipped 4.6M at mean-95 while action sat ~90). Worst forces
+                # bits up until the hardest of the 7 passes. Mean still logged
+                # for visibility; search drives on min.
+                worst_score = min(scores)
+                mean_score = sum(scores) / len(scores)
+                last_vmaf = VmafResult(score=worst_score, frames=total_frames)
 
                 record(
                     f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} | "
-                    f"Test #{eval_iter}: {bitrate // 1000:,} kbps -> composite VMAF {composite_score:.2f} ({total_frames} frames across {len(scores)} scenes)",
+                    f"Test #{eval_iter}: {bitrate // 1000:,} kbps -> worst VMAF {worst_score:.2f} (mean {mean_score:.2f}) ({total_frames} frames across {len(scores)} scenes)",
                     "INFO",
-                    {"vmaf": round(composite_score, 2), "bitrate_kbps": bitrate // 1000, "rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions} (iter {eval_iter})"},
+                    {"vmaf": round(worst_score, 2), "vmaf_mean": round(mean_score, 2), "vmaf_min": round(worst_score, 2), "bitrate_kbps": bitrate // 1000, "rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions} (iter {eval_iter})"},
                 )
 
                 # Smoothly glide intermediate progress bar across test iterations
@@ -414,24 +469,36 @@ class VmafProductionHandlers(ProductionHandlers):
                     context,
                     current_pct,
                     {
-                        "step": f"Rendition {r_idx}/{total_renditions} · test #{eval_iter} ({bitrate // 1000:,} kbps -> VMAF {composite_score:.1f})",
+                        "step": f"Rendition {r_idx}/{total_renditions} · test #{eval_iter} ({bitrate // 1000:,} kbps -> VMAF {worst_score:.1f} worst)",
                         "rendition": f"{r_codec.upper()} {r_width}x{r_height}",
                         "bitrate_kbps": bitrate // 1000,
-                        "vmaf": round(composite_score, 2),
+                        "vmaf": round(worst_score, 2),
                     },
                 )
                 return last_vmaf.score
 
+            from app.encode.quality_search import (
+                early_stop_for_title,
+                iterations_for_title,
+            )
+
             baseline_policy = QualitySearchPolicy()
             min_floor = getattr(base_spec, "min_bitrate_bps", baseline_policy.minimum_bitrate_bps)
+            # Action-class: 5 guesses + tight 0.5 stop; calm: 3 + 0.8.
+            # Strictly sequential (slots=1), HW-only samples, no parallel.
+            action_iters = iterations_for_title(scene_inputs)
+            action_stop = early_stop_for_title(scene_inputs)
             policy = QualitySearchPolicy(
                 target_vmaf=92.0,
                 minimum_bitrate_bps=min(min_floor, maximum_bitrate),
                 maximum_bitrate_bps=maximum_bitrate,
+                iterations=action_iters,
+                early_stop_vmaf=action_stop,
             )
             record(
-                f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] Starting VMAF search for {r_codec.upper()} {r_width}x{r_height} "
-                f"(floor: {policy.minimum_bitrate_bps // 1000:,} kbps, cap: {maximum_bitrate // 1000:,} kbps, target: {getattr(policy, 'target_vmaf', 92.0):.1f})...",
+                f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] Starting worst-case VMAF search for {r_codec.upper()} {r_width}x{r_height} "
+                f"(floor: {policy.minimum_bitrate_bps // 1000:,} kbps, cap: {maximum_bitrate // 1000:,} kbps, target worst: {getattr(policy, 'target_vmaf', 92.0):.1f}, "
+                f"slices: {len(ref_snippets)}, iters: {action_iters})...",
                 "INFO",
                 {"rendition": f"{r_codec.upper()} {r_width}x{r_height}", "step": f"Rendition {r_idx}/{total_renditions}"},
             )
@@ -441,11 +508,22 @@ class VmafProductionHandlers(ProductionHandlers):
             if not result.target_reached:
                 record(
                     f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} "
-                    f"could not reach target VMAF {getattr(policy, 'target_vmaf', 90.0):.1f} "
-                    f"(best {result.vmaf:.2f} at cap {maximum_bitrate // 1000:,} kbps) — "
+                    f"could not reach worst-case target VMAF {getattr(policy, 'target_vmaf', 90.0):.1f} "
+                    f"(worst {result.vmaf:.2f} at cap {maximum_bitrate // 1000:,} kbps) — "
                     "shipping capped bitrate, flagged for review",
                     "WARN",
                     {"rendition": f"{r_codec.upper()} {r_width}x{r_height}", "target_reached": False},
+                )
+            elif result.bitrate_bps >= int(maximum_bitrate * 0.80):
+                # Near-cap saturation: +50% bits buys <1 VMAF on grain/noise.
+                # Ship it (cap prevents explosion) but surface it loudly —
+                # admin UI + logs show this as diminishing-returns, never silent.
+                record(
+                    f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} "
+                    f"near-cap saturation: {result.bitrate_bps // 1000:,} kbps is >=80% of cap "
+                    f"(worst {result.vmaf:.2f}) — diminishing returns, review grain/noise",
+                    "WARNING",
+                    {"rendition": f"{r_codec.upper()} {r_width}x{r_height}", "target_reached": True, "saturated": True},
                 )
             allocations = allocate_scene_bitrates(scene_inputs, result.bitrate_bps)
             return {
@@ -537,7 +615,7 @@ class VmafProductionHandlers(ProductionHandlers):
                 _safe_log(
                     context,
                     f"[QUALITY_SEARCH] [{outcome['r_idx']}/{total_renditions}] {outcome['codec'].upper()} {outcome['width']}x{outcome['height']} "
-                    f"CONVERGED: {outcome['bitrate_bps'] // 1000:,} kbps with VMAF {outcome['vmaf']:.2f}",
+                    f"CONVERGED worst-case: {outcome['bitrate_bps'] // 1000:,} kbps with worst VMAF {outcome['vmaf']:.2f}",
                     "SUCCESS",
                     {"vmaf": round(outcome["vmaf"], 2), "bitrate_kbps": outcome["bitrate_bps"] // 1000, "rendition": f"{outcome['codec'].upper()} {outcome['width']}x{outcome['height']}", "rendition_index": outcome["r_idx"], "rendition_total": total_renditions},
                 )
@@ -558,15 +636,32 @@ class VmafProductionHandlers(ProductionHandlers):
                 safe_heartbeat()
 
         # Enforce Monotonic Ladder & Minimum Bitrate Invariants
+        # New pipeline: floor is dynamic (pixels*0.08*fps for action-class,
+        # 500k baseline otherwise) via planner.dynamic_floor_bps — never a
+        # hardcoded constant. HW-only, calm titles unaffected.
+        from app.encode.planner import dynamic_floor_bps
+
+        try:
+            _probe_fps = float(getattr(self._probe(context).video, "fps", 0.0) or 0.0) or None
+        except Exception:
+            _probe_fps = None
+        try:
+            _mean_c = sum(getattr(s, "complexity", 0.0) for s in scenes) / max(1, len(scenes))
+        except Exception:
+            _mean_c = None
         for row in rows:
             spec = specs.get((row.codec, row.width, row.height))
-            floor = getattr(spec, "min_bitrate_bps", 500_000) if spec else 500_000
+            planned_floor = getattr(spec, "min_bitrate_bps", 500_000) if spec else 500_000
+            dyn_floor = dynamic_floor_bps(row.width, row.height, _probe_fps, _mean_c, len(scenes))
+            floor = max(int(planned_floor or 0), int(dyn_floor or 0), 500_000)
             if row.bitrate_bps < floor:
                 _safe_log(
                     context,
-                    f"[QUALITY_SEARCH] Enforcing resolution floor on {row.codec.upper()} {row.width}x{row.height}: "
-                    f"raising from {row.bitrate_bps // 1000:,} kbps to floor {floor // 1000:,} kbps",
-                    "INFO",
+                    f"[QUALITY_SEARCH] Enforcing dynamic action floor on {row.codec.upper()} {row.width}x{row.height}: "
+                    f"raising from {row.bitrate_bps // 1000:,} kbps to floor {floor // 1000:,} kbps "
+                    f"(pixels*0.08*fps guardrail for action-class)",
+                    "WARNING",
+                    {"rendition": f"{row.codec.upper()} {row.width}x{row.height}", "floor_kbps": floor // 1000},
                 )
                 row.bitrate_bps = floor
 

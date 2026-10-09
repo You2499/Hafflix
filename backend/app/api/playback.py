@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
+from app.config import settings
 from app.db import (
     Asset,
     AssetVersion,
@@ -16,8 +17,15 @@ from app.db import (
     VideoRendition,
 )
 from app.domain.models import PlaybackSource, QualityBadges, SubtitleTrackPayload
+from app.storage.filesystem import media_file_url, version_artwork_url
 
 router = APIRouter(prefix="/api/v3/playback", tags=["playback"])
+
+
+def _versioned_artwork(asset_id: str, url: str | None) -> str | None:
+    from app.config import settings
+
+    return version_artwork_url(asset_id, url, settings.library_root)
 
 
 def _subtitle_url(asset_id: str, version: AssetVersion, track: SubtitleTrack) -> str:
@@ -259,8 +267,8 @@ def playback(asset_id: str) -> PlaybackSource:
             quality=QualityBadges.model_validate(
                 json.loads(asset.quality_badges_json or "{}")
             ),
-            poster_url=asset.poster_url,
-            backdrop_url=asset.backdrop_url,
+            poster_url=_versioned_artwork(asset.id, asset.poster_url),
+            backdrop_url=_versioned_artwork(asset.id, asset.backdrop_url),
             release_year=asset.release_year,
             runtime_min=asset.runtime_min,
             synopsis=asset.synopsis,

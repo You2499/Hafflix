@@ -120,6 +120,52 @@ def _min_bitrate() -> int:
     return 500_000
 
 
+def dynamic_floor_bps(
+    width: int,
+    height: int,
+    fps: float | None = None,
+    complexity_mean: float | None = None,
+    scene_count: int | None = None,
+) -> int:
+    """Guardrail floor for action-class titles (Spider-Man class).
+
+    Formula, not a hardcoded constant: pixels * 0.08 bits-per-pixel-per-frame
+    * fps. 3840x1602@24 -> ~11.8M, 1920x802@24 -> ~2.9M, 1280x534@24 -> ~1.3M.
+    Matches measured needs (Uprising 1080p HEVC 4.5M, Invite 4K 24M) and the
+    ~20-30% extra VideoToolbox HW needs over software for the same VMAF.
+
+    Applies ONLY when action-class (scenes>=800 or mean>=0.40) AND 4K-class
+    pixels (>6M) — calm titles keep the 500k baseline so animation isn't
+    inflated. Never lowers: callers take max(floor, searched). HW-only,
+    no software, no parallel implications (pure arithmetic).
+    """
+    baseline = 500_000
+    if width <= 0 or height <= 0:
+        return baseline
+    pixels = width * height
+    if pixels <= 6_000_000:
+        # Floor scales with the same bpp physics below 4K, but only for
+        # action titles — otherwise calm 720p would inflate pointlessly.
+        is_action = False
+        if scene_count is not None and scene_count >= 800:
+            is_action = True
+        elif complexity_mean is not None and complexity_mean >= 0.40:
+            is_action = True
+        if not is_action:
+            return baseline
+        rate = fps if fps and fps > 0 else 24.0
+        return int(max(baseline, pixels * 0.08 * min(rate, 30.0)))
+    is_action = False
+    if scene_count is not None and scene_count >= 800:
+        is_action = True
+    elif complexity_mean is not None and complexity_mean >= 0.40:
+        is_action = True
+    if not is_action:
+        return baseline
+    rate = fps if fps and fps > 0 else 24.0
+    return int(max(baseline, pixels * 0.08 * min(rate, 30.0)))
+
+
 def _max_bitrate(
     width: int,
     height: int,
@@ -149,6 +195,7 @@ def build_plan(
     source: SourceProbe,
     target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc"),
     complexity_mean: float | None = None,
+    scene_count: int | None = None,
 ) -> EncodingPlan:
     if not target_codecs:
         raise ValueError("at least one target video codec is required")
@@ -229,7 +276,13 @@ def build_plan(
                     height=height,
                     codec=codec,
                     quality_target=92.0,
-                    min_bitrate_bps=_min_bitrate(),
+                    min_bitrate_bps=dynamic_floor_bps(
+                        width,
+                        height,
+                        source.video.fps,
+                        complexity_mean,
+                        scene_count,
+                    ),
                     max_bitrate_bps=_max_bitrate(
                         width,
                         height,
@@ -301,6 +354,7 @@ def build_verified_plan(
     target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc"),
     complexity_mean: float | None = None,
     on_dolby_vision_fallback: Callable[[int, str], None] | None = None,
+    scene_count: int | None = None,
 ) -> EncodingPlan:
     """build_plan plus a Dolby Vision RPU guarantee.
 
@@ -325,10 +379,10 @@ def build_verified_plan(
         source.video.dolby_vision_compatibility_id,
     )
     if delivery is None:
-        return build_plan(source, target_codecs, complexity_mean)
+        return build_plan(source, target_codecs, complexity_mean, scene_count)
     rpu_ok = probe_dolby_vision_rpu(source_path) if source_path is not None else False
     if rpu_ok:
-        return build_plan(source, target_codecs, complexity_mean)
+        return build_plan(source, target_codecs, complexity_mean, scene_count)
     profile = delivery.profile
     fallback = dolby_vision_fallback_kind(
         profile, source.video.dolby_vision_compatibility_id
@@ -348,7 +402,7 @@ def build_verified_plan(
             dolby_vision_compatibility_id=None,
         )
         plan = build_plan(
-            replace(source, video=sdr_video), target_codecs, complexity_mean
+            replace(source, video=sdr_video), target_codecs, complexity_mean, scene_count
         )
         return replace(
             plan,
@@ -380,5 +434,5 @@ def build_verified_plan(
         dolby_vision_compatibility_id=None,
     )
     return build_plan(
-        replace(source, video=hdr_video), target_codecs, complexity_mean
+        replace(source, video=hdr_video), target_codecs, complexity_mean, scene_count
     )

@@ -27,7 +27,7 @@ from app.ingest.validation import (
     safe_title,
 )
 from app.storage.checksums import sha256_file
-from app.storage.filesystem import LibraryStorage
+from app.storage.filesystem import LibraryStorage, media_file_url
 
 router = APIRouter(prefix="/api/v3/ingest", tags=["ingest"])
 
@@ -178,7 +178,7 @@ async def ingest_local(req: LocalIngestRequest) -> dict[str, str]:
         p_ext = source_poster.suffix.lower()
         dest_poster = storage.replace_custom_poster(asset_id, p_ext)
         apfs_clone_file(source_poster, dest_poster)
-        stored_poster_url = f"/media/{asset_id}/poster_custom{p_ext}"
+        stored_poster_url = media_file_url(asset_id, dest_poster.name, dest_poster)
 
     with SessionLocal() as session:
         try:
@@ -321,7 +321,7 @@ async def ingest_upload(
         dest_poster = asset_dir / f"poster_custom{p_ext}"
         content = await poster.read()
         dest_poster.write_bytes(content)
-        stored_poster_url = f"/media/{asset_id}/poster_custom{p_ext}"
+        stored_poster_url = media_file_url(asset_id, dest_poster.name, dest_poster)
 
     with SessionLocal() as session:
         try:
@@ -443,7 +443,7 @@ def ingest(
             if hasattr(poster.file, "seek"):
                 poster.file.seek(0)
             shutil.copyfileobj(poster.file, dst)
-        stored_poster_url = f"/media/{asset_id}/poster_custom{p_ext}"
+        stored_poster_url = media_file_url(asset_id, dest_poster.name, dest_poster)
 
     with SessionLocal() as session:
         try:

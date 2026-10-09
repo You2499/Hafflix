@@ -17,6 +17,7 @@ class QualitySearchPolicy:
     iterations: int = 3
     # Stop once within this VMAF distance of target: the bitrate curve is
     # log-flat near 92, so further bisection buys ~15-30% bits for ~0 score.
+    # Action titles use a tighter 0.5 (see iterations_for_title).
     early_stop_vmaf: float = 0.8
 
     def __post_init__(self) -> None:
@@ -28,6 +29,38 @@ class QualitySearchPolicy:
             raise ValueError("maximum bitrate must be at least the minimum")
         if self.iterations <= 0:
             raise ValueError("iterations must be positive")
+
+
+def is_action_title(scenes: tuple[SceneComplexity, ...]) -> bool:
+    """True for fast-cut / high-complexity features (Spider-Man class).
+
+    Thresholds are deliberately coarse and stable: >=800 scenes (fast-cut
+    action at ~5-6s mean) OR mean complexity >=0.40 (grainy/motion-heavy).
+    Calm dialogue titles (300-400 scenes, ~0.27 mean) stay False.
+    Sequential-safe: pure compute, no I/O.
+    """
+    if not scenes:
+        return False
+    if len(scenes) >= 800:
+        return True
+    mean = sum(scene.combined_score for scene in scenes) / len(scenes)
+    return mean >= 0.40
+
+
+def iterations_for_title(scenes: tuple[SceneComplexity, ...]) -> int:
+    """5 guesses for action (narrow 0.5M-44M to ~1M), 3 otherwise.
+
+    Cost is samples only (each eval is N x 3-4s VT encodes + VMAF) and
+    runs strictly sequential (slots=1) so M2 Air thermals are unaffected
+    beyond ~15-20 min extra on action titles. No parallel, no software.
+    """
+    return 5 if is_action_title(scenes) else 3
+
+
+def early_stop_for_title(scenes: tuple[SceneComplexity, ...]) -> float:
+    """Tighter stop for action (0.5) where the curve is steep on hard
+    slices; loose 0.8 for calm where the curve is log-flat near 92."""
+    return 0.5 if is_action_title(scenes) else 0.8
 
 
 @dataclass(frozen=True)

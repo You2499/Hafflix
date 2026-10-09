@@ -191,3 +191,17 @@ export function getLastSegmentBitrate(): number | null {
   if (lastSegment && Date.now() - lastSegment.at < 30_000) return lastSegment.bps;
   return estimateResourceBandwidthBps();
 }
+
+/**
+ * Age of the newest finished segment (ms since its resource timing fired).
+ * Null when no segment has completed in the last 30s (idle/paused/buffer-full).
+ * Lets native HLS show the same "Frag age" freshness signal hls.js gets
+ * from FRAG_BUFFERED, without any engine-specific plumbing.
+ */
+export function getLastSegmentAgeMs(): number | null {
+  startSegmentObserver();
+  if (lastSegment && Date.now() - lastSegment.at < 30_000) {
+    return Date.now() - lastSegment.at;
+  }
+  return null;
+}

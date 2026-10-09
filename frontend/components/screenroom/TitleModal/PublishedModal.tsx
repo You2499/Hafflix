@@ -10,6 +10,7 @@ import type { LibraryAsset } from "@/types/v3";
 import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
 import { viewerDuration } from "@/lib/catalog-selectors";
+import { optimizedTreatment } from "@/lib/treatment";
 import { hrefForWatch } from "@/lib/watch-handoff";
 import { Skel } from "@/components/primitives/Skeleton";
 import { DialogShell } from "../primitives/DialogShell";
@@ -337,9 +338,13 @@ export function PublishedModal({
                   <div className="max-h-[56px] sm:max-h-[72px] md:max-h-[84px] max-w-[280px] sm:max-w-[360px] md:max-w-[420px] flex items-end drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={asset.titleTreatmentUrl}
+                      src={optimizedTreatment(asset.titleTreatmentUrl, 640) ?? asset.titleTreatmentUrl}
                       alt={asset.title}
+                      width={420}
+                      height={140}
                       draggable={false}
+                      loading="eager"
+                      fetchPriority="high"
                       decoding="async"
                       className="max-h-[56px] sm:max-h-[72px] md:max-h-[84px] w-auto max-w-full object-contain object-left"
                     />

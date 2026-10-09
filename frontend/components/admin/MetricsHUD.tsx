@@ -153,8 +153,8 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
         <p className="mt-1 text-[11px] text-text-secondary truncate font-sans tnum">
           {isQualitySearch
             ? metrics?.bitrate_kbps
-              ? `Testing @ ${formatBitrate(metrics.bitrate_kbps)}`
-              : "Convex-hull bisection"
+              ? `Testing worst @ ${formatBitrate(metrics.bitrate_kbps)}`
+              : "Worst-case bisection (7 slices)"
             : isComplexity
             ? "Spatial & motion analysis"
             : isThumbnails

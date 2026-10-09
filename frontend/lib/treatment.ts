@@ -50,3 +50,18 @@ export function treatmentOverlayStyle(
     transformOrigin: "bottom center",
   };
 }
+
+/**
+ * Route a title-treatment PNG through the Next image optimizer so cards
+ * serve a ~384w WebP (~15–30 KB) instead of the raw 1130px PNG (~500 KB).
+ * Same pattern as CinematicBackdrop's poster optimizer: identical visual
+ * at card sizes (118–213 px display, 384w covers DPR 2), alpha preserved
+ * (PNG → WebP keeps transparency), versioned `?v=mtime` busts the cache.
+ * Non-/media URLs (blobs, data:) pass through untouched. Hero/modal
+ * surfaces pass w=640 (≈480 px display × DPR).
+ */
+export function optimizedTreatment(url: string | null | undefined, width = 384): string | null {
+  if (!url) return null;
+  if (!url.startsWith("/media/")) return url;
+  return `/_next/image?url=${encodeURIComponent(url)}&w=${width}&q=75`;
+}

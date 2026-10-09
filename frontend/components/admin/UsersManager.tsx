@@ -1,39 +1,70 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
-  KeyRound,
   Shield,
   ShieldAlert,
-  Trash2,
   User,
-  UserCheck,
   UserPlus,
-  UserX,
   X,
 } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { ProfileAvatar } from "@/components/auth/ProfileAvatar";
 import { friendlyAuthError } from "@/components/auth";
 import { CustomTextInput } from "../primitives/CustomTextInput";
 import { CustomPasswordInput } from "../primitives/CustomPasswordInput";
 import { PasswordStrengthMeter } from "../primitives/PasswordStrengthMeter";
 import { ConfirmationModal } from "./ConfirmationModal";
 import { SkeletonTable } from "@/components/primitives/Skeleton";
+import { UserOverviewHero } from "./users/UserOverviewHero";
+import { UserToolbar } from "./users/UserToolbar";
+import { UserTable } from "./users/UserTable";
+import { UserDetailDrawer } from "./users/UserDetailDrawer";
+import {
+  filterUsers,
+  sortUsers,
+  type UserSortKey,
+} from "@/lib/user-analytics";
 
 export function UsersManager() {
-  const users = useQuery(api.users.list);
-  const { token } = useAuth();
+  const { token, liveUser } = useAuth();
+  // Open directory check for first-run bootstrap only. The hub itself reads
+  // the gated adminUsers.adminList so viewer tokens cannot enumerate accounts.
+  const directory = useQuery(api.users.list);
+  const adminUsers = useQuery(
+    api.adminUsers.adminList,
+    token ? { authToken: token } : "skip",
+  );
+  const overview = useQuery(
+    api.adminUsers.overview,
+    token ? { authToken: token } : "skip",
+  );
+  const countsByUser = useQuery(
+    api.adminUsers.countsByUser,
+    token ? { authToken: token } : "skip",
+  );
+
   const createUserMutation = useMutation(api.users.create);
   const adminResetPasswordMutation = useMutation(api.users.adminResetPassword);
-  const toggleActiveMutation = useMutation(api.users.toggleActive);
+  const updateUserMutation = useMutation(api.adminUsers.updateUser);
   const deleteUserMutation = useMutation(api.users.deleteUser);
 
-  // Create User Drawer State
+  // Toolbar + selection state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "DISABLED">("ALL");
+  const [roleFilter, setRoleFilter] = useState<"ALL" | "admin" | "viewer">("ALL");
+  const [sort, setSort] = useState<UserSortKey>("newest");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{
+    type: "success" | "error" | "info";
+    text: string;
+  } | null>(null);
+
+  // Create User Modal State
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<"viewer" | "admin">("viewer");
@@ -53,6 +84,35 @@ export function UsersManager() {
   // Delete User Confirmation State
   const [userToDelete, setUserToDelete] = useState<{ id: Id<"users">; username: string } | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const deletePreview = useQuery(
+    api.adminUsers.deletePreview,
+    token && userToDelete ? { authToken: token, userId: String(userToDelete.id) } : "skip",
+  );
+
+  const isBootstrap = directory !== undefined && directory.length === 0;
+  const users = useMemo(() => {
+    if (adminUsers) return adminUsers;
+    if (isBootstrap) return [];
+    return undefined;
+  }, [adminUsers, isBootstrap]);
+
+  const watchedCountByUser = useMemo(() => {
+    const out: Record<string, number> = {};
+    if (countsByUser) {
+      for (const [k, v] of Object.entries(countsByUser)) out[k] = v.completed;
+    }
+    return out;
+  }, [countsByUser]);
+
+  const filtered = useMemo(() => {
+    if (!users) return undefined;
+    const rows = users.map((u) => ({ ...u, _id: String(u._id) }));
+    return sortUsers(
+      filterUsers(rows as never, searchQuery, statusFilter, roleFilter) as never,
+      sort,
+      watchedCountByUser,
+    ) as unknown as typeof rows;
+  }, [users, searchQuery, statusFilter, roleFilter, sort, watchedCountByUser]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,14 +137,17 @@ export function UsersManager() {
 
     setCreateLoading(true);
     try {
-      if (!token) throw new Error("Session expired. Please sign in again.");
+      // Bootstrap allows null token only when the directory is empty —
+      // the server enforces first-account-must-be-admin there.
+      if (!token && !isBootstrap) throw new Error("Session expired. Please sign in again.");
       await createUserMutation({
-        authToken: token,
+        authToken: token ?? undefined,
         username: trimmed,
         password,
         role,
       });
       setCreateSuccess(`User "${trimmed}" created successfully.`);
+      setStatusMessage({ type: "success", text: `User "${trimmed}" created successfully.` });
       setUsername("");
       setPassword("");
       setConfirmPassword("");
@@ -115,6 +178,7 @@ export function UsersManager() {
         newPassword: resetPassword,
       });
       setResetSuccess(`Password for "${userToReset.username}" reset successfully.`);
+      setStatusMessage({ type: "success", text: `Password for "${userToReset.username}" reset.` });
       setResetPassword("");
       setTimeout(() => {
         setUserToReset(null);
@@ -130,37 +194,108 @@ export function UsersManager() {
   const handleToggleActive = async (userId: Id<"users">) => {
     try {
       if (!token) throw new Error("Session expired. Please sign in again.");
-      await toggleActiveMutation({ authToken: token, userId });
+      const target = users?.find((u) => String(u._id) === String(userId));
+      await updateUserMutation({
+        authToken: token,
+        userId,
+        active: target ? !target.active : undefined,
+      });
+      setStatusMessage({
+        type: "success",
+        text: target?.active ? `Disabled "${target.username}".` : `Enabled "${target?.username ?? "user"}".`,
+      });
     } catch (err: unknown) {
-      console.error("Failed to toggle user status:", err);
+      setStatusMessage({
+        type: "error",
+        text: friendlyAuthError(err, "Failed to change status"),
+      });
     }
   };
 
   const handleDeleteUser = async () => {
     if (!userToDelete) return;
+    if (liveUser && String(liveUser.userId) === String(userToDelete.id)) {
+      setStatusMessage({ type: "error", text: "You cannot delete your own account." });
+      return;
+    }
     setDeleteLoading(true);
     try {
       if (!token) throw new Error("Session expired. Please sign in again.");
       await deleteUserMutation({ authToken: token, userId: userToDelete.id });
+      setStatusMessage({ type: "success", text: `Deleted "${userToDelete.username}".` });
+      if (selectedId === String(userToDelete.id)) setSelectedId(null);
       setUserToDelete(null);
     } catch (err: unknown) {
-      console.error("Failed to delete user:", err);
+      setStatusMessage({
+        type: "error",
+        text: friendlyAuthError(err, "Failed to delete user"),
+      });
     } finally {
       setDeleteLoading(false);
     }
   };
 
+  const openResetFromId = (u: { id: string; username: string }) => {
+    setUserToReset({ id: u.id as Id<"users">, username: u.username });
+    setResetPassword("");
+    setResetError(null);
+    setResetSuccess(null);
+  };
+
+  const openDeleteFromId = (u: { id: string; username: string }) => {
+    setUserToDelete({ id: u.id as Id<"users">, username: u.username });
+  };
+
   return (
     <div className="space-y-4 font-sans">
+      {statusMessage && (
+        <div
+          role="status"
+          className={`flex items-start gap-3 rounded-[14px] border p-4 font-sans text-[13px] ${
+            statusMessage.type === "success"
+              ? "border-[#33D17A]/35 bg-[#33D17A]/10 text-white"
+              : statusMessage.type === "error"
+                ? "border-[#FF4D4D]/40 bg-[#FF4D4D]/10 text-white"
+                : "border-[#222222] bg-[#181818] text-[#A8A8A8]"
+          }`}
+        >
+          {statusMessage.type === "success" ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#33D17A]" />
+          ) : (
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF5C5C]" />
+          )}
+          <div className="flex-1">{statusMessage.text}</div>
+          <button
+            type="button"
+            onClick={() => setStatusMessage(null)}
+            aria-label="Dismiss"
+            className="sr-focusable rounded-[6px] p-1 text-[#888888] transition-colors duration-150 ease-out hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {!isBootstrap && (
+        <UserOverviewHero
+          data={overview ?? null}
+          isLoading={overview === undefined}
+          onRefresh={() => setStatusMessage({ type: "info", text: "Watch state is live — no refresh needed." })}
+        />
+      )}
+
       {/* Top Header & Action Bar */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <span className="font-sans text-sm font-semibold text-white">
             User Directory
           </span>
-          {users && (
+          {filtered && (
             <span className="tnum font-sans text-xs text-[#888888]">
-              {users.length} {users.length === 1 ? "account" : "accounts"}
+              {filtered.length} {filtered.length === 1 ? "account" : "accounts"}
+              {searchQuery || statusFilter !== "ALL" || roleFilter !== "ALL"
+                ? ` (filtered from ${users?.length ?? 0})`
+                : ""}
             </span>
           )}
         </div>
@@ -186,12 +321,29 @@ export function UsersManager() {
         </div>
       )}
 
-      {/* Unified Admin Table */}
-      {users === undefined ? (
+      {!isBootstrap && (
+        <UserToolbar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          statusFilter={statusFilter}
+          onStatusChange={setStatusFilter}
+          roleFilter={roleFilter}
+          onRoleChange={setRoleFilter}
+          sort={sort}
+          onSortChange={setSort}
+        />
+      )}
+
+      {/* Directory Table */}
+      {filtered === undefined ? (
         <SkeletonTable rows={4} label="Loading users" />
-      ) : users.length === 0 ? (
+      ) : filtered.length === 0 ? (
         <div className="rounded-[14px] border border-[#222222] bg-[#161616] p-12 text-center font-sans text-sm text-[#888888]">
-          <p className="mb-3">No viewer accounts created yet.</p>
+          <p className="mb-3">
+            {searchQuery || statusFilter !== "ALL" || roleFilter !== "ALL"
+              ? "No accounts matching search."
+              : "No viewer accounts created yet."}
+          </p>
           <button
             type="button"
             onClick={() => setShowCreateModal(true)}
@@ -201,131 +353,29 @@ export function UsersManager() {
           </button>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-[14px] border border-[#222222] bg-[#161616]">
-          <table className="w-full min-w-[700px] text-left font-sans text-[13px]">
-            <thead>
-              <tr className="h-9 border-b border-[#222222] font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-[#888888]">
-                <th className="px-4 font-medium">User Profile</th>
-                <th className="px-4 font-medium">Role</th>
-                <th className="px-4 font-medium">Status</th>
-                <th className="px-4 font-medium">Created</th>
-                <th className="px-4 text-right font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((u) => (
-                <tr
-                  key={u._id}
-                  className="h-14 border-b border-[#1A1A1A] transition-colors duration-150 ease-out last:border-0 hover:bg-[#222222]/40"
-                >
-                  {/* User Profile Avatar & Name */}
-                  <td className="px-4">
-                    <div className="flex items-center gap-3">
-                      <ProfileAvatar name={u.username} size="sm" />
-                      <div className="min-w-0">
-                        <p className="truncate font-sans text-[13px] font-medium text-white capitalize">
-                          {u.username}
-                        </p>
-                        <p className="tnum font-mono text-[10px] text-[#888888] select-all whitespace-nowrap">
-                          <span className="font-sans font-medium text-[#666666]">User ID: </span>{u._id}
-                        </p>
-                      </div>
-                    </div>
-                  </td>
-
-                  {/* Role Badge */}
-                  <td className="px-4">
-                    {u.role === "admin" ? (
-                      <span className="inline-flex items-center gap-1 rounded-[6px] border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-medium text-red-400">
-                        <Shield className="h-3 w-3" />
-                        Admin
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-[6px] border border-[#333333] bg-[#222222] px-2.5 py-0.5 text-[11px] font-medium text-[#A8A8A8]">
-                        <User className="h-3 w-3" />
-                        Viewer
-                      </span>
-                    )}
-                  </td>
-
-                  {/* Status Badge */}
-                  <td className="px-4">
-                    {u.active ? (
-                      <span className="inline-flex items-center gap-1 rounded-[6px] border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        Active
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-[6px] border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-400">
-                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                        Disabled
-                      </span>
-                    )}
-                  </td>
-
-                  {/* Created Date */}
-                  <td className="tnum px-4 font-mono text-xs text-[#888888]">
-                    {new Date(u.createdAt).toISOString().slice(0, 10)}
-                  </td>
-
-                  {/* Actions */}
-                  <td className="px-4">
-                    <div className="flex items-center justify-end gap-1.5">
-                      {/* Reset Password */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserToReset({ id: u._id, username: u.username });
-                          setResetPassword("");
-                          setResetError(null);
-                          setResetSuccess(null);
-                        }}
-                        className="sr-focusable flex h-7 items-center gap-1 rounded-[6px] border border-[#333333] bg-[#222222] px-2.5 font-sans text-xs font-medium text-[#CCCCCC] transition-colors hover:border-[#555] hover:bg-[#2A2A2A] hover:text-white"
-                      >
-                        <KeyRound className="h-3 w-3" />
-                        <span>Reset</span>
-                      </button>
-
-                      {/* Toggle Active/Disabled */}
-                      <button
-                        type="button"
-                        onClick={() => handleToggleActive(u._id)}
-                        className={`sr-focusable flex h-7 items-center gap-1 rounded-[6px] border px-2.5 font-sans text-xs font-medium transition-colors ${
-                          u.active
-                            ? "border-[#333333] text-[#888888] hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-amber-300"
-                            : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
-                        }`}
-                      >
-                        {u.active ? (
-                          <>
-                            <UserX className="h-3 w-3" />
-                            <span>Disable</span>
-                          </>
-                        ) : (
-                          <>
-                            <UserCheck className="h-3 w-3" />
-                            <span>Enable</span>
-                          </>
-                        )}
-                      </button>
-
-                      {/* Delete */}
-                      <button
-                        type="button"
-                        onClick={() => setUserToDelete({ id: u._id, username: u.username })}
-                        className="sr-focusable flex h-7 w-7 items-center justify-center rounded-[6px] border border-[#333333] text-[#888888] transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
-                        aria-label={`Delete user ${u.username}`}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <UserTable
+          users={filtered as never}
+          countsByUser={(countsByUser as Record<string, { watchlist: number; resuming: number; completed: number }>) ?? {}}
+          selectedId={selectedId}
+          onSelect={(id) => setSelectedId(id)}
+          onReset={(u) => {
+            setUserToReset(u);
+            setResetPassword("");
+            setResetError(null);
+            setResetSuccess(null);
+          }}
+          onToggleActive={handleToggleActive}
+          onDelete={(u) => setUserToDelete(u)}
+        />
       )}
+
+      <UserDetailDrawer
+        userId={selectedId}
+        onClose={() => setSelectedId(null)}
+        onResetPassword={openResetFromId}
+        onDelete={openDeleteFromId}
+        onActionDone={(msg) => setStatusMessage({ type: "success", text: msg })}
+      />
 
       {/* Create User Modal */}
       {showCreateModal && (
@@ -505,11 +555,16 @@ export function UsersManager() {
         </div>
       )}
 
-      {/* Delete User Confirmation Modal */}
+      {/* Delete User Confirmation Modal with cascade preview */}
       <ConfirmationModal
         isOpen={Boolean(userToDelete)}
         title={`Delete user "${userToDelete?.username}"?`}
-        description="This will permanently delete this account. Watchlist and viewing progress for this user will be removed."
+        description={
+          deletePreview
+            ? `Permanently deletes this account plus ${deletePreview.history} completed, ${deletePreview.watchlist} queued, ${deletePreview.continueWatching} resume rows, ${deletePreview.sessions} sessions and ${deletePreview.spotlight} hero rows.`
+            : "This will permanently delete this account. Watchlist and viewing progress for this user will be removed."
+        }
+        details={userToDelete ? `User ID: ${String(userToDelete.id)}` : undefined}
         confirmLabel="Delete Account"
         variant="danger"
         isLoading={deleteLoading}

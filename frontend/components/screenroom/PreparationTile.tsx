@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import type { ProcessingJobCard } from "@/types/v3";
 import { etaLabel } from "@/lib/catalog-selectors";
-import { treatmentOverlayStyle } from "@/lib/treatment";
+import { optimizedTreatment, treatmentOverlayStyle } from "@/lib/treatment";
 import { useDecodedImgRef } from "@/lib/img-ready";
 import { TitleArtwork } from "./TitleArtwork";
 
@@ -76,9 +76,13 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 ref={treatmentRef}
-                src={job.titleTreatmentUrl as string}
+                src={optimizedTreatment(job.titleTreatmentUrl) ?? (job.titleTreatmentUrl as string)}
                 alt=""
+                width={600}
+                height={200}
                 draggable={false}
+                loading="lazy"
+                fetchPriority="low"
                 decoding="async"
                 onLoad={() => setTreatmentLoaded(true)}
                 onError={() => setTreatmentFailed(true)}

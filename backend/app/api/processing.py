@@ -1,19 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from datetime import UTC
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app.config import settings
 from app.db import Asset, JobStage, ProcessingJob, SessionLocal, VideoRendition, job_elapsed_seconds, utc_now
 from app.domain.models import JobStatus, ProcessingJobCard, ProcessingStage, TitleDisplay
 from app.encode.labels import label_rendition
-from app.storage.filesystem import LibraryStorage, media_file_url
+from app.storage.filesystem import LibraryStorage, media_file_url, version_artwork_url
 from app.worker.broker import log_broker
 from app.worker.scheduler import JobScheduler
 
@@ -22,10 +23,34 @@ router = APIRouter(prefix="/api/v3/processing", tags=["processing"])
 
 @router.get("", response_model=list[ProcessingJobCard])
 def list_processing_jobs(
+    request: Request,
+    response: Response,
     include_completed: bool = Query(default=True),
 ) -> list[ProcessingJobCard]:
     storage = LibraryStorage(settings.library_root)
     with SessionLocal() as session:
+        # Cheap pre-query ETag: heartbeats/progress constantly touch
+        # updated_at while running (200s, correctly), idle pipelines hash
+        # stable and collapse to 304s.
+        states = ["QUEUED", "RUNNING"] if not include_completed else None
+        count_query = select(func.count(ProcessingJob.id), func.max(ProcessingJob.updated_at))
+        if states is not None:
+            count_query = count_query.where(ProcessingJob.status.in_(states))
+        fingerprint = session.execute(count_query).one()
+        # Cards also embed per-asset artwork, whose mutations bump the
+        # Asset row (never the job): fold the global asset watermark in so
+        # poster/treatment edits invalidate cached cards too.
+        asset_mark = session.execute(
+            select(func.max(Asset.updated_at))
+        ).scalar()
+        etag = hashlib.sha256(
+            f"{include_completed}|{fingerprint[0]}|{fingerprint[1]}|{asset_mark}".encode()
+        ).hexdigest()[:32]
+        etag_quoted = f'"{etag}"'
+        response.headers["ETag"] = etag_quoted
+        response.headers["Cache-Control"] = "private, no-cache"
+        if request.headers.get("if-none-match") == etag_quoted:
+            raise HTTPException(status_code=304)
         query = (
             select(ProcessingJob, Asset)
             .join(Asset, Asset.id == ProcessingJob.asset_id)
@@ -59,6 +84,7 @@ def list_processing_jobs(
                 poster = custom_url
                 if asset.poster_url != custom_url:
                     asset.poster_url = custom_url
+                    asset.updated_at = utc_now()
                     healed = True
             else:
                 poster = asset.poster_url
@@ -79,11 +105,7 @@ def list_processing_jobs(
                                 poster = media_file_url(asset.id, "thumbnails/poster.webp", cand)
                                 break
                 else:
-                    prefix = f"/media/{asset.id}/"
-                    rel = poster.split("?")[0][len(prefix):] if poster.startswith(prefix) else None
-                    poster_file = asset_dir / rel if rel else None
-                    if poster_file is not None and poster_file.is_file():
-                        poster = media_file_url(asset.id, rel, poster_file)
+                    poster = version_artwork_url(asset.id, poster, storage.library_root)
 
             # Title treatment overlay (same source as the library): applied
             # to preparing tiles whenever the treatment has been cut.

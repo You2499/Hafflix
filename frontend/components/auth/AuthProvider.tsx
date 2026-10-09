@@ -213,6 +213,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleLogin = useCallback((data: { userId: string; username: string; token: string }) => {
+    // Switching profiles (or re-signing in) orphans the previous tab token
+    // server-side — destroy it so the sessions table doesn't grow by one
+    // row per sign-in. Fire-and-forget: the new session is already minted.
+    try {
+      const stored =
+        sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+      const prevToken = stored
+        ? ((JSON.parse(stored) as Partial<AuthSession>).token ?? undefined)
+        : undefined;
+      if (prevToken && prevToken !== data.token) {
+        logoutMutation({ token: prevToken }).catch(() => undefined);
+      }
+    } catch {
+      // Ignore — never block sign-in on cleanup.
+    }
     const newSession: AuthSession = {
       token: data.token,
       userId: data.userId,
@@ -233,7 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         window.scrollTo(0, 0);
       }
     });
-  }, []);
+  }, [logoutMutation]);
 
   const logout = useCallback(() => {
     setSession((prev) => {

@@ -270,32 +270,41 @@ def build_thumbnail_atlas(
         sheet_atlas = Image.new("RGB", (columns * width, sheet_rows * height))
         sheet_filename = "thumb-atlas.webp" if total_sheets == 1 else f"thumb-atlas-{sheet_idx}.webp"
 
+        tiles: list[tuple[int, int, int, int]] = []
         for local_idx, choice in enumerate(sheet_choices):
             global_idx = sheet_idx * max_per_sheet + local_idx
             image = images[global_idx]
             x = (local_idx % columns) * width
             y = (local_idx // columns) * height
             sheet_atlas.paste(image, (x, y))
+            tiles.append((global_idx, x, y, choice.time_seconds))
 
             measured = _frame_quality(image)
             if measured > poster_score:
                 poster_score = measured
                 poster_image = image.copy()
 
-            start_str = _format_vtt_time(choice.time_seconds)
+        sheet_path = output_dir / sheet_filename
+        sheet_atlas.save(sheet_path, "WEBP", quality=82, method=6)
+        # Version sprite URLs with the just-written mtime: sheets are
+        # immutable-year cached, so a re-generated atlas must be a new
+        # cache entry or scrub previews go stale.
+        try:
+            sheet_v = int(sheet_path.stat().st_mtime)
+        except OSError:
+            sheet_v = 0
+        for global_idx, x, y, start_seconds in tiles:
+            start_str = _format_vtt_time(start_seconds)
             next_time = (
                 choices[global_idx + 1].time_seconds
                 if global_idx + 1 < len(choices)
-                else choice.time_seconds + 2.0
+                else start_seconds + 2.0
             )
             end_str = _format_vtt_time(next_time)
             entries.append(
                 f"{start_str} --> {end_str}\n"
-                f"{sheet_filename}#xywh={x},{y},{width},{height}"
+                f"{sheet_filename}?v={sheet_v}#xywh={x},{y},{width},{height}"
             )
-
-        sheet_path = output_dir / sheet_filename
-        sheet_atlas.save(sheet_path, "WEBP", quality=82, method=6)
         if heartbeat:
             heartbeat()
         pct = round(((sheet_idx + 1) / total_sheets) * 100.0, 1)

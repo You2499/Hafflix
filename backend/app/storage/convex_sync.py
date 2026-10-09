@@ -105,6 +105,16 @@ def update_movie_tints_in_convex(
     thread.start()
 
 
+from app.config import settings
+from app.storage.filesystem import media_file_url, version_artwork_url
+
+
+def _versioned_url(asset_id: str, url: str | None) -> str | None:
+    # Thin alias over the canonical helper (kept so existing call sites
+    # read unchanged); see version_artwork_url for the contract.
+    return version_artwork_url(asset_id, url, settings.library_root)
+
+
 def build_sync_payload(
     asset_id: str,
     title: str,
@@ -133,14 +143,14 @@ def build_sync_payload(
         "releaseYear": release_year,
         "runtimeMin": runtime_min,
         "genres": genres or [],
-        "posterUrl": poster_url,
-        "backdropUrl": backdrop_url,
+        "posterUrl": _versioned_url(asset_id, poster_url),
+        "backdropUrl": _versioned_url(asset_id, backdrop_url),
         "durationSeconds": round(duration_seconds, 2),
         "tintColor": tint_color or effective_poster_tint,
         "posterTint": effective_poster_tint,
         "backdropTint": backdrop_tint,
-        "titleTreatmentUrl": title_treatment_url,
-        "titleTreatmentSourceUrl": title_treatment_source_url,
+        "titleTreatmentUrl": _versioned_url(asset_id, title_treatment_url),
+        "titleTreatmentSourceUrl": _versioned_url(asset_id, title_treatment_source_url),
         "qualityBadges": {
             "resolution": badges.get("resolution"),
             "tierKey": badges.get("tier_key"),

@@ -89,6 +89,70 @@ def summarize_video_intermediates(published_dir: Path) -> tuple[int, int]:
     return (count, total)
 
 
+def sweep_encode_scratch(version_dir: Path, *, dry_run: bool = True) -> dict[str, object]:
+    """Delete new-pipeline scratch left by crashes/kills (HW-only, sequential).
+
+    Removes (never touches served segments/playlists/thumbs/subs or the
+    quality-search-results.json evidence cache):
+    - ``quality-search/`` scratch (sample encodes are deleted in-stage on
+      success AND failure, but a SIGKILL can strand them),
+    - ``video/*/.segments-*/`` chunk dirs (encoder deletes in finally, but
+      a kill mid-chunk strands them),
+    - ``*.partial`` / ``.*.partial*`` files (encoder swaps atomically; a
+      kill can leave them).
+    Idempotent, best-effort, stdlib only. Returns files/bytes for logging.
+    """
+    files = 0
+    total = 0
+    targets: list[Path] = []
+    if version_dir.is_dir():
+        qs = version_dir / "quality-search"
+        if qs.is_dir():
+            targets.append(qs)
+        for seg in version_dir.rglob(".segments-*"):
+            try:
+                if seg.is_dir():
+                    targets.append(seg)
+            except OSError:
+                continue
+        for pat in ("*.partial", ".*.partial*"):
+            try:
+                for p in version_dir.rglob(pat):
+                    try:
+                        if p.is_file():
+                            files += 1
+                            try:
+                                total += p.stat().st_size
+                            except OSError:
+                                pass
+                            if not dry_run:
+                                try:
+                                    p.unlink()
+                                except OSError:
+                                    pass
+                    except OSError:
+                        continue
+            except OSError:
+                continue
+    for target in targets:
+        try:
+            for f in target.rglob("*"):
+                try:
+                    if f.is_file():
+                        files += 1
+                        try:
+                            total += f.stat().st_size
+                        except OSError:
+                            pass
+                except OSError:
+                    continue
+            if not dry_run:
+                shutil.rmtree(target, ignore_errors=True)
+        except OSError:
+            continue
+    return {"files": files, "bytes": total, "dry_run": dry_run}
+
+
 def prune_video_intermediates(
     published_dir: Path, *, dry_run: bool = True
 ) -> dict[str, object]:

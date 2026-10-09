@@ -1,16 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.config import settings
-from app.db import Asset, CastMember, SessionLocal
+from app.db import Asset, CastMember, SessionLocal, utc_now
 from app.domain.models import CastPayload, LibraryAsset, QualityBadges, StingerMark, TitleDisplay
-from app.storage.filesystem import LibraryStorage, media_file_url
+from app.storage.filesystem import LibraryStorage, media_file_url, version_artwork_url
 
 router = APIRouter(prefix="/api/v3/library", tags=["library"])
 
@@ -107,10 +108,28 @@ def _stinger_marks(raw_json: str | None) -> list[StingerMark]:
 
 
 @router.get("", response_model=list[LibraryAsset])
-def library() -> list[LibraryAsset]:
+def library(request: Request, response: Response) -> list[LibraryAsset]:
     storage = LibraryStorage(settings.library_root)
     spotlight_id = storage.get_spotlight_asset_id()
     with SessionLocal() as session:
+        # Cheap pre-query ETag: count + newest row touch + spotlight pick.
+        # Artwork-only mutations bump updated_at (see _touch_asset and the
+        # heal branches), so this hash moves exactly when the payload would.
+        asset_mark = session.execute(
+            select(
+                func.count(Asset.id),
+                func.max(Asset.updated_at),
+            ).where(Asset.state == "READY")
+        ).one()
+        cast_mark = session.execute(select(func.count(CastMember.id))).scalar()
+        etag = hashlib.sha256(
+            f"{asset_mark[0]}|{asset_mark[1]}|{cast_mark}|{spotlight_id}".encode()
+        ).hexdigest()[:32]
+        etag_quoted = f'"{etag}"'
+        response.headers["ETag"] = etag_quoted
+        response.headers["Cache-Control"] = "private, no-cache"
+        if request.headers.get("if-none-match") == etag_quoted:
+            raise HTTPException(status_code=304)
         rows = session.scalars(
             select(Asset)
             .where(Asset.state == "READY")
@@ -128,6 +147,7 @@ def library() -> list[LibraryAsset]:
                 poster = custom_url
                 if row.poster_url != custom_url:
                     row.poster_url = custom_url
+                    row.updated_at = utc_now()
                     healed = True
             else:
                 poster = row.poster_url
@@ -140,18 +160,7 @@ def library() -> list[LibraryAsset]:
                             break
                 else:
                     # Version DB-pointed artwork too: re-uploads keep the URL.
-                    # Strip the /media/<id>/ prefix to resolve nested files
-                    # (e.g. tmdb/poster.jpg) back to disk.
-                    prefix = f"/media/{row.id}/"
-                    clean_poster = poster.split("?")[0]
-                    rel = (
-                        clean_poster[len(prefix):]
-                        if clean_poster.startswith(prefix)
-                        else Path(clean_poster).name
-                    )
-                    poster_file = asset_dir / rel
-                    if poster_file.is_file():
-                        poster = media_file_url(row.id, rel, poster_file)
+                    poster = version_artwork_url(row.id, poster, storage.library_root)
             treatment_path = asset_dir / "title-treatment.png"
             treatment_url = (
                 media_file_url(row.id, "title-treatment.png", treatment_path)

@@ -233,6 +233,7 @@ export function PlayerShell({
     let disposed = false;
     let resumePosition: number | null = null;
     let lastSavedPosition = -Infinity;
+    let lastSavedEnded = false;
     let hydrated = false;
 
     const video = videoRef.current;
@@ -269,7 +270,17 @@ export function PlayerShell({
       // erase existing progress. The list endpoint ignores <=30s anyway.
       if (!video.ended && video.currentTime < 1) return;
       if (!force && video.currentTime - lastSavedPosition < SAVE_INTERVAL_SECONDS) return;
+      // No-op guard: a paused (or stalled) player re-fires the interval with
+      // an identical playhead — skip the Convex + backend writes entirely.
+      // Explicit force saves (pause/seek/ended/unload) always go through.
+      if (
+        !force &&
+        Math.abs(video.currentTime - lastSavedPosition) < 2 &&
+        video.ended === lastSavedEnded
+      )
+        return;
       lastSavedPosition = video.currentTime;
+      lastSavedEnded = video.ended;
 
       // 1. Convex reactive save: timestamp and full movie metadata snapshot
       void saveProgressMutation({

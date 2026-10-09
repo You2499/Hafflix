@@ -120,14 +120,16 @@ def test_quality_search_uses_real_sample_encode_and_vmaf(monkeypatch, tmp_path: 
     outputs = handler.quality_search(context)
 
     assert row.bitrate_bps == 900_000
-    # Five 4s reference slices (fractional-fallback offsets when no scenes
-    # exist): one sample encode + VMAF compare per slice.
-    assert len(sample_calls) == 5
+    # Seven 4s reference slices (fractional-fallback offsets when no scenes
+    # exist, incl. short hard cuts + max): one sample encode + VMAF per slice.
+    # New pipeline judges worst slice, not mean — fake VMAF returns uniform
+    # 95.5 so worst == mean here (600 -> 840 frames).
+    assert len(sample_calls) == 7
     assert all(call[1:] == (900_000, 4.0) for call in sample_calls)
-    assert len(vmaf_calls) == 5
+    assert len(vmaf_calls) == 7
     assert all(call[2:] == (1280, 720, 4.0) for call in vmaf_calls)
     assert outputs == (
-        "QUALITY_SEARCH:h264:1280x720:900000:95.500:600",
+        "QUALITY_SEARCH:h264:1280x720:900000:95.500:840",
         "SCENE_RATES:rendition-1:[]",
     )
     assert not (tmp_path / "quality-search").exists()

@@ -203,6 +203,10 @@ def sweep_published_tree(published_dir: Path) -> dict[str, int]:
     - ``subtitles/embedded-*.vtt`` drafts (canonical ``subtitle-*.vtt`` stay),
     - ``package/master.m3u8`` (shaka raw manifest; serving uses the
       rewritten top-level masters),
+    - new-pipeline scratch: ``quality-search/`` leftovers, ``.segments-*/``
+      chunk dirs, ``*.partial`` files (encoder/sample stages delete these in
+      finally, but SIGKILL can strand them). ``quality-search-results.json``
+      evidence is always kept.
     - ``.DS_Store`` droppings.
     Never touches video/audio segments, playlists, trickplay, thumbnails,
     or canonical subtitles. Best-effort: failures are swallowed, counts
@@ -212,6 +216,7 @@ def sweep_published_tree(published_dir: Path) -> dict[str, int]:
         "audio_inputs": 0,
         "subtitle_drafts": 0,
         "raw_masters": 0,
+        "scratch": 0,
         "junk": 0,
         "bytes": 0,
     }
@@ -225,6 +230,23 @@ def sweep_published_tree(published_dir: Path) -> dict[str, int]:
             removed["bytes"] += path.stat().st_size
             path.unlink()
             removed[key] += 1
+        except OSError:
+            pass
+
+    def _rmtree(path: Path) -> None:
+        try:
+            if not path.is_dir():
+                return
+            for f in path.rglob("*"):
+                try:
+                    if f.is_file():
+                        removed["bytes"] += f.stat().st_size
+                        removed["scratch"] += 1
+                except OSError:
+                    continue
+            import shutil as _shutil
+
+            _shutil.rmtree(path, ignore_errors=True)
         except OSError:
             pass
 
@@ -247,6 +269,25 @@ def sweep_published_tree(published_dir: Path) -> dict[str, int]:
             _unlink(draft, "subtitle_drafts")
 
     _unlink(published_dir / "package" / "master.m3u8", "raw_masters")
+
+    # New-pipeline scratch (keep quality-search-results.json evidence).
+    qs = published_dir.parent / "quality-search"
+    # quality-search lives in version_dir (parent of published); published
+    # itself never holds it, but sweep here for crash-stranded trees that
+    # were moved mid-search.
+    _rmtree(published_dir / "quality-search")
+    for seg in published_dir.rglob(".segments-*"):
+        try:
+            if seg.is_dir():
+                _rmtree(seg)
+        except OSError:
+            continue
+    for pat in ("*.partial", ".*.partial*"):
+        try:
+            for p in published_dir.rglob(pat):
+                _unlink(p, "scratch")
+        except OSError:
+            continue
 
     for junk in published_dir.rglob(".DS_Store"):
         _unlink(junk, "junk")
@@ -847,6 +888,7 @@ class ProductionHandlers:
             source_path=self._source(context),
             complexity_mean=mean_complexity([row.complexity for row in scene_rows]),
             on_dolby_vision_fallback=_note_dolby_vision_fallback,
+            scene_count=len(scene_rows),
         )
         context.session.execute(
             delete(VideoRendition).where(
@@ -2355,13 +2397,14 @@ class ProductionHandlers:
         media segments, repoints each video row at its packaged playlist
         (so path-exists invariants keep holding after the MP4s go), then
         deletes published/video/*.mp4 (the shaka inputs — players only
-        ever read package/). Idempotent: an already-pruned tree succeeds
-        with zero bytes. Verification failure fails the stage loudly
-        instead of deleting blind.
+        ever read package/) plus new-pipeline scratch (quality-search/
+        leftovers, .segments-*/ chunk dirs, *.partial). quality-search-
+        results.json evidence is always kept. Idempotent: an already-pruned
+        tree succeeds with zero bytes. Verification failure fails loudly.
         """
-        from app.storage.prune import prune_video_intermediates
+        from app.storage.prune import prune_video_intermediates, sweep_encode_scratch
 
-        _, version, _ = self._records(context)
+        asset, version, _ = self._records(context)
         if not version.published_path:
             raise RuntimeError("cleanup found no published path on the version")
         published = Path(version.published_path)
@@ -2391,14 +2434,37 @@ class ProductionHandlers:
             if playlist.is_file():
                 row.path = str(playlist)
         reclaimed = prune_video_intermediates(published, dry_run=False)
+        # New-pipeline scratch: staging version_dir (quality-search + chunks)
+        # and published tree (crash-stranded). Best-effort, never fails cleanup.
+        try:
+            staging_dir = context.storage.version_dir(asset.id, version.version)
+        except Exception:
+            staging_dir = None
+        scratch_files = 0
+        scratch_bytes = 0
+        for target in (staging_dir, published):
+            if target is None:
+                continue
+            try:
+                swept = sweep_encode_scratch(Path(target), dry_run=False)
+                scratch_files += int(swept.get("files", 0))
+                scratch_bytes += int(swept.get("bytes", 0))
+            except Exception:
+                continue
+        try:
+            swept_pub = sweep_published_tree(published)
+            scratch_files += int(swept_pub.get("scratch", 0))
+            scratch_bytes += int(swept_pub.get("bytes", 0))
+        except Exception:
+            pass
         context.session.commit()
-        reclaimed_mb = round(int(reclaimed["bytes"]) / 1_000_000, 1)
+        reclaimed_mb = round((int(reclaimed["bytes"]) + scratch_bytes) / 1_000_000, 1)
         context.log(
             "[CLEANUP] Reclaimed "
-            f"{int(reclaimed['files'])} intermediate file(s) "
-            f"({reclaimed_mb:.1f} MB).",
+            f"{int(reclaimed['files']) + scratch_files} intermediate file(s) "
+            f"({reclaimed_mb:.1f} MB, incl. {scratch_files} scratch).",
             "SUCCESS",
-            {"cleanup_files": int(reclaimed["files"]), "cleanup_mb": reclaimed_mb},
+            {"cleanup_files": int(reclaimed["files"]) + scratch_files, "cleanup_mb": reclaimed_mb},
         )
         context.update_progress(100.0, {"step": "Intermediates pruned"})
         return ("CLEANED",)

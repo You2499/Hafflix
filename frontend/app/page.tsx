@@ -825,11 +825,12 @@ export default function HafflixPage() {
             <div className="flex min-h-[440px] w-full items-center justify-center px-6 sm:min-h-[560px] lg:min-h-[75vh]">
               <Image
                 src="/hafflix-logo.png"
-                unoptimized
                 alt="Hafflix"
                 width={640}
                 height={181}
                 priority
+                fetchPriority="high"
+                sizes="200px"
                 className="h-10 w-auto object-contain opacity-90 sm:h-12"
               />
             </div>
@@ -846,7 +847,7 @@ export default function HafflixPage() {
         </main>
       ) : (
         /* Home tab with published titles or loading state */
-        <>
+        <main>
           {/* Billboard slot: hero content when ready, else skeleton while library is loading or hero unsettled */}
           {hasHeroContent && heroAsset ? (
             <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
@@ -906,7 +907,7 @@ export default function HafflixPage() {
           </div>
 
           {error && (
-            <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
+            <div className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
               {(() => {
                 const friendly = friendlyError(error);
                 return (
@@ -917,15 +918,15 @@ export default function HafflixPage() {
                   />
                 );
               })()}
-            </main>
+            </div>
           )}
 
           {!isLoading && !error && library.length > 0 && catalog.genreRows.length === 0 && (
-            <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
+            <div className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 py-10">
               <EmptyStage kind="unenriched" onReset={undefined} />
-            </main>
+            </div>
           )}
-        </>
+        </main>
       )}
       </motion.div>
       </AnimatePresence>

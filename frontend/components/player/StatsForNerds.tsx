@@ -46,10 +46,19 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
   const [copied, setCopied] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const update = useCallback(() => setTick((t) => t + 1), []);
+  const update = useCallback(() => {
+    // Never churn hidden tabs / closed panel: the interval keeps running
+    // but skips work when the document is hidden.
+    try {
+      if (typeof document !== "undefined" && document.hidden) return;
+    } catch {
+      // ignore
+    }
+    setTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || !video) {
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
         intervalRef.current = null;
@@ -57,14 +66,33 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       return;
     }
     update();
+    // Base 500ms tick is cheap (tiny memo-ized tree, no layout reads
+    // beyond buffered ranges). Event-driven immediate refreshes below
+    // make ABR snap on every fragment/switch without a faster interval.
     intervalRef.current = setInterval(update, 500);
+    // Snap on data/level events: FRAG_BUFFERED (hls.js) surfaces as
+    // progress/resize/level-switched; native switches surface as resize.
+    // This is what makes the panel feel per-frag live instead of 500ms-late.
+    const snapNow = () => update();
+    video.addEventListener("progress", snapNow);
+    video.addEventListener("hls-level-switched", snapNow);
+    video.addEventListener("hls-levels", snapNow);
+    video.addEventListener("resize", snapNow);
+    video.addEventListener("seeked", snapNow);
+    video.addEventListener("playing", snapNow);
     return () => {
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
         intervalRef.current = null;
       }
+      video.removeEventListener("progress", snapNow);
+      video.removeEventListener("hls-level-switched", snapNow);
+      video.removeEventListener("hls-levels", snapNow);
+      video.removeEventListener("resize", snapNow);
+      video.removeEventListener("seeked", snapNow);
+      video.removeEventListener("playing", snapNow);
     };
-  }, [isOpen, update]);
+  }, [isOpen, video, update]);
 
   if (!isOpen || !video) return null;
 
@@ -267,7 +295,21 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
 
       <Section t="Adaptive Bitrate">
         <Row k="Bitrate" v={bps(bitrate)} />
-        <Row k="Throughput" v={bps(measured)} />
+        <Row
+          k="Throughput"
+          v={
+            (() => {
+              const base = bps(measured);
+              if (base === "—") return base;
+              try {
+                if (video.paused && !video.seeking) return `${base} (idle)`;
+              } catch {
+                // ignore
+              }
+              return base;
+            })()
+          }
+        />
         {recentBw != null && recentBw > 0 ? (
           <Row k="Session BW" v={bps(recentBw)} />
         ) : null}
@@ -301,8 +343,39 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
           <Row k="MaxAuto" v={`${snap.maxAutoLevel + 1} of ${levels.length}`} />
         ) : null}
         {snap?.lastFragAgeMs != null ? (
-          <Row k="Frag age" v={`${(snap.lastFragAgeMs / 1000).toFixed(0)}s`} warn={snap.lastFragAgeMs > 30000} />
-        ) : null}
+          <Row
+            k="Frag age"
+            v={`${(snap.lastFragAgeMs / 1000).toFixed(1)}s${(() => {
+              try {
+                if (video.paused && !video.seeking) return " (idle)";
+              } catch {
+                // ignore
+              }
+              return "";
+            })()}`}
+            warn={(() => {
+              try {
+                // Paused/buffer-full idle is expected, not a stall signal.
+                if (video.paused || video.seeking) return false;
+              } catch {
+                // ignore
+              }
+              return snap.lastFragAgeMs > 30000;
+            })()}
+          />
+        ) : (
+          <Row
+            k="Frag age"
+            v={(() => {
+              try {
+                if (video.paused && !video.seeking) return "idle (no fetch)";
+              } catch {
+                // ignore
+              }
+              return "—";
+            })()}
+          />
+        )}
         {/* FPS cap: only warn when actually capping below top. */}
         {snap?.fpsDropNoted &&
         snap?.maxAutoLevel != null &&
@@ -315,8 +388,23 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       <Section t="Buffer">
         <Row
           k="Forward"
-          v={`${fwd.toFixed(2)}s (${(fwd / segDur).toFixed(1)} seg)`}
-          warn={fwd < segDur}
+          v={(() => {
+            try {
+              if (video.seeking) return `${fwd.toFixed(2)}s (seeking…)`;
+            } catch {
+              // ignore
+            }
+            return `${fwd.toFixed(2)}s (${(fwd / segDur).toFixed(1)} seg)`;
+          })()}
+          warn={(() => {
+            try {
+              // 0s immediately after seek is a transient refill, not a stall.
+              if (video.seeking) return false;
+            } catch {
+              // ignore
+            }
+            return fwd < segDur;
+          })()}
         />
         <Row k="Back" v={`${back.toFixed(2)}s`} />
         <Row k="Seg grid" v={`${segDur.toFixed(1)}s`} />

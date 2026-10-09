@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as adminUsers from "../adminUsers.js";
 import type * as continueWatching from "../continueWatching.js";
 import type * as crypto from "../crypto.js";
 import type * as history from "../history.js";
@@ -24,6 +25,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  adminUsers: typeof adminUsers;
   continueWatching: typeof continueWatching;
   crypto: typeof crypto;
   history: typeof history;

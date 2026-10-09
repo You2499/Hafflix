@@ -20,17 +20,18 @@ const nextConfig: NextConfig = {
   // HMR/fonts/API rewrites with cross-origin errors.
   allowedDevOrigins: ["*.devtunnels.ms", "*.inc1.devtunnels.ms"],
   images: {
-    // Artwork srcs are RELATIVE (/media/...), so the tunnel hostname never
-    // enters the optimizer cache key — rotating Cloudflare tunnels is safe.
+    // Artwork srcs are RELATIVE (/media/...), so the origin never enters
+    // the optimizer cache key — and the origin hostname is stable now
+    // (Tailscale Funnel), so browser caches stay warm across sessions.
     // The optimizer fetches the original once through the /media rewrite,
     // resizes to the requested width as WebP, and keeps the result on disk
     // (<distDir>/cache/images). Content changes bust it via the `?v=<mtime>`
     // query the backend appends to every mutable artwork URL.
     localPatterns: [{ pathname: "/media/**" }],
     formats: ["image/webp"],
-    // Unversioned legacy URLs re-check the backend at most hourly; versioned
-    // URLs inherit the backend's 1-day max-age.
-    minimumCacheTTL: 3600,
+    // Versioned (?v=mtime) artwork is immutable: cache variants a full day.
+    // Unversioned legacy URLs re-check the backend at most hourly.
+    minimumCacheTTL: 86400,
   },
   async rewrites() {
     return {

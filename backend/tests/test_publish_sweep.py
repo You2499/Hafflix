@@ -66,6 +66,7 @@ def test_sweep_is_idempotent_and_missing_safe(tmp_path: Path) -> None:
         "audio_inputs": 0,
         "subtitle_drafts": 0,
         "raw_masters": 0,
+        "scratch": 0,
         "junk": 0,
         "bytes": 0,
     }

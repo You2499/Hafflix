@@ -3,31 +3,36 @@
 @tailwind utilities;
 
 /* Hafflix Sans — custom family name over the Netflix Sans files.
-   Four static weights; display: swap so text never blocks on fonts. */
+   WOFF2 first (~62 KB, 70% smaller than OTF ~208 KB), OTF fallback for
+   ancient stacks. Display: swap so text never blocks on fonts. */
 @font-face {
   font-family: "Hafflix Sans";
-  src: url("/fonts/NetflixSans-Light.otf") format("opentype");
+  src: url("/fonts/NetflixSans-Light.woff2") format("woff2"),
+    url("/fonts/NetflixSans-Light.otf") format("opentype");
   font-weight: 300;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Hafflix Sans";
-  src: url("/fonts/NetflixSans-Regular.otf") format("opentype");
+  src: url("/fonts/NetflixSans-Regular.woff2") format("woff2"),
+    url("/fonts/NetflixSans-Regular.otf") format("opentype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Hafflix Sans";
-  src: url("/fonts/NetflixSans-Medium.otf") format("opentype");
+  src: url("/fonts/NetflixSans-Medium.woff2") format("woff2"),
+    url("/fonts/NetflixSans-Medium.otf") format("opentype");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Hafflix Sans";
-  src: url("/fonts/NetflixSans-Bold.otf") format("opentype");
+  src: url("/fonts/NetflixSans-Bold.woff2") format("woff2"),
+    url("/fonts/NetflixSans-Bold.otf") format("opentype");
   font-weight: 700;
   font-style: normal;
   font-display: swap;

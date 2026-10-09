@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Play, RotateCcw, X } from "lucide-react";
 import type { LibraryAsset } from "@/types/v3";
-import { treatmentOverlayStyle } from "@/lib/treatment";
+import { optimizedTreatment, treatmentOverlayStyle } from "@/lib/treatment";
 import { useDecodedImgRef } from "@/lib/img-ready";
 import { SkeletonImage } from "./primitives/SkeletonImage";
 
@@ -116,9 +116,13 @@ export function ResumeCard({ item, onOpenDetails, onPlay, onRestart, onStingerJu
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               ref={treatmentRef}
-              src={asset.titleTreatmentUrl}
+              src={optimizedTreatment(asset.titleTreatmentUrl) ?? asset.titleTreatmentUrl}
               alt=""
+              width={600}
+              height={200}
               draggable={false}
+              loading="lazy"
+              fetchPriority="low"
               decoding="async"
               onLoad={() => setTreatmentLoaded(true)}
               onError={() => setTreatmentFailed(true)}

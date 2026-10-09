@@ -9,6 +9,8 @@ import {
 } from "./playbackHandle";
 import {
   estimateResourceBandwidthBps,
+  getLastSegmentAgeMs,
+  getLastSegmentBitrate,
   matchVariant,
   parseMasterPlaylist,
   type ParsedVariant,
@@ -1102,6 +1104,12 @@ function attachNativeHls(
         ? `${activeAudio.label || "Audio"}${activeAudio.language ? ` (${activeAudio.language})` : ""}`
         : null;
 
+      // Native freshness: same per-segment goodput + frag-age semantics as
+      // hls.js FRAG_BUFFERED, via the shared resource-timing observer.
+      // Null when idle >30s (paused/buffer-full) so the panel can show idle
+      // honestly instead of a frozen stale number.
+      const segBitrate = getLastSegmentBitrate();
+      const segAge = getLastSegmentAgeMs();
       return {
         engine: "native",
         engineLabel,
@@ -1126,15 +1134,15 @@ function attachNativeHls(
         variantUri: manifestUrl,
         droppedFrames: null,
         decodedFrames: null,
-        bandwidthEstimate: estimateResourceBandwidthBps(),
+        bandwidthEstimate: segBitrate ?? estimateResourceBandwidthBps(),
         ttfbEstimate: null,
         autoLevelCapping: null,
         maxAutoLevel: null,
-        lastFragAgeMs: null,
+        lastFragAgeMs: segAge,
         fpsDropNoted: null,
         throughputJitter: null,
         dynamicHeadroom: null,
-        segmentDuration: null,
+        segmentDuration: 6.0,
       };
     },
     destroy() {

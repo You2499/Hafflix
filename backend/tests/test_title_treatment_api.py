@@ -252,7 +252,7 @@ def test_update_display_merges_scale_without_recutting(monkeypatch, tmp_path) ->
     updated = treatment_api.update_display(
         "asset-1", treatment_api.DisplayUpdate(scale=0.6)
     )
-    assert updated.url == "/media/asset-1/title-treatment.png"
+    assert updated.url.startswith("/media/asset-1/title-treatment.png?v=")
     assert updated.params["display"] == {"scale": 0.6}
     assert updated.params["mode"] == "flat"
     assert (tmp_path / "library" / "assets" / "asset-1" / "title-treatment.png").is_file()
