@@ -56,8 +56,8 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       });
 
       // Inject the real 2-rung ladder into LevelController
-      (hls.levelController as unknown as { _levels: unknown[] })._levels = realLadder;
-      hls.levelController.currentLevelIndex = 0;
+      ((hls as any).levelController as unknown as { _levels: unknown[] })._levels = realLadder;
+      (hls as any).levelController.currentLevelIndex = 0;
 
       expect(hls.loadLevel).toBe(0); // Starts at 1080p
 
@@ -68,7 +68,7 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       // In real Hls.js, nextAutoLevel setter does NOT notify LevelController:
       expect(hls.loadLevel).toBe(0); // STILL AT 1080p!
       expect(switchingEvents.length).toBe(0); // NO LEVEL SWITCHING EVENT WAS EVER FIRED!
-      expect(hls.levelController.currentLevelIndex).toBe(0); // Level controller unchanged
+      expect((hls as any).levelController.currentLevelIndex).toBe(0); // Level controller unchanged
 
       hls.destroy();
     });
@@ -109,8 +109,8 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       });
 
       // Inject the real 2-rung ladder into LevelController
-      (hls.levelController as unknown as { _levels: unknown[] })._levels = realLadder;
-      hls.levelController.currentLevelIndex = 0;
+      ((hls as any).levelController as unknown as { _levels: unknown[] })._levels = realLadder;
+      (hls as any).levelController.currentLevelIndex = 0;
 
       expect(hls.loadLevel).toBe(0);
 
@@ -240,7 +240,7 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
   describe("SCENARIO 5: Manual Quality Override & Uncapped Auto Return", () => {
     it("proves manual level selection engages manual mode and returning to auto restores ABR", () => {
       const hls = new Hls({ enableWorker: false });
-      (hls.levelController as unknown as { _levels: unknown[] })._levels = realLadder;
+      ((hls as any).levelController as unknown as { _levels: unknown[] })._levels = realLadder;
 
       expect(hls.autoLevelEnabled).toBe(true);
 

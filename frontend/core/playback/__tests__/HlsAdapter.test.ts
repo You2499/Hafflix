@@ -113,11 +113,10 @@ describe("attachHls", () => {
     const handle = getPlaybackHandle(video);
     expect(handle).toBeTruthy();
     handle?.setQualityLevel(1);
-    // Immediate switch: locking sets currentLevel to jump immediately with flush
+    // Smooth switch: sets nextLevel to clamped rung without zero-buffer playhead flush
     expect(hlsInstance.nextLevel).toBe(1);
-    expect(hlsInstance.currentLevel).toBe(1);
     handle?.setQualityLevel(-1);
-    expect(hlsInstance.currentLevel).toBe(-1);
+    expect(hlsInstance.nextLevel).toBe(-1);
   });
 
   it("falls back to native HLS when hls.js is unavailable", async () => {

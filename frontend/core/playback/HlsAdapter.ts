@@ -516,13 +516,17 @@ function attachHlsJs(
         }
         try {
           hls.nextLevel = clamped;
+          // Smooth transition: flush future buffer beyond playhead + 3.0s so the new rung
+          // loads immediately, without dumping the playhead cushion (which causes stalls/spins)
+          if (forwardBuffer() > 4.0) {
+            hls.trigger(Hls.Events.BUFFER_FLUSHING, {
+              startOffset: video.currentTime + 3.0,
+              endOffset: Number.POSITIVE_INFINITY,
+              type: "video",
+            });
+          }
         } catch {
           // ignore
-        }
-        try {
-          hls.currentLevel = clamped;
-        } catch {
-          // native fallback path handles this; keep nextLevel set above
         }
       }
     },
