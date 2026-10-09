@@ -36,6 +36,7 @@ export function preloadPlaybackSource(
     `/api/v3/playback/${assetId}`,
     {
       cache: "default",
+      credentials: "include",
       headers: { Authorization: `Bearer ${playbackTicket}` },
     },
     DEFAULT_API_TIMEOUT_MS,

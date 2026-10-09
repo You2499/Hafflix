@@ -63,9 +63,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
       inspectingAsset
         ? [
             { label: "Master list", url: inspectingAsset.masterManifestUrl },
-            { label: "HD", url: `/media/${inspectingAsset.id}/master-h264-sdr.m3u8` },
-            { label: "Full HD", url: `/media/${inspectingAsset.id}/master-hevc-sdr.m3u8` },
-            { label: "4K HDR", url: `/media/${inspectingAsset.id}/master-hevc-hdr10.m3u8` },
+            { label: "HEVC SDR", url: `/media/${inspectingAsset.id}/master-hevc-sdr.m3u8` },
+            { label: "HEVC HDR10", url: `/media/${inspectingAsset.id}/master-hevc-hdr10.m3u8` },
             { label: "Dolby Vision", url: `/media/${inspectingAsset.id}/master-dolby-vision-p8.m3u8` },
             { label: "Dolby Vision (legacy)", url: `/media/${inspectingAsset.id}/master-dolby-vision-p5.m3u8` },
             { label: "Rewind index", url: `/media/${inspectingAsset.id}/trickplay/iframe.m3u8` },

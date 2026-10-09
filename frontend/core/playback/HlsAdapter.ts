@@ -212,32 +212,73 @@ export function probeStartIndex(
   if (isLocalOrigin()) return variants.length - 1;
   const prior = priorBandwidthBps(assetId);
   if (!prior || prior <= 0) {
-    // Remote connection without prior probe: default to a safe start tier
-    // (up to 12 Mbps for 4K-qualified displays, or 5 Mbps for SDR/mobile).
-    const is4k = Boolean(capability && (capability.maxHeight ?? 0) >= 2160);
-    const safeMax = is4k ? 12_000_000 : 5_000_000;
-    let safePick = 0;
-    variants.forEach((variant, index) => {
-      const bw = variant.averageBandwidth ?? variant.bandwidth;
-      if (bw > 0 && bw <= safeMax) safePick = index;
-    });
-    return safePick;
+    // Remote connection without prior probe or bandwidth evidence:
+    // Start safely on baseline (index 0, 1080p) so fragment 0 loads immediately with zero spinner.
+    // The BBA engine evaluates fragment 0's download speed and will promote fragment 1 directly to 4K.
+    return 0;
   }
   let pick = 0;
   variants.forEach((variant, index) => {
     const bw = variant.averageBandwidth ?? variant.bandwidth;
-    if (bw > 0 && prior >= bw * 1.25) pick = index;
+    // No artificial 25% penalty! If prior connection speed meets variant bitrate, select it!
+    if (bw > 0 && prior >= bw * 0.95) pick = index;
   });
   return pick;
+}
+
+export interface BbaEvaluationParams {
+  forwardBufferSeconds: number;
+  segmentDuration?: number;
+  lastDownloadRatio: number;
+  currentLevel: number;
+  maxLevel: number;
+}
+
+export interface BbaEvaluationResult {
+  action: "upgrade" | "downgrade" | "hold";
+  targetLevel: number;
+}
+
+/**
+ * Pure Buffer-Based Adaptation (BBA) Decision:
+ * Driven by forward buffer occupancy and recent segment download drain rate (loadSec / segmentDuration),
+ * eliminating artificial whole-movie throughput multiplier traps.
+ */
+export function evaluateBbaTransition({
+  forwardBufferSeconds,
+  segmentDuration = 6.0,
+  lastDownloadRatio,
+  currentLevel,
+  maxLevel,
+}: BbaEvaluationParams): BbaEvaluationResult {
+  const segDur = Math.max(2.0, segmentDuration);
+
+  // 1. Critical stall prevention:
+  if (forwardBufferSeconds < Math.min(3.0, segDur * 0.5) && currentLevel > 0) {
+    return { action: "downgrade", targetLevel: Math.max(0, currentLevel - 2) };
+  }
+  if (forwardBufferSeconds < segDur * 1.0 && currentLevel > 0) {
+    return { action: "downgrade", targetLevel: currentLevel - 1 };
+  }
+
+  // 2. High buffer energy upgrades (pure BBA, no throughput taxation):
+  if (currentLevel < maxLevel) {
+    // Saturated buffer: >= 3 segments (>= 18s on 6s grid) and buffer not draining (ratio < 1.05)
+    if (forwardBufferSeconds >= segDur * 3.0 && lastDownloadRatio < 1.05) {
+      return { action: "upgrade", targetLevel: currentLevel + 1 };
+    }
+    // Healthy buffer: >= 2 segments (>= 12s on 6s grid) and downloading fast (ratio < 0.75)
+    if (forwardBufferSeconds >= segDur * 2.0 && lastDownloadRatio < 0.75) {
+      return { action: "upgrade", targetLevel: currentLevel + 1 };
+    }
+  }
+
+  return { action: "hold", targetLevel: currentLevel };
 }
 // - Downgrades apply immediately (stall prevention first).
 // - Upgrades require a dwell interval since the last switch plus a healthy
 //   forward buffer, enforced via autoLevelCapping so hls.js auto cannot
-//   flap between adjacent rungs. Deliberately NO bandwidth-headroom gate:
-//   headroom estimates anchor to where playback started, so a session that
-//   opened low on a great link would never qualify to climb. Time +
-//   buffer is the reliable upgrade signal; a wrong step simply re-buffers
-//   into 20s+ of cushion and steps back down.
+//   flap between adjacent rungs.
 // ---------------------------------------------------------------------------
 const UPGRADE_DWELL_MS = 8000;
 const UPGRADE_MIN_BUFFER_S = 8;
@@ -304,25 +345,47 @@ function attachHlsJs(
   manifestUrl: string,
   family: MediaFamily | null,
   startLevel: number,
+  ticket?: string,
 ): () => void {
+  const resolvedTicket =
+    ticket ??
+    (() => {
+      try {
+        const aid = assetIdFromManifest(manifestUrl);
+        if (aid && typeof sessionStorage !== "undefined") {
+          return sessionStorage.getItem(`hafflix_ticket_${aid}`) ?? undefined;
+        }
+      } catch {
+        // ignore
+      }
+      return undefined;
+    })();
+
   const hls = new Hls({
     enableWorker: true,
     lowLatencyMode: false,
     capLevelToPlayerSize: false,
     capLevelOnFPSDrop: false,
     startLevel: -1,
+    xhrSetup: (xhr) => {
+      xhr.withCredentials = true;
+      if (resolvedTicket) {
+        xhr.setRequestHeader("Authorization", `Bearer ${resolvedTicket}`);
+        xhr.setRequestHeader("x-playback-ticket", resolvedTicket);
+      }
+    },
     // Start optimistic using persistent bandwidth memory or capable default
     abrEwmaDefaultEstimate: (() => {
       const recent = getRecentBandwidth();
-      if (recent && recent > 0) return Math.min(200_000_000, Math.max(25_000_000, recent));
-      if (isLocalOrigin()) return 50_000_000;
-      return 35_000_000;
+      if (recent && recent > 0) return Math.min(200_000_000, Math.max(35_000_000, recent));
+      if (isLocalOrigin()) return 60_000_000;
+      return 45_000_000;
     })(),
     abrEwmaDefaultEstimateMax: 200_000_000,
     abrEwmaFastVoD: 4,
     abrEwmaSlowVoD: 8,
     abrBandWidthFactor: 0.90,
-    abrBandWidthUpFactor: 0.75,
+    abrBandWidthUpFactor: 0.95,
     maxStarvationDelay: 4,
     maxLoadingDelay: 4,
     // Disable prefetching during startup to eliminate in-flight fragment aborts
@@ -369,6 +432,26 @@ function attachHlsJs(
     return calculateThroughputJitter(throughputSamples);
   };
 
+  // Sliding window of segment download drain rate (BBA):
+  // ratio = downloadExecutionDurationSec / segmentPlayoutDurationSec
+  let lastDownloadRatio = 0.5;
+  const recentDownloadRatios: number[] = [];
+  const MAX_RATIO_SAMPLES = 6;
+
+  const recordDownloadRatio = (ratio: number) => {
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    lastDownloadRatio = ratio;
+    recentDownloadRatios.push(ratio);
+    if (recentDownloadRatios.length > MAX_RATIO_SAMPLES) {
+      recentDownloadRatios.shift();
+    }
+  };
+
+  const getRecentAverageDownloadRatio = (): number => {
+    if (recentDownloadRatios.length === 0) return lastDownloadRatio;
+    return recentDownloadRatios.reduce((a, b) => a + b, 0) / recentDownloadRatios.length;
+  };
+
   /**
    * Pipeline-aware segment duration.
    * Hafflix pipeline encodes on a standard 6.0s (or 6.006s) CMAF grid.
@@ -408,9 +491,15 @@ function attachHlsJs(
     if (levels.length < 2) return;
     const current = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
     if (current <= 0) return;
-    if (Date.now() - lastForceDowngradeAt < UPGRADE_DWELL_MS) return;
+    const fwd = forwardBuffer();
     const segDur = getSegmentDuration();
-    if (forwardBuffer() < segDur * 1.0) {
+    // Emergency fast-step: if forward buffer is critically thin (<3s or <0.5 segDur),
+    // shorten dwell from 8s to 2s to prevent playback stall
+    const isEmergency = fwd < Math.min(3.0, segDur * 0.5);
+    const dwell = isEmergency ? 2000 : UPGRADE_DWELL_MS;
+    if (Date.now() - lastForceDowngradeAt < dwell) return;
+    // Buffer drop (< 1.0 segment cushion) or severe drain rate (< 1.5 segments and ratio > 1.25)
+    if (fwd < segDur * 1.0 || (fwd < segDur * 1.5 && lastDownloadRatio > 1.25)) {
       lastForceDowngradeAt = Date.now();
       hls.nextAutoLevel = current - 1;
     }
@@ -606,9 +695,10 @@ function attachHlsJs(
       hls.nextLevel = clamped;
     } else {
       // Stay in Auto: -1 lets the ABR controller pick the start rung from the bandwidth estimate.
-      // A probed start rung pins the FIRST fragment only — auto stays on.
+      // A probed start rung pins the initial fragments — auto stays on.
       if (startLevel >= 0 && startLevel < hls.levels.length) {
         hls.startLevel = startLevel;
+        hls.nextAutoLevel = startLevel;
       } else {
         hls.startLevel = -1;
       }
@@ -628,11 +718,11 @@ function attachHlsJs(
       const sinceSwitch = now - lastSwitchAt;
       const buf = forwardBuffer();
       const segDur = getSegmentDuration();
-      // Segment Duration Proportionality (D):
-      // Require at least 2 segments forward buffer to climb (12s on standard 6s grid)
-      const minBuffer = segDur * 2.0;
-      // Buffer-Based Adaptation (C): high buffer energy (>= 4 segments, e.g. >= 24s) halves dwell requirement
-      const minDwell = buf >= segDur * 4.0 ? Math.floor(UPGRADE_DWELL_MS / 2) : UPGRADE_DWELL_MS;
+      // Segment Duration Proportionality:
+      // Require at least 1.5 segments forward buffer to climb (9s on standard 6s grid)
+      const minBuffer = segDur * 1.5;
+      // Buffer-Based Adaptation: saturated buffer (>= 3 segments, e.g. >= 18s) halves dwell requirement to 3.5s
+      const minDwell = buf >= segDur * 3.0 ? 3500 : UPGRADE_DWELL_MS;
       if (sinceSwitch < minDwell || buf < minBuffer) {
         // Not patient enough — hold the current rung via the cap ONLY.
         // Never assign a fixed nextLevel/currentLevel here: in hls.js that
@@ -645,7 +735,7 @@ function attachHlsJs(
           // Release with -1 (hls.js's uncapped sentinel). Infinity is NOT
           // equivalent here — only -1 restores maxAutoLevel fully.
           hls.autoLevelCapping = -1;
-        }, Math.max(2000, minDwell - sinceSwitch));
+        }, Math.max(1500, minDwell - sinceSwitch));
         return;
       }
     }
@@ -695,6 +785,31 @@ function attachHlsJs(
     if (duration && duration > 0 && total && total > 0) {
       fragmentBitrate = (total * 8) / duration;
     }
+
+    // Record segment download execution time and calculate drain rate (BBA):
+    const loadStart = data.stats?.loading?.start;
+    const loadEnd = data.stats?.loading?.end;
+    if (
+      duration &&
+      duration > 0 &&
+      typeof loadStart === "number" &&
+      typeof loadEnd === "number" &&
+      loadEnd > loadStart
+    ) {
+      const loadSec = (loadEnd - loadStart) / 1000;
+      recordDownloadRatio(loadSec / duration);
+    } else if (
+      duration &&
+      duration > 0 &&
+      typeof data.stats?.bwEstimate === "number" &&
+      data.stats.bwEstimate > 0 &&
+      total &&
+      total > 0
+    ) {
+      const loadSec = (total * 8) / data.stats.bwEstimate;
+      recordDownloadRatio(loadSec / duration);
+    }
+
     // Record throughput sample for jitter calculation (B):
     const throughputBps =
       typeof data.stats?.bwEstimate === "number" && data.stats.bwEstimate > 0
@@ -726,8 +841,7 @@ function attachHlsJs(
   // With a fat buffer, HLS.js idles and halts fragment fetching until buffer drops.
   // 1. Monitors dropped frame ratio over 2-second windows: caps down ONLY on real sustained decode overload.
   // 2. Self-heals: when decode is smooth and buffer > 1.5 segments, immediately uncaps.
-  // 3. Proactive upgrade: uses dynamic headroom (Jitter + BBA + Segment duration) and flushes
-  //    saturated buffer beyond 1.5 segments so HLS.js immediately fetches the higher rung.
+  // 3. Proactive buffer-driven upgrade: saturated buffer energy or healthy download speed promotes directly.
   const unstickTimer: ReturnType<typeof setInterval> | null =
     typeof setInterval === "function"
       ? setInterval(() => {
@@ -791,30 +905,43 @@ function attachHlsJs(
             const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
             if (cur < 0 || cur >= levels.length - 1) return;
 
-            // D: Segment duration proportionality for minimum climb cushion (2.5 segments = 15s on 6s grid)
-            const minClimbBuffer = segDur * 2.5;
+            // Minimum climb cushion (1.5 segments = 9s on 6s grid)
+            const minClimbBuffer = segDur * 1.5;
             if (fwd < minClimbBuffer) return;
 
-            // C: High buffer energy reduces dwell requirement (halved from 8s to 4s when buffer >= 4 segments)
-            const minDwell = fwd >= segDur * 4.0 ? Math.floor(UPGRADE_DWELL_MS / 2) : UPGRADE_DWELL_MS;
+            // High buffer energy reduces dwell requirement (halved from 8s to 3.5s when buffer >= 3 segments)
+            const minDwell = fwd >= segDur * 3.0 ? 3500 : UPGRADE_DWELL_MS;
             if (Date.now() - lastSwitchAt < minDwell) return;
 
-            const est =
-              typeof hls.bandwidthEstimate === "number" ? hls.bandwidthEstimate : 0;
-            if (!(est > 0)) return;
-            const next = levels[cur + 1];
-            const avg = next?.averageBitrate ?? next?.bitrate ?? 0;
-            if (!(avg > 0)) return;
+            const avgRatio = getRecentAverageDownloadRatio();
+            let shouldUpgrade = false;
 
-            // 3. Dynamic upgrade condition combining B (Jitter), C (BBA energy), and D (Segment Duration):
-            const requiredHeadroom = getDynamicUpgradeHeadroom(fwd, segDur);
-            if (est >= avg * requiredHeadroom) {
+            // 1. Saturated Buffer Energy: buffer has >= 3.0 segments (~18s on 6s grid) and not draining (avgRatio < 1.05)
+            //    The buffer is a shock absorber: step up to 4K / higher rung immediately!
+            if (fwd >= segDur * 3.0 && avgRatio < 1.05) {
+              shouldUpgrade = true;
+            }
+            // 2. Healthy Buffer Cushion: buffer has >= 2.0 segments (~12s on 6s grid) and downloading fast (avgRatio < 0.75)
+            //    Network is downloading > 33% faster than playback duration.
+            else if (fwd >= segDur * 2.0 && avgRatio < 0.75) {
+              shouldUpgrade = true;
+            }
+            // 3. Fallback: if measured bandwidth meets the next rung (without arbitrary 40% tax, just 0.95x)
+            else {
+              const est = typeof hls.bandwidthEstimate === "number" ? hls.bandwidthEstimate : 0;
+              const next = levels[cur + 1];
+              const avg = next?.averageBitrate ?? next?.bitrate ?? 0;
+              if (est > 0 && avg > 0 && est >= avg * 0.95 && fwd >= segDur * 1.5) {
+                shouldUpgrade = true;
+              }
+            }
+
+            if (shouldUpgrade) {
               hls.nextAutoLevel = cur + 1;
               lastSwitchAt = Date.now();
-              // If buffer is saturated (>= 3.5 segments, e.g. >= 21s) and we have ample headroom:
-              // Flush future low-rung buffer beyond currentTime + 1.5 * segDur (~9s cushion)
-              // so HLS.js immediately fetches the higher rung without waiting through lower-rung buffer.
-              if (fwd >= segDur * 3.5) {
+              // When buffer is healthy (>= 3.0 segments, e.g. >= 18s), flush future lower-rung segments beyond
+              // playhead + 1.5 * segDur (~9s ahead) so HLS.js immediately fetches the crisp higher rung
+              if (fwd >= segDur * 3.0) {
                 try {
                   hls.trigger(Hls.Events.BUFFER_FLUSHING, {
                     startOffset: video.currentTime + segDur * 1.5,
@@ -1205,13 +1332,36 @@ async function probeFamilyStartIndex(
   seed: ParsedVariant[],
   manifestUrl: string,
   signal: AbortSignal,
+  ticket?: string,
+  capability?: BrowserCapability | null,
 ): Promise<number> {
   if (seed.length === 0) return -1;
   // Seed variants arrive bandwidth-ascending: index 0 is the cheapest rung.
   const lowest = seed[0];
+  const resolvedTicket =
+    ticket ??
+    (() => {
+      try {
+        const aid = assetIdFromManifest(manifestUrl);
+        if (aid && typeof sessionStorage !== "undefined") {
+          return sessionStorage.getItem(`hafflix_ticket_${aid}`) ?? undefined;
+        }
+      } catch {
+        // ignore
+      }
+      return undefined;
+    })();
+  const authHeaders: Record<string, string> = resolvedTicket
+    ? { Authorization: `Bearer ${resolvedTicket}`, "x-playback-ticket": resolvedTicket }
+    : {};
   try {
     const playlistUrl = new URL(lowest.uri, manifestUrl).toString();
-    const playlistRes = await fetch(playlistUrl, { cache: "no-store", signal });
+    const playlistRes = await fetch(playlistUrl, {
+      cache: "no-store",
+      credentials: "include",
+      headers: authHeaders,
+      signal,
+    });
     if (!playlistRes.ok) return -1;
     const playlistText = await playlistRes.text();
     const segLine = playlistText
@@ -1222,7 +1372,11 @@ async function probeFamilyStartIndex(
     const segUrl = new URL(segLine, playlistUrl).toString();
     const segRes = await fetch(segUrl, {
       cache: "no-store",
-      headers: { Range: `bytes=0-${PROBE_RANGE_BYTES - 1}` },
+      credentials: "include",
+      headers: {
+        ...authHeaders,
+        Range: `bytes=0-${PROBE_RANGE_BYTES - 1}`,
+      },
       signal,
     });
     if (!segRes.ok && segRes.status !== 206) return -1;
@@ -1257,15 +1411,10 @@ async function probeFamilyStartIndex(
     let pick = 0;
     seed.forEach((variant, index) => {
       const bw = variant.averageBandwidth ?? variant.bandwidth;
-      if (bw > 0 && goodput >= bw * 1.25) pick = index;
+      // No artificial 25% penalty: if measured goodput meets variant bitrate, choose it directly!
+      if (bw > 0 && goodput >= bw * 0.95) pick = index;
     });
-    // Hard ceiling against single-sample spikes on bursty links.
-    let ceiling = 0;
-    seed.forEach((variant, index) => {
-      const bw = variant.averageBandwidth ?? variant.bandwidth;
-      if (bw > 0 && goodput / 1.15 >= bw) ceiling = Math.max(ceiling, index);
-    });
-    return Math.min(pick, ceiling);
+    return pick;
   } catch {
     return -1;
   }
@@ -1276,14 +1425,32 @@ export async function attachHls(
   manifestUrl: string,
   capability: BrowserCapability,
   family: MediaFamily | null = null,
+  ticket?: string,
 ): Promise<() => void> {
+  const resolvedTicket =
+    ticket ??
+    (() => {
+      try {
+        const aid = assetIdFromManifest(manifestUrl);
+        if (aid && typeof sessionStorage !== "undefined") {
+          return sessionStorage.getItem(`hafflix_ticket_${aid}`) ?? undefined;
+        }
+      } catch {
+        // ignore
+      }
+      return undefined;
+    })();
+
   // Probe the master BEFORE attaching so both engines open on the right
   // rung instead of the bottom one.
   let seed: ParsedVariant[] = [];
   try {
+    const authHeaders: Record<string, string> = resolvedTicket
+      ? { Authorization: `Bearer ${resolvedTicket}`, "x-playback-ticket": resolvedTicket }
+      : {};
     const response = await fetchWithTimeout(
       manifestUrl,
-      { cache: "no-store" },
+      { cache: "no-store", credentials: "include", headers: authHeaders },
       MANIFEST_TIMEOUT_MS,
     );
     if (response.ok) {
@@ -1298,8 +1465,8 @@ export async function attachHls(
     seed = [];
   }
   const startIndex = probeStartIndex(seed, assetIdFromManifest(manifestUrl), capability);
-  // Promote-only pre-play probe: Range-fetch the first ~2MB of the lowest
-  // rung's first segment and convert to a start rung. Races a 1200ms
+  // Promote-only pre-play probe: Range-fetch the first ~512KB of the lowest
+  // rung's first segment and convert to a start rung. Races a 2000ms
   // budget (slow links fall back to safeMax with bounded added delay),
   // never demotes below safeMax, hard-ceiled against single-sample spikes.
   // Probe failure (timeout, short read, no Range support) is identical to
@@ -1309,9 +1476,9 @@ export async function attachHls(
     const controller = new AbortController();
     try {
       const probed = await Promise.race([
-        probeFamilyStartIndex(seed, manifestUrl, controller.signal),
+        probeFamilyStartIndex(seed, manifestUrl, controller.signal, resolvedTicket, capability),
         new Promise<number>((resolve) =>
-          window.setTimeout(() => resolve(-1), PROBE_BUDGET_MS),
+          setTimeout(() => resolve(-1), PROBE_BUDGET_MS),
         ),
       ]);
       if (probed > effectiveStart) effectiveStart = probed;
@@ -1328,7 +1495,7 @@ export async function attachHls(
     // reporting only — attach must not fail on it
   }
   if (shouldUseHlsJs(capability, family)) {
-    return attachHlsJs(video, manifestUrl, family, effectiveStart);
+    return attachHlsJs(video, manifestUrl, family, effectiveStart, resolvedTicket);
   }
   if (capability.nativeHls) {
     return attachNativeHls(video, manifestUrl, family, seed, effectiveStart);

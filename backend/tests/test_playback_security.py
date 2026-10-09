@@ -58,7 +58,7 @@ def test_valid_ticket_is_asset_bound(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("mutator", "asset_id"),
     [
-        (lambda token: token[:-1] + ("A" if token[-1] != "A" else "B"), "asset-123"),
+        (lambda token: token[:-2] + ("AA" if token[-2:] != "AA" else "BB"), "asset-123"),
         (lambda token: token, "another-asset"),
     ],
 )

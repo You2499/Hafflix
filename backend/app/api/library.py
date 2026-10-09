@@ -108,7 +108,7 @@ def _stinger_marks(raw_json: str | None) -> list[StingerMark]:
 
 
 @router.get("", response_model=list[LibraryAsset])
-def library(request: Request, response: Response) -> list[LibraryAsset]:
+def library(request: Request = None, response: Response = None) -> list[LibraryAsset]:
     storage = LibraryStorage(settings.library_root)
     spotlight_id = storage.get_spotlight_asset_id()
     with SessionLocal() as session:
@@ -126,9 +126,10 @@ def library(request: Request, response: Response) -> list[LibraryAsset]:
             f"{asset_mark[0]}|{asset_mark[1]}|{cast_mark}|{spotlight_id}".encode()
         ).hexdigest()[:32]
         etag_quoted = f'"{etag}"'
-        response.headers["ETag"] = etag_quoted
-        response.headers["Cache-Control"] = "private, no-cache"
-        if request.headers.get("if-none-match") == etag_quoted:
+        if response is not None:
+            response.headers["ETag"] = etag_quoted
+            response.headers["Cache-Control"] = "private, no-cache"
+        if request is not None and request.headers.get("if-none-match") == etag_quoted:
             raise HTTPException(status_code=304)
         rows = session.scalars(
             select(Asset)

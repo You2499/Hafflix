@@ -142,7 +142,7 @@ export const STAGE_METADATA: Record<ProcessingStage, StageInfo> = {
     phase: "Perceptual Optimization",
     phaseIndex: 4,
     descriptor: "Generating an optimized multi-bitrate delivery plan tailored specifically to the film's native resolution, frame rate, and dynamic range.",
-    technicalDetails: "4-rung ladder: H.264 High 1080p universal fallback + HEVC 1080p/1440p/4K quality pick. Action-class guardrail floor pixels*0.08*fps, HW-only.",
+    technicalDetails: "Pure HEVC modern hardware ladder: 1080p, 1440p QHD, 2160p 4K UHD. Action-class guardrail floor pixels*0.08*fps, HW-only.",
   },
   QUALITY_SEARCH: {
     index: 11,
@@ -159,7 +159,7 @@ export const STAGE_METADATA: Record<ProcessingStage, StageInfo> = {
     title: "Multi-Rendition Video Encoding",
     phase: "Multi-Rendition Transcode",
     phaseIndex: 5,
-    descriptor: "Transcoding the full film into 4 H.264 and HEVC streams on Apple Silicon hardware with chunked scene-aware rate control on busy titles.",
+    descriptor: "Transcoding the full film into 3 HEVC streams (1080p, 1440p, 4K) on Apple Silicon hardware with chunked scene-aware rate control on busy titles.",
     technicalDetails: "Apple M2 VideoToolbox HW only, sequential rungs/chunks (60s floor, 80 cap), 2.0x burst / 3.5x VBV, scene-boundary keyframe locking.",
   },
   AUDIO_DELIVERY: {

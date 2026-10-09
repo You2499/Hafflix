@@ -6,6 +6,7 @@ import { ErrorState } from "@/components/resilience/ErrorState";
 import type { PlaybackSource } from "@/types/v3";
 import { fetchWithTimeout } from "@/lib/api-client";
 import { getCachedPlaybackSource } from "@/lib/playback-cache";
+import { probeTitleBandwidth } from "@/lib/network-probe";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -15,6 +16,7 @@ const TICKET_RENEW_INTERVAL_MS = 5 * 60 * 60 * 1000; // Renew at 5h before 6h ex
 export default function WatchPage({ params }: { params: Promise<{ assetId: string }> }) {
   const [assetId, setAssetId] = useState<string | null>(null);
   const [source, setSource] = useState<PlaybackSource | null>(null);
+  const [playbackTicket, setPlaybackTicket] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [statusCode, setStatusCode] = useState<number | undefined>(undefined);
   const { token } = useAuth();
@@ -31,10 +33,19 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
         authToken: token,
         assetId: currentAssetId,
       });
+      setPlaybackTicket(ticket);
+      try {
+        if (typeof sessionStorage !== "undefined") {
+          sessionStorage.setItem(`hafflix_ticket_${currentAssetId}`, ticket);
+        }
+      } catch {
+        // ignore
+      }
       // Pinging playback with the fresh Bearer ticket updates the HttpOnly
       // `hafflix_playback` cookie with a fresh 6-hour Max-Age.
       await fetchWithTimeout(`/api/v3/playback/${currentAssetId}`, {
         cache: "no-store",
+        credentials: "include",
         headers: { Authorization: `Bearer ${ticket}` },
       });
       lastTicketMintedAtRef.current = Date.now();
@@ -80,17 +91,40 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
       // Click-path prewarm (usePlayTitle) may have already populated the
       // cache with a ticket-minted fetch — reuse it, else mint and fetch.
       const cached = getCachedPlaybackSource(resolvedAssetId);
+      if (cached) {
+        try {
+          if (typeof sessionStorage !== "undefined") {
+            const saved = sessionStorage.getItem(`hafflix_ticket_${resolvedAssetId}`);
+            if (saved) {
+              setPlaybackTicket(saved);
+              void probeTitleBandwidth(resolvedAssetId, saved);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
       const dataPromise = (cached
         ? Promise.resolve(cached)
         : createPlaybackTicket({
             authToken: token,
             assetId: resolvedAssetId,
           }).then(({ ticket }) => {
+            setPlaybackTicket(ticket);
+            try {
+              if (typeof sessionStorage !== "undefined") {
+                sessionStorage.setItem(`hafflix_ticket_${resolvedAssetId}`, ticket);
+              }
+            } catch {
+              // ignore
+            }
+            void probeTitleBandwidth(resolvedAssetId, ticket);
             lastTicketMintedAtRef.current = Date.now();
             return fetchWithTimeout(
               `/api/v3/playback/${resolvedAssetId}`,
               {
                 cache: "no-store",
+                credentials: "include",
                 signal: controller.signal,
                 headers: { Authorization: `Bearer ${ticket}` },
               },
@@ -166,5 +200,5 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
     );
   }
 
-  return <PlayerShell source={source} />;
+  return <PlayerShell source={source} playbackTicket={playbackTicket ?? undefined} />;
 }

@@ -30,7 +30,7 @@ export interface FamilySwitchInput {
 
 export function decideFamilySwitch(input: FamilySwitchInput): MediaFamily | null {
   const { current, orderedAvailable, forwardBufferS = null } = input;
-  if (current == null) return null;
+  if (current == null || orderedAvailable.length <= 1) return null;
   if (forwardBufferS == null || !Number.isFinite(forwardBufferS)) return null;
   const idx = orderedAvailable.indexOf(current);
   if (idx < 0) return null;

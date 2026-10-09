@@ -52,15 +52,32 @@ export function usePlayTitle() {
     setMeasuringId(assetId);
     if (token) {
       void createPlaybackTicket({ authToken: token, assetId })
-        .then(({ ticket }) => prewarmTitle(assetId, ticket))
-        .catch(() => undefined);
+        .then(({ ticket }) => {
+          try {
+            if (typeof sessionStorage !== "undefined") {
+              sessionStorage.setItem(`hafflix_ticket_${assetId}`, ticket);
+            }
+          } catch {
+            // ignore
+          }
+          prewarmTitle(assetId, ticket);
+          void probeTitleBandwidth(assetId, ticket).finally(() => {
+            setMeasuringId((current) => (current === assetId ? null : current));
+          });
+        })
+        .catch(() => {
+          void probeTitleBandwidth(assetId).finally(() => {
+            setMeasuringId((current) => (current === assetId ? null : current));
+          });
+        });
+    } else {
+      // Best-effort: warms the bandwidth cache, never blocks navigation.
+      void probeTitleBandwidth(assetId)
+        .catch(() => undefined)
+        .finally(() => {
+          setMeasuringId((current) => (current === assetId ? null : current));
+        });
     }
-    // Best-effort: warms the bandwidth cache, never blocks navigation.
-    void probeTitleBandwidth(assetId)
-      .catch(() => undefined)
-      .finally(() => {
-        setMeasuringId((current) => (current === assetId ? null : current));
-      });
     // Clear the spinner shortly after navigation even if the probe lingers.
     window.setTimeout(() => {
       setMeasuringId((current) => (current === assetId ? null : current));

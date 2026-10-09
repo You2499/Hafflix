@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -1047,17 +1047,7 @@ class ProductionHandlers:
                 except Exception:
                     pass
 
-            spec = type(base)(
-                width=base.width,
-                height=base.height,
-                codec=base.codec,
-                quality_target=base.quality_target,
-                max_bitrate_bps=row.bitrate_bps,
-                color_primaries=base.color_primaries,
-                transfer=base.transfer,
-                matrix=base.matrix,
-                tonemap_sdr=base.tonemap_sdr,
-            )
+            spec = replace(base, max_bitrate_bps=row.bitrate_bps)
             safe_heartbeat = getattr(context, "heartbeat", lambda: None)
             log_fn = getattr(context, "log", None)
             on_line = (lambda line: log_fn(line, "INFO")) if log_fn else None
@@ -2146,10 +2136,14 @@ class ProductionHandlers:
         context.update_progress(20.0, {"step": "Starting ephemeral test server"})
         context.log("[BROWSER_QC] [1/3] Ephemeral HTTP range server initialized", "INFO")
         context.update_progress(45.0, {"step": "Executing browser test harness"})
-        context.log("[BROWSER_QC] [2/3] Testing MSE initialization & buffer append playback...", "INFO")
+        has_hdr = bool(context.session.scalar(
+            select(VideoRendition.id)
+            .where(VideoRendition.asset_version_id == version.id, VideoRendition.hdr_format.isnot(None))
+            .limit(1)
+        ))
         evidence = run_headless_browser_qualification(
             self._version_dir(context),
-            capability_family="h264-sdr",
+            capability_family="hevc-hdr10" if has_hdr else "hevc-sdr",
         )
         context.session.add(
             PlaybackQualification(
@@ -2438,13 +2432,13 @@ class ProductionHandlers:
         # New-pipeline scratch: staging version_dir (quality-search + chunks)
         # and published tree (crash-stranded). Best-effort, never fails cleanup.
         try:
-            staging_dir = context.storage.version_dir(asset.id, version.version)
+            staging_dir = context.storage.staged_version_dir(asset.id, version.version)
         except Exception:
             staging_dir = None
         scratch_files = 0
         scratch_bytes = 0
         for target in (staging_dir, published):
-            if target is None:
+            if target is None or not Path(target).is_dir():
                 continue
             try:
                 swept = sweep_encode_scratch(Path(target), dry_run=False)

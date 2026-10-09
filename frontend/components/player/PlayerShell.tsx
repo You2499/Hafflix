@@ -50,6 +50,7 @@ export function PlayerShell({
   previewMarkers,
   onPreviewCapture,
   showStingerCapture,
+  playbackTicket,
 }: {
   source: PlaybackSource;
   /**
@@ -67,6 +68,7 @@ export function PlayerShell({
   previewMarkers?: TimelineMarker[];
   onPreviewCapture?: (seconds: number, kind: "credits" | "stinger") => void;
   showStingerCapture?: boolean;
+  playbackTicket?: string;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const convex = useConvex();
@@ -240,6 +242,18 @@ export function PlayerShell({
     if (!video) return;
     const manager = PlaybackManager.instance();
     const sessionId = createPlaybackSessionId();
+    const currentTicket =
+      playbackTicket ??
+      (() => {
+        try {
+          if (typeof sessionStorage !== "undefined") {
+            return sessionStorage.getItem(`hafflix_ticket_${source.assetId}`) ?? undefined;
+          }
+        } catch {
+          // ignore
+        }
+        return undefined;
+      })();
     // Demotion state lives in refs (not state) so the fatal handler always
     // sees the current family without re-subscribing listeners.
     const capabilityRef: { current: BrowserCapability | null } = { current: null };
@@ -554,7 +568,7 @@ export function PlayerShell({
       setMode(`Trying ${next}…`);
       telemetry(reason);
       try {
-        const family = await manager.attach(video, source, capability, next);
+        const family = await manager.attach(video, source, capability, next, currentTicket);
         if (disposed) return;
         if (!family) throw new Error("re-attach returned no family");
         familyRef.current = family;
@@ -631,6 +645,11 @@ export function PlayerShell({
     };
     const bandwidthTick = async (): Promise<void> => {
       if (disposed || switchInFlightRef.current) return;
+      // Single-family titles (pure HEVC) adapt seamlessly within Hls.js
+      // ABR — stand down cross-family interval polling completely.
+      const availableFamilies = Object.keys(source.mediaFamilyManifests) as MediaFamily[];
+      if (availableFamilies.length <= 1) return;
+
       const current = familyRef.current;
       const handle = getPlaybackHandle(video);
       const snap = handle?.getSnapshot() ?? null;
@@ -953,7 +972,7 @@ export function PlayerShell({
           startIndex: null,
           demoted: [],
         });
-        return manager.attach(video, source, capability).then((family) => ({ capability, family }));
+        return manager.attach(video, source, capability, null, currentTicket).then((family) => ({ capability, family }));
       })
       .then(({ capability, family }) => {
         if (disposed) return;

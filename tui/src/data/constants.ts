@@ -144,7 +144,7 @@ export const STAGE_METADATA: Record<string, StageInfo> = {
     title: 'Multi-Rendition Video Encode',
     phase: 'Multi-Rendition Transcode',
     phaseIndex: 5,
-    descriptor: 'Encoding 4K/1440p/1080p H.264 & HEVC streams via VideoToolbox HW / CPU.',
+    descriptor: 'Encoding 4K/1440p/1080p HEVC streams via VideoToolbox HW.',
   },
   AUDIO_DELIVERY: {
     index: 13,

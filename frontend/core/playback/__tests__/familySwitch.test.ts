@@ -47,4 +47,9 @@ describe("decideFamilySwitch", () => {
   it("returns null for an unknown current family", () => {
     expect(decideFamilySwitch(base({ current: "av1-sdr" as MediaFamily }))).toBeNull();
   });
+
+  it("returns null when only a single family or no families are available", () => {
+    expect(decideFamilySwitch(base({ orderedAvailable: ["hevc-sdr"] }))).toBeNull();
+    expect(decideFamilySwitch(base({ orderedAvailable: [] }))).toBeNull();
+  });
 });

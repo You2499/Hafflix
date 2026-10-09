@@ -18,6 +18,7 @@ export class PlaybackManager {
     source: PlaybackSource,
     capability: BrowserCapability,
     forcedFamily?: MediaFamily | null,
+    ticket?: string,
   ): Promise<MediaFamily | null> {
     if (this.attachedVideo) this.stopCurrent(this.attachedVideo);
     const generation = ++this.attachmentGeneration;
@@ -30,7 +31,9 @@ export class PlaybackManager {
       ? source.mediaFamilyManifests[family] ?? source.masterManifestUrl
       : source.masterManifestUrl;
 
-    const cleanup = await attachHls(video, manifestUrl, capability, family);
+    const cleanup = ticket
+      ? await attachHls(video, manifestUrl, capability, family, ticket)
+      : await attachHls(video, manifestUrl, capability, family);
 
     if (generation !== this.attachmentGeneration) {
       cleanup();

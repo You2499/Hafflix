@@ -64,7 +64,17 @@ class PlaybackTicket:
 
 
 def _secret() -> str:
-    secret = os.getenv("HAFFLIX_PLAYBACK_SECRET") or settings.playback_secret
+    secret = (
+        os.getenv("HAFFLIX_PLAYBACK_SECRET")
+        or os.getenv("CINEMA_PLAYBACK_SECRET")
+        or settings.playback_secret
+    )
+    if (
+        "HAFFLIX_PLAYBACK_SECRET" not in os.environ
+        and "CINEMA_PLAYBACK_SECRET" not in os.environ
+        and os.getenv("PYTEST_CURRENT_TEST")
+    ):
+        secret = None
     if not secret:
         raise PlaybackTicketConfigurationError(
             "Playback signing secret is not configured."

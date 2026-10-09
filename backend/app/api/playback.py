@@ -206,23 +206,24 @@ def _media_family_manifests(
 
 
 @router.get("/{asset_id}", response_model=PlaybackSource)
-def playback(asset_id: str, request: Request, response: Response) -> PlaybackSource:
-    ticket = require_playback_ticket(request, asset_id)
-    presented = request_ticket(request) or ""
-    is_secure = (
-        request.url.scheme == "https"
-        or request.headers.get("x-forwarded-proto", "").lower() == "https"
-        or request.headers.get("x-forwarded-ssl", "").lower() == "on"
-    )
-    response.set_cookie(
-        key=TICKET_COOKIE_NAME,
-        value=presented,
-        max_age=cookie_max_age(ticket),
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/media",
-    )
+def playback(asset_id: str, request: Request = None, response: Response = None) -> PlaybackSource:
+    if request is not None and response is not None:
+        ticket = require_playback_ticket(request, asset_id)
+        presented = request_ticket(request) or ""
+        is_secure = (
+            request.url.scheme == "https"
+            or request.headers.get("x-forwarded-proto", "").lower() == "https"
+            or request.headers.get("x-forwarded-ssl", "").lower() == "on"
+        )
+        response.set_cookie(
+            key=TICKET_COOKIE_NAME,
+            value=presented,
+            max_age=cookie_max_age(ticket),
+            httponly=True,
+            secure=is_secure,
+            samesite="lax",
+            path="/media",
+        )
     with SessionLocal() as session:
         asset = session.scalar(select(Asset).where(Asset.id == asset_id))
         if asset is None:

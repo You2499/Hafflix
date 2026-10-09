@@ -193,7 +193,7 @@ def mean_complexity(complexities: list[float] | tuple[float, ...] | None) -> flo
 
 def build_plan(
     source: SourceProbe,
-    target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc"),
+    target_codecs: tuple[VideoCodec, ...] = ("hevc",),
     complexity_mean: float | None = None,
     scene_count: int | None = None,
 ) -> EncodingPlan:
@@ -221,11 +221,9 @@ def build_plan(
             continue
         seen_codecs.add(codec)
         for width, height in ladder:
-            # Codec ladder policy (4 rungs: 1080p H.264 universal fallback,
+            # Codec ladder policy (Pure HEVC modern hardware ladder:
             # 1080p HEVC, 1440p HEVC, 2160p HEVC):
-            # - H.264 is the universal fallback at 1080p (720p dropped:
-            #   modern clients easily stream 1080p H.264; legacy devices keep
-            #   universal compatibility).
+            # - H.264 is dropped by default (modern hardware only).
             # - HEVC carries 1080p, 1440p (QHD / Retina 2.5K sweet spot),
             #   and 2160p (top 4K rung; RPU rides HEVC for Dolby Vision).
             # - AV1 is opt-in only via explicit target_codecs: when present
@@ -302,7 +300,7 @@ def build_plan(
                     dolby_vision_compatibility_id=dv_compatibility,
                     tonemap_sdr=tonemap,
                     source_transfer=source.video.transfer if tonemap else None,
-                    is_10bit=source.video.is_10bit if codec == "hevc" else False,
+                    is_10bit=getattr(source.video, "is_10bit", False) if codec == "hevc" else False,
                 )
             )
 
@@ -355,7 +353,7 @@ def build_plan(
 def build_verified_plan(
     source: SourceProbe,
     source_path: Path | str | None = None,
-    target_codecs: tuple[VideoCodec, ...] = ("h264", "hevc"),
+    target_codecs: tuple[VideoCodec, ...] = ("hevc",),
     complexity_mean: float | None = None,
     on_dolby_vision_fallback: Callable[[int, str], None] | None = None,
     scene_count: int | None = None,

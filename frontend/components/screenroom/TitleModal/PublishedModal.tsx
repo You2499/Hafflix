@@ -265,22 +265,54 @@ export function PublishedModal({
   };
 
   useEffect(() => {
-    if (isOpen && asset) {
+    if (!isOpen || !asset?.id) return;
+    let cancelled = false;
+
+    if (token) {
+      createPlaybackTicket({ authToken: token, assetId: asset.id })
+        .then(({ ticket }) => {
+          if (cancelled) return;
+          try {
+            if (typeof sessionStorage !== "undefined") {
+              sessionStorage.setItem(`hafflix_ticket_${asset.id}`, ticket);
+            }
+          } catch {
+            // ignore
+          }
+          preloadPlaybackSource(asset.id, ticket);
+          void probeTitleBandwidth(asset.id, ticket);
+        })
+        .catch(() => {
+          if (!cancelled) void probeTitleBandwidth(asset.id);
+        });
+    } else {
       void probeTitleBandwidth(asset.id);
     }
-  }, [isOpen, asset]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, asset?.id, token, createPlaybackTicket]);
 
   if (!isOpen) return null;
 
   const prewarm = () => {
-    if (!asset?.id || !token) {
-      router.prefetch(`/watch/${asset?.id}`);
-      return;
-    }
-    void createPlaybackTicket({ authToken: token, assetId: asset.id })
-      .then(({ ticket }) => preloadPlaybackSource(asset.id, ticket))
-      .catch(() => undefined);
+    if (!asset?.id) return;
     router.prefetch(`/watch/${asset.id}`);
+    if (token) {
+      void createPlaybackTicket({ authToken: token, assetId: asset.id })
+        .then(({ ticket }) => {
+          try {
+            if (typeof sessionStorage !== "undefined") {
+              sessionStorage.setItem(`hafflix_ticket_${asset.id}`, ticket);
+            }
+          } catch {
+            // ignore
+          }
+          preloadPlaybackSource(asset.id, ticket);
+        })
+        .catch(() => undefined);
+    }
   };
 
   const duration = asset ? viewerDuration(asset.durationSeconds) : null;

@@ -446,6 +446,8 @@ def _resolution_label(w: int | None, h: int | None) -> str:
         return "Unknown"
     if w >= 3800 or h >= 2000:
         return "4K UHD"
+    elif w >= 2500 or h >= 1400:
+        return "1440p QHD"
     elif w >= 1900 or h >= 1000:
         return "1080p FHD"
     elif w >= 1200 or h >= 680:
