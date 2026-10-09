@@ -54,7 +54,7 @@ export const createTicket = mutation({
       .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
       .first();
 
-    if (!movie) {
+    if (!movie && user.role !== "admin") {
       throw new Error("Asset is not published or does not exist.");
     }
 

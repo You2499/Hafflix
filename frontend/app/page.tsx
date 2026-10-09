@@ -337,8 +337,14 @@ export default function HafflixPage() {
   }, [viewerId]);
 
   useEffect(() => {
-    // If current held session hero was finished (e.g. returned from video player), clear it
-    if (sessionHeroId && (!assetsById.has(sessionHeroId) || completedSet.has(sessionHeroId))) {
+    // If current held session hero was finished (e.g. returned from video player), clear it.
+    // Explicit admin pins must NOT be cleared when completed, otherwise an infinite toggle loop occurs.
+    const isExplicitPin =
+      sessionHeroId != null && (sessionHeroId === pinned || sessionHeroId === libraryPin);
+    if (
+      sessionHeroId &&
+      (!assetsById.has(sessionHeroId) || (!isExplicitPin && completedSet.has(sessionHeroId)))
+    ) {
       setSessionHeroId(null);
       return;
     }
@@ -391,7 +397,7 @@ export default function HafflixPage() {
         saveHeroState({ userId: viewerId, assetId: targetId, tab: "home" }).catch(() => undefined);
       }
     }
-  }, [heroSettled, sessionHeroId, heroState?.assetId, heroState?.savedAt, pinned, assetsById, completedSet, liveHeroId, saveHeroState, viewerId, publishedAt]);
+  }, [heroSettled, sessionHeroId, heroState?.assetId, heroState?.savedAt, pinned, libraryPin, assetsById, completedSet, liveHeroId, saveHeroState, viewerId, publishedAt]);
 
   const heroAsset = sessionHeroId ? (assetsById.get(sessionHeroId) ?? null) : null;
   const displayedId = heroAsset?.id ?? null;
@@ -826,6 +832,7 @@ export default function HafflixPage() {
               <Image
                 src="/hafflix-logo.png"
                 alt="Hafflix"
+                unoptimized
                 width={640}
                 height={181}
                 priority

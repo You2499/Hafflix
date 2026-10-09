@@ -163,6 +163,9 @@ def request_ticket(request: Request) -> str | None:
     token = _bearer_token(request.headers.get("authorization", ""))
     if token:
         return token
+    custom = request.headers.get("x-playback-ticket")
+    if custom:
+        return custom.strip()
     return request.cookies.get(TICKET_COOKIE_NAME)
 
 

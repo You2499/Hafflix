@@ -122,9 +122,11 @@ export async function probeTitleBandwidth(assetId: string, ticket?: string): Pro
         }
         return undefined;
       })();
-    const authHeaders: Record<string, string> = resolvedTicket
-      ? { Authorization: `Bearer ${resolvedTicket}`, "x-playback-ticket": resolvedTicket }
-      : {};
+    if (!resolvedTicket) return;
+    const authHeaders: Record<string, string> = {
+      Authorization: `Bearer ${resolvedTicket}`,
+      "x-playback-ticket": resolvedTicket,
+    };
     const meta = await fetchWithTimeout(
       `/api/v3/playback/${encodeURIComponent(assetId)}`,
       { cache: "no-store", credentials: "include", headers: authHeaders },

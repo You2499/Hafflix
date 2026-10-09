@@ -10,6 +10,7 @@ export type PlaybackSnapshot = {
   autoEnabled: boolean;
   currentLevel: number;
   nextAutoLevel: number;
+  nextLoadLevel?: number | null;
   loadLevel: number;
   levels: QualityLevel[];
   currentBitrate: number | null;

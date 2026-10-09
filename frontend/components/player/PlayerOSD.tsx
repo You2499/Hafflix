@@ -18,9 +18,12 @@ import { VerticalVolumeControl } from "./VerticalVolumeControl";
 import { SubtitleMenu, type SubtitleTrackOption } from "./SubtitleMenu";
 import { QualityMenu, type LockedQuality, type QualityLevel } from "./QualityMenu";
 import { KeyboardHelpHUD } from "./KeyboardHelpHUD";
+import { PostCreditStingerPill, type StingerSpan } from "./PostCreditStingerPill";
 import type { MediaFamily } from "@/types/v3";
 
 interface PlayerOSDProps {
+  creditsStart?: number | null;
+  postCreditStingers?: StingerSpan[] | null;
   title: string;
   video: HTMLVideoElement | null;
   isPlaying: boolean;
@@ -98,6 +101,8 @@ export function PlayerOSD({
   onCaptureTime,
   showStingerCapture,
   minimalTransport,
+  creditsStart,
+  postCreditStingers,
 }: PlayerOSDProps) {
   const [isVisible, setIsVisible] = useState(true);
   // Only one popup menu at a time — opening one closes the other.
@@ -679,6 +684,14 @@ export function PlayerOSD({
           <span>Buffering stream...</span>
         </div>
       )}
+
+      {/* Post Credit Cut Scene Countdown Pill */}
+      <PostCreditStingerPill
+        currentTime={currentTime}
+        creditsStart={creditsStart}
+        postCreditStingers={postCreditStingers}
+        isControlsVisible={isVisible || !isPlaying}
+      />
 
       {/* Bottom Transport Controls */}
       <div

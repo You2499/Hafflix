@@ -216,46 +216,27 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
   });
 
   describe("calculateDynamicUpgradeHeadroom", () => {
-    it("grants BBA energy discount on saturated buffer (>= 4 segments, e.g. 24s) with stable link", () => {
-      // Rock-solid link (jitter 0.05 < 0.12) -> base headroom 1.15x
-      // Buffer = 24s on 6s grid -> 4 segments -> discount 0.88x -> 1.15 * 0.88 = 1.012
-      const headroom = calculateDynamicUpgradeHeadroom(0.05, 24, 6.0);
-      expect(headroom).toBeCloseTo(1.012, 3);
+    it("returns 1.00x headroom on saturated buffer (>= 3 segments, e.g. 18s) ignoring jitter", () => {
+      const headroom = calculateDynamicUpgradeHeadroom(0.50, 24, 6.0);
+      expect(headroom).toBe(1.00);
     });
 
-    it("applies healthy buffer discount (3-4 segments)", () => {
-      // Jitter 0.10 -> base headroom 1.15x
-      // Buffer = 18s on 6s grid -> 3 segments -> discount 0.95x -> 1.15 * 0.95 = 1.0925
-      const headroom = calculateDynamicUpgradeHeadroom(0.10, 18, 6.0);
-      expect(headroom).toBeCloseTo(1.0925, 4);
+    it("returns 1.05x headroom on healthy buffer (2 - 3 segments) ignoring jitter", () => {
+      const headroom = calculateDynamicUpgradeHeadroom(0.85, 14, 6.0);
+      expect(headroom).toBe(1.05);
     });
 
-    it("tightens headroom conservatively on thin buffer (< 2.5 segments)", () => {
-      // Jitter 0.05 -> base headroom 1.15x
-      // Buffer = 12s on 6s grid -> 2 segments (< 2.5) -> factor 1.15x -> 1.15 * 1.15 = 1.3225
-      const headroom = calculateDynamicUpgradeHeadroom(0.05, 12, 6.0);
-      expect(headroom).toBeCloseTo(1.3225, 4);
-    });
-
-    it("scales up headroom on jittery connections but still leverages buffer cushion", () => {
-      // Jitter 0.35 -> base headroom min(1.60, 1.30 + 0.35) = 1.60
-      // Thin buffer (10s) -> 1.60 * 1.15 = 1.84
-      const thinHeadroom = calculateDynamicUpgradeHeadroom(0.35, 10, 6.0);
-      expect(thinHeadroom).toBeCloseTo(1.84, 2);
-
-      // Saturated buffer (24s) -> 1.60 * 0.88 = 1.408
-      const saturatedHeadroom = calculateDynamicUpgradeHeadroom(0.35, 24, 6.0);
-      expect(saturatedHeadroom).toBeCloseTo(1.408, 3);
+    it("returns 1.20x headroom conservatively on thin buffer (< 2 segments)", () => {
+      const headroom = calculateDynamicUpgradeHeadroom(0.10, 8, 6.0);
+      expect(headroom).toBe(1.20);
     });
 
     it("adapts proportionally to non-standard pipeline segment durations", () => {
-      // On a 4.0s segment grid, 16s buffer is 4 segments -> saturated!
-      const headroom4s = calculateDynamicUpgradeHeadroom(0.05, 16, 4.0);
-      expect(headroom4s).toBeCloseTo(1.012, 3);
+      const headroom4s = calculateDynamicUpgradeHeadroom(0.99, 12, 4.0);
+      expect(headroom4s).toBe(1.00);
 
-      // On a 6.0s segment grid, 16s buffer is 2.67 segments -> moderate buffer (base headroom 1.15x)
-      const headroom6s = calculateDynamicUpgradeHeadroom(0.05, 16, 6.0);
-      expect(headroom6s).toBeCloseTo(1.15, 2);
+      const headroom8s = calculateDynamicUpgradeHeadroom(0.01, 12, 8.0);
+      expect(headroom8s).toBe(1.20);
     });
   });
 

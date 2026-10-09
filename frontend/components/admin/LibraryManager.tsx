@@ -81,10 +81,22 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     }
     const urls = inspectorLinks.map((item) => item.url);
     let cancelled = false;
-    setLinkReachable({});
+    const ticket =
+      typeof sessionStorage !== "undefined" && inspectingAsset
+        ? sessionStorage.getItem(`hafflix_ticket_${inspectingAsset.id}`)
+        : null;
+    const authHeaders: Record<string, string> = ticket
+      ? { Authorization: `Bearer ${ticket}`, "x-playback-ticket": ticket }
+      : {};
+
     void Promise.all(
       urls.map((url) =>
-        fetch(url, { method: "HEAD", cache: "no-store" })
+        fetch(url, {
+          method: "HEAD",
+          cache: "no-store",
+          credentials: "include",
+          headers: authHeaders,
+        })
           .then((res) => ({ url, ok: res.ok }))
           .catch(() => ({ url, ok: false }))
       )

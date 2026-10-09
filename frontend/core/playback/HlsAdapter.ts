@@ -261,14 +261,14 @@ export function evaluateBbaTransition({
     return { action: "downgrade", targetLevel: currentLevel - 1 };
   }
 
-  // 2. High buffer energy upgrades (pure BBA, no throughput taxation):
+  // 2. High buffer energy upgrades (pure BBA, zero throughput taxation):
   if (currentLevel < maxLevel) {
-    // Saturated buffer: >= 3 segments (>= 18s on 6s grid) and buffer not draining (ratio < 1.05)
-    if (forwardBufferSeconds >= segDur * 3.0 && lastDownloadRatio < 1.05) {
+    // Saturated buffer: >= 2.5 segments and not draining (ratio < 1.10)
+    if (forwardBufferSeconds >= segDur * 2.5 && lastDownloadRatio < 1.10) {
       return { action: "upgrade", targetLevel: currentLevel + 1 };
     }
-    // Healthy buffer: >= 2 segments (>= 12s on 6s grid) and downloading fast (ratio < 0.75)
-    if (forwardBufferSeconds >= segDur * 2.0 && lastDownloadRatio < 0.75) {
+    // Healthy buffer: >= 2.0 segments and downloading fast (ratio < 0.85)
+    if (forwardBufferSeconds >= segDur * 2.0 && lastDownloadRatio < 0.85) {
       return { action: "upgrade", targetLevel: currentLevel + 1 };
     }
   }
@@ -302,42 +302,25 @@ export function calculateThroughputJitter(samples: number[]): number {
 }
 
 /**
- * Pipeline-aware dynamic upgrade headroom combining:
- * 1. B: Throughput Jitter (CV): Stable link requires ~1.15x headroom; jittery link scales up to 1.6x.
- * 2. C: Buffer Energy (BBA): When forward buffer has 4+ segments (>= 24s on 6s CMAF grid),
- *    the buffer acts as a shock absorber, granting an energy discount so the player steps up to 4K smoothly.
- * 3. D: Segment Duration Proportionality: Segments are measured relative to actual CMAF segment duration (6.0s grid).
+ * Pipeline-aware dynamic upgrade headroom (Pure Buffer Energy / BBA):
+ * Eliminates jitter inflation completely (tunnels/relays always have jitter).
+ * Headroom scales strictly with forward buffer cushion:
+ * - Saturated buffer (>= 3 segments, e.g. >= 18s on 6s grid): 1.00x headroom (zero penalty)
+ * - Healthy buffer (2 - 3 segments): 1.05x headroom
+ * - Conservative/thin buffer (< 2 segments): 1.20x headroom
  */
 export function calculateDynamicUpgradeHeadroom(
-  jitter: number,
+  _jitter: number,
   fwdSeconds: number,
   segmentDuration: number = 6.0,
 ): number {
-  let baseHeadroom: number;
-  if (jitter < 0.12) {
-    // Rock-solid connection (fiber, gigabit LAN, stable tunnel)
-    baseHeadroom = 1.15;
-  } else if (jitter <= 0.25) {
-    // Normal broadband
-    baseHeadroom = 1.25;
-  } else {
-    // High jitter (cellular / congested Wi-Fi)
-    baseHeadroom = Math.min(1.60, 1.30 + jitter);
-  }
-
-  // BBA Energy Factor based on pipeline segment duration (6.0s grid):
   const segmentCount = fwdSeconds / Math.max(2.0, segmentDuration);
-  if (segmentCount >= 4.0) {
-    // Saturated buffer (>= 4 segments, e.g. >= 24s) -> massive shock absorber
-    return baseHeadroom * 0.88;
-  } else if (segmentCount >= 3.0) {
-    // Healthy buffer (3-4 segments, e.g. 18-24s)
-    return baseHeadroom * 0.95;
-  } else if (segmentCount < 2.5) {
-    // Thin buffer (< 2.5 segments, e.g. < 15s) -> be more conservative
-    return baseHeadroom * 1.15;
+  if (segmentCount >= 3.0) {
+    return 1.00;
+  } else if (segmentCount >= 2.0) {
+    return 1.05;
   }
-  return baseHeadroom;
+  return 1.20;
 }
 
 function attachHlsJs(
@@ -384,16 +367,16 @@ function attachHlsJs(
     abrEwmaDefaultEstimateMax: 200_000_000,
     abrEwmaFastVoD: 4,
     abrEwmaSlowVoD: 8,
-    abrBandWidthFactor: 0.90,
-    abrBandWidthUpFactor: 0.95,
+    abrBandWidthFactor: 0.95,
+    abrBandWidthUpFactor: 0.98,
     maxStarvationDelay: 4,
     maxLoadingDelay: 4,
     // Disable prefetching during startup to eliminate in-flight fragment aborts
     startFragPrefetch: false,
-    backBufferLength: 20,
-    maxBufferLength: 20,
-    maxMaxBufferLength: isLocalOrigin() ? 32 : 36,
-    maxBufferSize: (isLocalOrigin() ? 80 : 100) * 1024 * 1024,
+    backBufferLength: 30,
+    maxBufferLength: 60,
+    maxMaxBufferLength: 120,
+    maxBufferSize: 250 * 1024 * 1024,
     maxBufferHole: 0.5,
     // Append watchdog: a SourceBuffer stuck `updating` without updateend
     // parks the stream in PARSING forever (FRAG_BUFFERED never fires and no
@@ -580,6 +563,7 @@ function attachHlsJs(
         autoEnabled: hls.autoLevelEnabled,
         currentLevel: hls.currentLevel,
         nextAutoLevel: hls.nextAutoLevel,
+        nextLoadLevel: typeof hls.nextLoadLevel === "number" ? hls.nextLoadLevel : null,
         loadLevel: hls.loadLevel,
         levels: handle.getLevels(),
         currentBitrate: active?.bitrate ?? null,
@@ -698,7 +682,6 @@ function attachHlsJs(
       // A probed start rung pins the initial fragments — auto stays on.
       if (startLevel >= 0 && startLevel < hls.levels.length) {
         hls.startLevel = startLevel;
-        hls.nextAutoLevel = startLevel;
       } else {
         hls.startLevel = -1;
       }
@@ -719,24 +702,15 @@ function attachHlsJs(
       const buf = forwardBuffer();
       const segDur = getSegmentDuration();
       // Segment Duration Proportionality:
-      // Require at least 1.5 segments forward buffer to climb (9s on standard 6s grid)
+      // Require at least 1.5 segments forward buffer to climb
       const minBuffer = segDur * 1.5;
-      // Buffer-Based Adaptation: saturated buffer (>= 3 segments, e.g. >= 18s) halves dwell requirement to 3.5s
-      const minDwell = buf >= segDur * 3.0 ? 3500 : UPGRADE_DWELL_MS;
-      if (sinceSwitch < minDwell || buf < minBuffer) {
+      // Buffer-Based Adaptation: healthy buffer (>= 2.0 segments) permits climb without dwell lock
+      if (buf < minBuffer || (buf < segDur * 2.0 && sinceSwitch < UPGRADE_DWELL_MS)) {
         // Not patient enough — hold the current rung via the cap ONLY.
-        // Never assign a fixed nextLevel/currentLevel here: in hls.js that
-        // engages manual mode and permanently disables ABR.
-        // Deliberately NOT stamping lastSwitchAt here: blocked attempts must
-        // not extend their own dwell, or repeated attempts would hold the
-        // upgrade off forever.
         hls.autoLevelCapping = lastLevel;
         later(() => {
-          // Release with -1 (hls.js's uncapped sentinel). Infinity is NOT
-          // equivalent here — only -1 restores maxAutoLevel fully.
           hls.autoLevelCapping = -1;
-        }, Math.max(1500, minDwell - sinceSwitch));
-        return;
+        }, Math.max(1500, UPGRADE_DWELL_MS - sinceSwitch));
       }
     }
     lastSwitchAt = now;
@@ -905,28 +879,28 @@ function attachHlsJs(
             const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
             if (cur < 0 || cur >= levels.length - 1) return;
 
-            // Minimum climb cushion (1.5 segments = 9s on 6s grid)
+            // Minimum climb cushion (1.5 segments)
             const minClimbBuffer = segDur * 1.5;
             if (fwd < minClimbBuffer) return;
 
-            // High buffer energy reduces dwell requirement (halved from 8s to 3.5s when buffer >= 3 segments)
-            const minDwell = fwd >= segDur * 3.0 ? 3500 : UPGRADE_DWELL_MS;
+            // High buffer energy reduces dwell requirement (2s when buffer >= 2.5 segments)
+            const minDwell = fwd >= segDur * 2.5 ? 2000 : UPGRADE_DWELL_MS;
             if (Date.now() - lastSwitchAt < minDwell) return;
 
             const avgRatio = getRecentAverageDownloadRatio();
             let shouldUpgrade = false;
 
-            // 1. Saturated Buffer Energy: buffer has >= 3.0 segments (~18s on 6s grid) and not draining (avgRatio < 1.05)
-            //    The buffer is a shock absorber: step up to 4K / higher rung immediately!
-            if (fwd >= segDur * 3.0 && avgRatio < 1.05) {
+            // Pure Buffer-Based Adaptation (BBA) Promotion:
+            // 1. Saturated Buffer Energy: buffer has >= 2.5 segments (e.g. >= 15s on 6s grid, >= 20s on 8s grid) and not draining (avgRatio < 1.10)
+            //    The buffer is a shock absorber: step up to higher rung immediately!
+            if (fwd >= segDur * 2.5 && avgRatio < 1.10) {
               shouldUpgrade = true;
             }
-            // 2. Healthy Buffer Cushion: buffer has >= 2.0 segments (~12s on 6s grid) and downloading fast (avgRatio < 0.75)
-            //    Network is downloading > 33% faster than playback duration.
-            else if (fwd >= segDur * 2.0 && avgRatio < 0.75) {
+            // 2. Healthy Buffer Cushion: buffer has >= 2.0 segments and downloading fast (avgRatio < 0.85)
+            else if (fwd >= segDur * 2.0 && avgRatio < 0.85) {
               shouldUpgrade = true;
             }
-            // 3. Fallback: if measured bandwidth meets the next rung (without arbitrary 40% tax, just 0.95x)
+            // 3. Fallback: if measured bandwidth meets the next rung
             else {
               const est = typeof hls.bandwidthEstimate === "number" ? hls.bandwidthEstimate : 0;
               const next = levels[cur + 1];
@@ -937,11 +911,12 @@ function attachHlsJs(
             }
 
             if (shouldUpgrade) {
-              hls.nextAutoLevel = cur + 1;
+              // Crucial: assign nextLoadLevel (not nextAutoLevel) to actually switch the load level in auto mode
+              hls.nextLoadLevel = cur + 1;
               lastSwitchAt = Date.now();
-              // When buffer is healthy (>= 3.0 segments, e.g. >= 18s), flush future lower-rung segments beyond
-              // playhead + 1.5 * segDur (~9s ahead) so HLS.js immediately fetches the crisp higher rung
-              if (fwd >= segDur * 3.0) {
+              // When buffer is healthy (>= 2.5 segments), flush future lower-rung segments beyond
+              // playhead + 1.5 * segDur so HLS.js immediately fetches the crisp higher rung
+              if (fwd >= segDur * 2.5) {
                 try {
                   hls.trigger(Hls.Events.BUFFER_FLUSHING, {
                     startOffset: video.currentTime + segDur * 1.5,
@@ -956,7 +931,7 @@ function attachHlsJs(
           } catch {
             // telemetry only — never break playback
           }
-        }, 2500)
+        }, 2000)
       : null;
 
   let errorStreak = 0;

@@ -2,6 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Clapperboard, X } from "lucide-react";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api-client";
 import { PlayerShell } from "@/components/player/PlayerShell";
 import type { TimelineMarker } from "@/components/player/SeekTimeline";
@@ -42,6 +45,9 @@ export function CreditRollSection({
 }) {
   const selected = library.find((a) => a.id === selectedId) ?? null;
   const playable = selected && selected.masterManifestUrl ? selected : null;
+
+  const { token } = useAuth();
+  const createPlaybackTicket = useMutation(api.playback.createTicket);
 
   const [state, setState] = useState<CreditsState | null>(null);
   const [loading, setLoading] = useState(false);
@@ -89,18 +95,49 @@ export function CreditRollSection({
     }
   }, []);
 
-  const loadSource = useCallback(async (assetId: string) => {
-    setSourceLoading(true);
-    setSource(null);
-    try {
-      const res = await apiFetch<PlaybackSource>(`/api/v3/playback/${assetId}`, {}, 1, 250, 15000);
-      setSource(res);
-    } catch {
-      setStatus("Player failed to load.");
-    } finally {
-      setSourceLoading(false);
-    }
-  }, []);
+  const loadSource = useCallback(
+    async (assetId: string) => {
+      setSourceLoading(true);
+      setSource(null);
+      try {
+        let authHeaders: Record<string, string> = {};
+        let ticket: string | null = null;
+        if (typeof sessionStorage !== "undefined") {
+          ticket = sessionStorage.getItem(`hafflix_ticket_${assetId}`);
+        }
+        if (token) {
+          try {
+            const ticketRes = await createPlaybackTicket({ authToken: token, assetId });
+            ticket = ticketRes.ticket;
+            if (typeof sessionStorage !== "undefined") {
+              sessionStorage.setItem(`hafflix_ticket_${assetId}`, ticket);
+            }
+          } catch (ticketErr) {
+            console.warn("[CreditRollSection] Failed to mint playback ticket:", ticketErr);
+          }
+        }
+        if (ticket) {
+          authHeaders = {
+            Authorization: `Bearer ${ticket}`,
+            "x-playback-ticket": ticket,
+          };
+        }
+        const res = await apiFetch<PlaybackSource>(
+          `/api/v3/playback/${assetId}`,
+          { headers: authHeaders, credentials: "include" },
+          1,
+          250,
+          15000,
+        );
+        setSource(res);
+      } catch {
+        setStatus("Player failed to load.");
+      } finally {
+        setSourceLoading(false);
+      }
+    },
+    [token, createPlaybackTicket],
+  );
 
   useEffect(() => {
     if (playable) {

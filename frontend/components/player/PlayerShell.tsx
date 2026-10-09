@@ -16,7 +16,7 @@ import {
 import {
   parseMasterPlaylist,
 } from "@/core/playback/playlist";
-import { useMutation, useConvex } from "convex/react";
+import { useMutation, useConvex, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import {
   createPlaybackSessionId,
@@ -74,6 +74,13 @@ export function PlayerShell({
   const convex = useConvex();
   const saveProgressMutation = useMutation(api.continueWatching.saveProgress);
   const viewerId = getViewerId();
+
+  const movieDoc = useQuery(
+    api.movies.getByAssetId,
+    source?.assetId ? { assetId: source.assetId } : "skip",
+  );
+  const creditsStart = movieDoc?.creditsStart ?? null;
+  const postCreditStingers = movieDoc?.postCreditStingers ?? null;
 
   // Live element state — children receive a real element, never a stale null.
   // videoRef.current is null during first render, so mirror it into state.
@@ -1402,6 +1409,8 @@ export function PlayerShell({
           timelineMarkers={preview ? previewMarkers : undefined}
           onCaptureTime={preview ? onPreviewCapture : undefined}
           showStingerCapture={preview ? showStingerCapture : undefined}
+          creditsStart={creditsStart}
+          postCreditStingers={postCreditStingers}
         />
       </div>
     </main>

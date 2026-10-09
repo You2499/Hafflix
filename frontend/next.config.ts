@@ -26,8 +26,7 @@ const nextConfig: NextConfig = {
     // The optimizer fetches the original once through the /media rewrite,
     // resizes to the requested width as WebP, and keeps the result on disk
     // (<distDir>/cache/images). Content changes bust it via the `?v=<mtime>`
-    // query the backend appends to every mutable artwork URL.
-    localPatterns: [{ pathname: "/media/**" }],
+    localPatterns: [{ pathname: "/**" }],
     formats: ["image/webp"],
     // Versioned (?v=mtime) artwork is immutable: cache variants a full day.
     // Unversioned legacy URLs re-check the backend at most hourly.

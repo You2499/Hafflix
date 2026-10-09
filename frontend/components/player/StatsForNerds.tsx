@@ -111,7 +111,12 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
     : snap && snap.loadLevel >= 0
       ? snap.loadLevel
       : -1;
-  const nextIdx = snap && snap.autoEnabled && snap.nextAutoLevel >= 0 ? snap.nextAutoLevel : -1;
+  const nextIdx =
+    snap && snap.autoEnabled && typeof snap.nextLoadLevel === "number" && snap.nextLoadLevel >= 0
+      ? snap.nextLoadLevel
+      : snap && snap.autoEnabled && snap.nextAutoLevel >= 0
+        ? snap.nextAutoLevel
+        : -1;
 
   // Tier labels (never raw heights): codec context from the attached family.
   const { codec: famCodec } = familyCodecHdr(snap?.family ?? null);
@@ -329,8 +334,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
         {snap?.throughputJitter != null ? (
           <Row
             k="Jitter"
-            v={`${(snap.throughputJitter * 100).toFixed(1)}% (${snap.throughputJitter < 0.12 ? "stable" : snap.throughputJitter <= 0.25 ? "normal" : "volatile"})`}
-            warn={snap.throughputJitter > 0.25}
+            v={`${(snap.throughputJitter * 100).toFixed(1)}%`}
           />
         ) : null}
         {snap?.dynamicHeadroom != null ? (
