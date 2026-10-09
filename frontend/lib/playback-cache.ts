@@ -6,15 +6,28 @@ const playbackCache = new Map<string, Promise<PlaybackSource>>();
 const MAX_CACHED_SOURCES = 12;
 
 /**
- * Speculatively pre-warm playback metadata on hover or touchstart (<50ms click-to-play).
+ * Speculatively pre-warm playback metadata (<50ms click-to-play).
+ *
+ * The ticket is optional: callers with a live Hafflix session pass the
+ * Convex-minted playback ticket (sent as Bearer); callers without one
+ * (hover prewarm with no session handy) skip silently instead of spraying
+ * guaranteed-401 requests. The watch page always mints its own ticket, so
+ * skipping here only costs one metadata round-trip on first play.
  */
-export function preloadPlaybackSource(assetId: string): Promise<PlaybackSource> {
+export function preloadPlaybackSource(
+  assetId: string,
+  playbackTicket?: string,
+): Promise<PlaybackSource> | undefined {
   const existing = playbackCache.get(assetId);
   if (existing) return existing;
+  if (!playbackTicket) return undefined;
 
   const promise = fetchWithTimeout(
     `/api/v3/playback/${assetId}`,
-    { cache: "default" },
+    {
+      cache: "default",
+      headers: { Authorization: `Bearer ${playbackTicket}` },
+    },
     DEFAULT_API_TIMEOUT_MS,
   )
     .then((res) => {

@@ -22,9 +22,10 @@ Prerequisites: Python 3.12, Node 22+, `ffmpeg`/`ffprobe` with libx264/libx265,
 Shaka Packager (`packager`) on `PATH`.
 
 ```bash
-# 1. Backend env (TMDB keys optional — enrichment is skipped without them)
+# 1. Backend env
 cp backend/.env.example backend/.env
-# edit .env only if you want TMDB metadata/artwork
+# Set CINEMA_PLAYBACK_SECRET to a random value. Use the SAME value as
+# HAFFLIX_PLAYBACK_SECRET in Convex. TMDB keys remain optional.
 
 # 2. Backend deps
 python3 -m venv backend/.venv
@@ -39,7 +40,9 @@ cd frontend && npm install && cd ..
 
 Open `http://localhost:3000` — drop a movie in the admin Ingest tab
 (or copy a file into `data/input/`), wait for processing, press Play.
-Point a Cloudflare tunnel at `http://localhost:3001` for remote access.
+Set the Convex `HAFFLIX_PLAYBACK_SECRET` environment variable to the same
+random value before using remote playback. Public access can use the
+Tailscale Funnel managed by `start.sh`.
 
 ## How a movie flows through the system
 
@@ -50,7 +53,7 @@ data/input/*.mkv
                → audio delivery → CMAF/HLS package → trickplay → manifests)
   → QC gates (rendition integrity, manifest ladder, subtitles, playback probe)
   → Publish (atomic .staging → published rename, version vNNN goes READY)
-  → Watch (HLS multi-bitrate, trickplay scrub, subtitles, resume)
+  → Watch (authenticated HLS multi-bitrate, trickplay scrub, subtitles, resume)
 ```
 
 Current ladder policy: H.264 to 1080p (universal fallback incl. Firefox),
@@ -81,3 +84,17 @@ virtualenvs, `node_modules`, build output. A fresh clone is ~2 MB.
 - Admin console (`/admin`): Ingest, Live Processing, Library, Database
   (stats, reconciliation, job registry, asset records, maintenance).
 - API docs (backend running): `http://127.0.0.1:8000/docs`.
+
+
+## Playback security
+
+Application authentication and media authorization are separate boundaries.
+A signed, asset-bound playback ticket is minted by Convex only after a live
+Hafflix session is validated. FastAPI verifies the ticket locally, sets a
+short-lived HttpOnly playback cookie, and requires that cookie for HLS
+playlists, segments, audio, and subtitles. HLS segment requests therefore do
+not query Convex or the database.
+
+The ticket signing secret is shared only between Convex and the local backend:
+`HAFFLIX_PLAYBACK_SECRET` in Convex and `CINEMA_PLAYBACK_SECRET` in
+`backend/.env`. Do not commit either value.

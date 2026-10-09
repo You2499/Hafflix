@@ -122,7 +122,51 @@ def test_playback_returns_valid_subtitles_and_ready_media_families(monkeypatch) 
 
     monkeypatch.setattr(playback_api, "SessionLocal", FakeSession)
 
-    response = playback_api.playback("asset-1")
+    # Playback metadata requires an asset-bound ticket (Bearer or cookie).
+    import base64 as _b64
+    import hashlib as _hl
+    import hmac as _hmac
+    import json as _json
+    import time as _time
+
+    monkeypatch.setenv("HAFFLIX_PLAYBACK_SECRET", "test-secret")
+    now_ms = int(_time.time() * 1000)
+    _payload = _json.dumps(
+        {
+            "v": 1,
+            "scope": "playback",
+            "assetId": "asset-1",
+            "userId": "user-1",
+            "iat": now_ms,
+            "exp": now_ms + 3600_000,
+        },
+        separators=(",", ":"),
+    ).encode()
+    _enc = _b64.urlsafe_b64encode(_payload).decode().rstrip("=")
+    _sig = _hmac.new(b"test-secret", _enc.encode(), _hl.sha256).digest()
+    _ticket = f"{_enc}.{_b64.urlsafe_b64encode(_sig).decode().rstrip('=')}"
+
+    captured_cookies: dict = {}
+
+    class FakeURL:
+        scheme = "http"
+
+    request = SimpleNamespace(
+        headers={"authorization": f"Bearer {_ticket}"},
+        cookies={},
+        url=FakeURL(),
+    )
+
+    class FakeResponse:
+        def set_cookie(self, **kwargs):
+            captured_cookies.update(kwargs)
+
+    response = playback_api.playback("asset-1", request, FakeResponse())  # type: ignore[arg-type]
+
+    assert captured_cookies.get("key") == "hafflix_playback"
+    assert captured_cookies.get("value") == _ticket
+    assert captured_cookies.get("httponly") is True
+    assert captured_cookies.get("path") == "/media"
 
     assert response.master_manifest_url == "/media/asset-1/master.m3u8"
     assert response.title == "Test Movie"

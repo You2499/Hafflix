@@ -2,6 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
 
@@ -15,8 +18,13 @@ export function hrefForWatch(assetId: string, resumeAt?: number, force?: boolean
   return `/watch/${assetId}?${params.toString()}`;
 }
 
-export function prewarmTitle(assetId: string): void {
-  preloadPlaybackSource(assetId);
+export function prewarmTitle(assetId: string, playbackTicket?: string): void {
+  // No ticket, no prewarm: the playback metadata endpoint requires Bearer
+  // auth (the /media cookie is path-scoped and never sent to /api), so an
+  // anonymous prefetch would only spray 401s. The watch page mints its own
+  // ticket — skipping here costs one metadata round-trip at most.
+  if (!playbackTicket) return;
+  void preloadPlaybackSource(assetId, playbackTicket)?.catch(() => undefined);
 }
 
 const PROBE_BUDGET_MS = 2500;
@@ -29,14 +37,24 @@ const PROBE_BUDGET_MS = 2500;
  * policy-blocked (fresh profiles / new origins have no engagement credit).
  * The probe result lives in a short-TTL cache the player consults at
  * attach time, so background measurement loses nothing.
+ *
+ * Ticket prewarm is fire-and-forget for the same reason: minting via Convex
+ * must never block navigation. The watch page falls back to minting its own
+ * ticket, so a lost race only costs one metadata fetch.
  */
 export function usePlayTitle() {
   const router = useRouter();
+  const { token } = useAuth();
+  const createPlaybackTicket = useMutation(api.playback.createTicket);
   const [measuringId, setMeasuringId] = useState<string | null>(null);
 
   const play = useCallback((assetId: string, resumeAt?: number, force?: boolean) => {
     setMeasuringId(assetId);
-    prewarmTitle(assetId);
+    if (token) {
+      void createPlaybackTicket({ authToken: token, assetId })
+        .then(({ ticket }) => prewarmTitle(assetId, ticket))
+        .catch(() => undefined);
+    }
     // Best-effort: warms the bandwidth cache, never blocks navigation.
     void probeTitleBandwidth(assetId)
       .catch(() => undefined)
@@ -48,7 +66,7 @@ export function usePlayTitle() {
       setMeasuringId((current) => (current === assetId ? null : current));
     }, PROBE_BUDGET_MS);
     router.push(hrefForWatch(assetId, resumeAt, force));
-  }, [router]);
+  }, [router, token, createPlaybackTicket]);
 
   return { play, measuringId };
 }

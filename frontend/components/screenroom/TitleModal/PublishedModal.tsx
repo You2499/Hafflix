@@ -6,6 +6,7 @@ import { Check, Plus, RotateCcw, Star, X } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
+import { useAuth } from "@/components/auth/AuthProvider";
 import type { LibraryAsset } from "@/types/v3";
 import { preloadPlaybackSource } from "@/lib/playback-cache";
 import { probeTitleBandwidth } from "@/lib/network-probe";
@@ -64,6 +65,8 @@ export function PublishedModal({
 }: PublishedModalProps) {
   const router = useRouter();
   const viewerId = getViewerId();
+  const { token } = useAuth();
+  const createPlaybackTicket = useMutation(api.playback.createTicket);
 
   const isSavedQuery = useQuery(
     api.watchlist.isInWatchlist,
@@ -270,8 +273,13 @@ export function PublishedModal({
   if (!isOpen) return null;
 
   const prewarm = () => {
-    if (!asset?.id) return;
-    preloadPlaybackSource(asset.id);
+    if (!asset?.id || !token) {
+      router.prefetch(`/watch/${asset?.id}`);
+      return;
+    }
+    void createPlaybackTicket({ authToken: token, assetId: asset.id })
+      .then(({ ticket }) => preloadPlaybackSource(asset.id, ticket))
+      .catch(() => undefined);
     router.prefetch(`/watch/${asset.id}`);
   };
 

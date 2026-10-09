@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     public_media_url: str = "/media"
     tmdb_api_key: str | None = None
     tmdb_read_token: str | None = None
+    playback_secret: str | None = None
 
     @model_validator(mode="after")
     def _anchor_paths(self) -> Settings:

@@ -82,7 +82,7 @@ async function getSessionUser(ctx: QueryCtx | MutationCtx, token: string) {
 }
 
 /** Authorize the calling profile itself (used by self-service mutations). */
-async function requireSessionUser(ctx: MutationCtx, token: string) {
+export async function requireSessionUser(ctx: MutationCtx, token: string) {
   const user = await getSessionUser(ctx, token);
   if (!user) {
     // Lazily reap the dead row so the table cannot fill with expired tokens.
