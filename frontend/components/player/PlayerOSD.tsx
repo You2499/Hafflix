@@ -339,8 +339,9 @@ export function PlayerOSD({
               } catch {
                 // ignore — orientation lock is optional
               }
+              const target = (video.closest("main") || video.parentElement) as HTMLElement | null;
               try {
-                const res = video.parentElement?.requestFullscreen() as unknown;
+                const res = target?.requestFullscreen() as unknown;
                 if (res instanceof Promise) void (res as Promise<void>).catch(() => undefined);
               } catch {
                 // ignore — button path has the webkit fallback
@@ -574,15 +575,16 @@ export function PlayerOSD({
           // ignore — no fullscreen avenue on this engine
         }
       };
+      const target = (video.closest("main") || video.parentElement) as HTMLElement | null;
       let pending: Promise<void> | undefined;
       try {
-        const result = video.parentElement?.requestFullscreen() as unknown;
+        const result = target?.requestFullscreen() as unknown;
         if (result instanceof Promise) pending = result as Promise<void>;
       } catch {
         // ignore — handled by the fallback below
       }
       if (pending) void pending.catch(fallback);
-      else fallback();
+      else if (!target) fallback();
     } else {
       try {
         const orient = screen.orientation as ScreenOrientation & { unlock?: () => void };
@@ -611,7 +613,11 @@ export function PlayerOSD({
   return (
     <div
       className={`absolute inset-0 z-30 flex flex-col justify-between select-none ${
-        controlsVisible ? "cursor-default" : "cursor-none"
+        suppressControls
+          ? "pointer-events-none opacity-0"
+          : controlsVisible
+          ? "cursor-default"
+          : "cursor-none"
       }`}
       onPointerMove={suppressControls ? undefined : resetHideTimer}
     >

@@ -77,7 +77,7 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-[#0A0A0A] select-none [isolation:isolate]"
+      className="absolute inset-0 z-30 flex flex-col justify-between overflow-hidden bg-[#0A0A0A] select-none [isolation:isolate]"
       role="dialog"
       aria-modal="true"
       aria-label={`Completed: ${movie.title}`}
@@ -131,11 +131,11 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
       <motion.div
         initial={{ y: "100%", opacity: 0 }}
         animate={{ y: "0%", opacity: 0.85 }}
-        transition={{ duration: 1.15, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ duration: 0.95, ease: [0.16, 1, 0.3, 1] }}
         style={{
           background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.9)} 0%, ${colorWithAlpha(effectiveTint, 0.55)} 35%, ${colorWithAlpha(effectiveTint, 0.15)} 70%, transparent 100%)`,
         }}
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[85%] z-20 mix-blend-screen"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[85%] z-20 mix-blend-screen will-change-transform"
         aria-hidden="true"
       />
 
@@ -143,11 +143,11 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
       <motion.div
         initial={{ scaleY: 0.4, opacity: 0, y: "40%" }}
         animate={{ scaleY: 1, opacity: 0.6, y: "0%" }}
-        transition={{ duration: 1.4, ease: [0.16, 1, 0.3, 1], delay: 0.08 }}
+        transition={{ duration: 1.15, ease: [0.16, 1, 0.3, 1], delay: 0.05 }}
         style={{
           background: `radial-gradient(ellipse 110% 80% at 50% 90%, ${colorWithAlpha(effectiveTint, 0.85)} 0%, ${colorWithAlpha(effectiveTint, 0.3)} 50%, transparent 80%)`,
         }}
-        className="pointer-events-none absolute inset-0 z-20 mix-blend-screen"
+        className="pointer-events-none absolute inset-0 z-20 mix-blend-screen will-change-transform"
         aria-hidden="true"
       />
 
@@ -155,7 +155,7 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 0.35 }}
-        transition={{ duration: 1.6, delay: 0.2, ease: "easeOut" }}
+        transition={{ duration: 1.3, delay: 0.15, ease: "easeOut" }}
         style={{
           background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.6)} 0%, transparent 50%)`,
         }}
@@ -171,8 +171,8 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
         <motion.div
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="flex h-16 w-full items-center justify-between gap-3 px-5 sm:gap-4 sm:px-8 md:px-10 lg:px-12 xl:px-14"
+          transition={{ duration: 0.5, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+          className="flex h-16 w-full items-center justify-between gap-3 px-5 sm:gap-4 sm:px-8 md:px-10 lg:px-12 xl:px-14 will-change-transform"
         >
           <Link
             href="/"
@@ -194,24 +194,36 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
         </motion.div>
       </header>
 
-      {/* Layer 4: Center Title Treatment (Swipe-Up & Fade Reveal) */}
+      {/* Layer 4: Center Title Treatment (Swipe-Up & Fade Reveal with stable layout height and diffuse shadow) */}
       <motion.main
-        initial={{ opacity: 0, y: 35, scale: 0.96 }}
+        initial={{ opacity: 0, y: 24, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.85, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-30 flex flex-1 flex-col items-center justify-center px-6 py-8"
+        transition={{ duration: 0.7, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-30 flex flex-1 flex-col items-center justify-center px-6 py-8 will-change-transform"
       >
-        <div className="flex max-w-4xl items-center justify-center drop-shadow-[0_20px_50px_rgba(0,0,0,0.95)]">
+        <div
+          className="flex h-36 sm:h-52 md:h-64 lg:h-72 w-full max-w-4xl items-center justify-center"
+          style={{
+            filter:
+              "drop-shadow(0 2px 10px rgba(0, 0, 0, 0.20)) drop-shadow(0 14px 28px rgba(0, 0, 0, 0.32)) drop-shadow(0 36px 64px rgba(0, 0, 0, 0.42))",
+          }}
+        >
           {treatmentUrl && !treatmentFailed ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
               src={optimizedTreatment(treatmentUrl, 640) || treatmentUrl}
               alt={movie.title}
               onError={() => setTreatmentFailed(true)}
-              className="max-h-[160px] sm:max-h-[220px] md:max-h-[280px] lg:max-h-[340px] w-auto max-w-[85vw] sm:max-w-[75vw] md:max-w-[65vw] object-contain drop-shadow-[0_12px_36px_rgba(0,0,0,0.85)]"
+              className="max-h-[160px] sm:max-h-[220px] md:max-h-[280px] lg:max-h-[340px] w-auto max-w-[85vw] sm:max-w-[75vw] md:max-w-[65vw] object-contain"
             />
           ) : (
-            <h1 className="max-w-3xl text-center font-display text-4xl font-bold tracking-tight text-white drop-shadow-[0_12px_36px_rgba(0,0,0,0.95)] sm:text-6xl md:text-7xl">
+            <h1
+              className="max-w-3xl text-center font-display text-4xl font-bold tracking-tight text-white sm:text-6xl md:text-7xl"
+              style={{
+                textShadow:
+                  "0 2px 10px rgba(0, 0, 0, 0.25), 0 14px 28px rgba(0, 0, 0, 0.35), 0 36px 64px rgba(0, 0, 0, 0.45)",
+              }}
+            >
               {movie.title}
             </h1>
           )}
@@ -220,10 +232,10 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
 
       {/* Layer 5: Bottom Navigation Action Cluster */}
       <motion.footer
-        initial={{ opacity: 0, y: 25 }}
+        initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.8, delay: 0.45, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-30 flex flex-col items-center justify-center px-6 pb-12 sm:pb-16"
+        transition={{ duration: 0.65, delay: 0.28, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-30 flex flex-col items-center justify-center px-6 pb-12 sm:pb-16 will-change-transform"
       >
         <div className="flex flex-wrap items-center justify-center gap-3.5">
           {/* Primary CTA: Back to Home with ArrowLeft icon */}

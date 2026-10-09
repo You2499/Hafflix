@@ -36,6 +36,8 @@ import type { QualityLevel } from "./QualityMenu";
 import { SubtitleOverlay } from "./SubtitleOverlay";
 import { StatsForNerds } from "./StatsForNerds";
 import { PostPlaybackOutro } from "./PostPlaybackOutro";
+import { Maximize2 } from "lucide-react";
+import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
 
 const SAVE_INTERVAL_SECONDS = 20;
 
@@ -115,15 +117,45 @@ export function PlayerShell({
   }, [lastStingerEnd, creditsStart]);
 
   const [isCompleted, setIsCompleted] = useState(false);
-  const [isCompleting, setIsCompleting] = useState(false);
   const isCompletingRef = useRef(false);
+  const expandedByViewerRef = useRef(false);
   const completionTriggerTimeRef = useRef<number | null>(completionTriggerTime);
   completionTriggerTimeRef.current = completionTriggerTime;
   const triggerCompletionRef = useRef<() => void>(() => {});
+  const mainContainerRef = useRef<HTMLElement | null>(null);
+
+  const coverUrl =
+    movieDoc?.backdropUrl ||
+    source.backdropUrl ||
+    movieDoc?.posterUrl ||
+    source.posterUrl ||
+    null;
+  const clientTint = useAdaptiveTint(coverUrl);
+  const effectiveTint =
+    movieDoc?.backdropTint ||
+    movieDoc?.posterTint ||
+    movieDoc?.tintColor ||
+    clientTint ||
+    "#E60023";
+
+  // Prewarm outro images during playback so they decode with 0ms delay on completion
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const cover = movieDoc?.backdropUrl || source.backdropUrl || movieDoc?.posterUrl || source.posterUrl;
+    const treatment = movieDoc?.titleTreatmentUrl || movieDoc?.titleTreatmentSourceUrl;
+    if (cover) {
+      const img = new window.Image();
+      img.src = cover;
+    }
+    if (treatment) {
+      const img = new window.Image();
+      img.src = treatment;
+    }
+  }, [movieDoc, source]);
 
   // Reactive trigger: if the playhead is already at/past completionTriggerTime when metadata loads
   useEffect(() => {
-    if (preview || isCompleted || isCompletingRef.current) return;
+    if (preview || isCompleted || isCompletingRef.current || expandedByViewerRef.current) return;
     const video = videoRef.current;
     if (!video) return;
     if (
@@ -434,116 +466,44 @@ export function PlayerShell({
 
     const lastAdvanceRef: { current: number } = { current: -1 };
     const triggerCompletion = () => {
-      if (isCompletingRef.current) return;
+      if (isCompletingRef.current || expandedByViewerRef.current) return;
       isCompletingRef.current = true;
-      setIsCompleting(true);
 
-      const doc = typeof document !== "undefined"
-        ? (document as Document & {
-            webkitFullscreenElement?: Element | null;
-            mozFullScreenElement?: Element | null;
-            msFullscreenElement?: Element | null;
-            webkitExitFullscreen?: () => Promise<void> | void;
-            mozCancelFullScreen?: () => Promise<void> | void;
-            msExitFullscreen?: () => Promise<void> | void;
-          })
-        : null;
-
+      // On iOS native presentation (AVPlayerViewController on iPhone), exit native
+      // video presentation so that the webpage and outro overlay can show.
       const vid = video as HTMLVideoElement & {
         webkitDisplayingFullscreen?: boolean;
         webkitExitFullscreen?: () => void;
       };
-
-      const inFullscreen = !!(
-        doc?.fullscreenElement ||
-        doc?.webkitFullscreenElement ||
-        doc?.mozFullScreenElement ||
-        doc?.msFullscreenElement ||
-        vid?.webkitDisplayingFullscreen
-      );
-
-      const finishTransition = () => {
+      if (vid?.webkitDisplayingFullscreen) {
         try {
-          if (!video.paused) {
-            video.pause();
-            setIsPlaying(false);
-          }
+          vid.webkitExitFullscreen?.();
         } catch {
           // ignore
         }
-        setIsCompleted(true);
-        setIsCompleting(false);
-      };
-
-      if (inFullscreen && doc) {
-        let settled = false;
-
-        const onFullscreenSettled = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          // Give browser 120ms to stabilize layout after macOS space animation completes
-          window.setTimeout(() => {
-            finishTransition();
-          }, 120);
-        };
-
-        const handleFullscreenChange = () => {
-          const stillInFs = !!(
-            doc?.fullscreenElement ||
-            doc?.webkitFullscreenElement ||
-            doc?.mozFullScreenElement ||
-            doc?.msFullscreenElement ||
-            vid?.webkitDisplayingFullscreen
-          );
-          if (!stillInFs) {
-            onFullscreenSettled();
-          }
-        };
-
-        const cleanup = () => {
-          if (doc) {
-            doc.removeEventListener("fullscreenchange", handleFullscreenChange);
-            doc.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
-            doc.removeEventListener("mozfullscreenchange", handleFullscreenChange);
-            doc.removeEventListener("MSFullscreenChange", handleFullscreenChange);
-          }
-          if (fsFallbackTimer) {
-            window.clearTimeout(fsFallbackTimer);
-          }
-        };
-
-        doc.addEventListener("fullscreenchange", handleFullscreenChange);
-        doc.addEventListener("webkitfullscreenchange", handleFullscreenChange);
-        doc.addEventListener("mozfullscreenchange", handleFullscreenChange);
-        doc.addEventListener("MSFullscreenChange", handleFullscreenChange);
-
-        // Safety timeout fallback: if fullscreenchange does not fire within 700ms, proceed smoothly
-        const fsFallbackTimer = window.setTimeout(() => {
-          onFullscreenSettled();
-        }, 700);
-
-        try {
-          if (document.fullscreenElement) {
-            void document.exitFullscreen().catch(() => {});
-          } else if (doc?.webkitExitFullscreen) {
-            void doc.webkitExitFullscreen();
-          } else if (doc?.mozCancelFullScreen) {
-            void doc.mozCancelFullScreen();
-          } else if (doc?.msExitFullscreen) {
-            void doc.msExitFullscreen();
-          } else if (vid?.webkitExitFullscreen) {
-            vid.webkitExitFullscreen();
-          }
-        } catch {
-          // ignore — fallback timer will handle
-        }
-      } else {
-        // Not in fullscreen: smooth 250ms fade-out of video before mounting outro
-        window.setTimeout(() => {
-          finishTransition();
-        }, 250);
       }
+
+      // If an isolated descendant was placed in fullscreen (instead of root <main>),
+      // promote fullscreen to <main> so that both the corner video and outro remain
+      // seamlessly in fullscreen without an abrupt OS Space transition.
+      const doc = typeof document !== "undefined" ? document : null;
+      const currentFs =
+        doc?.fullscreenElement ||
+        (doc as (Document & { webkitFullscreenElement?: Element | null }) | null)?.webkitFullscreenElement;
+      const mainEl =
+        mainContainerRef.current ||
+        (typeof document !== "undefined" ? (document.querySelector("main") as HTMLElement | null) : null);
+
+      if (currentFs && mainEl && currentFs !== mainEl && !currentFs.contains(mainEl)) {
+        try {
+          const req = mainEl.requestFullscreen() as unknown;
+          if (req instanceof Promise) void req.catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+
+      setIsCompleted(true);
     };
     triggerCompletionRef.current = triggerCompletion;
 
@@ -1483,9 +1443,15 @@ export function PlayerShell({
       .catch(() => undefined);
   };
 
-  const handleReplay = useCallback(() => {
+  const handleExpandFromOutro = useCallback(() => {
+    expandedByViewerRef.current = true;
     isCompletingRef.current = false;
-    setIsCompleting(false);
+    setIsCompleted(false);
+  }, []);
+
+  const handleReplay = useCallback(() => {
+    expandedByViewerRef.current = false;
+    isCompletingRef.current = false;
     setIsCompleted(false);
     if (videoEl) {
       videoEl.currentTime = 0;
@@ -1495,23 +1461,48 @@ export function PlayerShell({
   }, [videoEl]);
 
   return (
-    <main className="relative h-screen w-screen bg-black overflow-hidden select-none">
-      {/*
-        Video Container: Note: Intentionally UNCLIPPED (no rounded corners or overflow:hidden)
-        during playback to ensure macOS promotes the video plane directly to a zero-copy
-        hardware overlay on Apple Silicon Metal.
-      */}
-      <div className="relative h-full w-full bg-black flex items-center justify-center">
+    <main
+      ref={mainContainerRef}
+      className="relative h-screen w-screen bg-[#0A0A0A] overflow-hidden select-none"
+    >
+      {/* 1. Post Playback Outro Screen (Backdrop art, Spotlight tint wash, Title treatment, Home/Watch Again CTA) */}
+      <AnimatePresence>
+        {isCompleted && !preview && (
+          <PostPlaybackOutro
+            movie={{
+              title: movieDoc?.title || source.title,
+              backdropUrl: movieDoc?.backdropUrl || source.backdropUrl,
+              posterUrl: movieDoc?.posterUrl || source.posterUrl,
+              titleTreatmentUrl: movieDoc?.titleTreatmentUrl || movieDoc?.titleTreatmentSourceUrl,
+              backdropTint: effectiveTint,
+              posterTint: effectiveTint,
+              tintColor: effectiveTint,
+            }}
+            onReplay={handleReplay}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 2. Video Player Window (Full-viewport during active playback, smoothly glides to top-right corner card on completion) */}
+      <div
+        className={`absolute z-40 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] bg-black will-change-transform ${
+          isCompleted
+            ? "top-5 right-5 sm:top-7 sm:right-7 md:top-8 md:right-10 w-[240px] sm:w-[320px] md:w-[400px] lg:w-[460px] aspect-video rounded-xl sm:rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.95)] ring-1 ring-white/20 overflow-hidden cursor-pointer group"
+            : "top-0 right-0 w-full h-full rounded-none shadow-none ring-0 overflow-hidden"
+        }`}
+        onClick={isCompleted ? handleExpandFromOutro : undefined}
+        title={isCompleted ? "Click to expand credits" : undefined}
+        style={{ cursor: isCompleted ? "pointer" : "default" }}
+      >
         <video
           ref={attachVideoRef}
-          className={`h-full w-full object-contain bg-black transition-opacity duration-300 ease-out ${
-            isCompleting || isCompleted ? "opacity-0 pointer-events-none" : "opacity-100"
-          }`}
+          className="h-full w-full object-contain bg-black"
+          style={{ cursor: isCompleted ? "pointer" : "default" }}
           playsInline
           preload="auto"
           crossOrigin="anonymous"
           onClick={(e) => {
-            if (isCompleting || isCompleted) return;
+            if (isCompleted) return;
             const isTouch =
               ("pointerType" in e.nativeEvent && (e.nativeEvent as PointerEvent).pointerType === "touch") ||
               (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
@@ -1520,13 +1511,25 @@ export function PlayerShell({
           }}
         />
 
-        {/* Transparent Drop-Shadow Subtitle Overlay */}
-        <SubtitleOverlay
-          video={videoEl}
-          activeUrl={activeSubtitleUrl}
-          offsetMs={subtitleOffsetMs}
-          isOsdVisible={!isCompleting && !isCompleted && isOsdVisible}
-        />
+        {/* Hover Expand Badge on Corner Player */}
+        {isCompleted && (
+          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center p-2 text-white pointer-events-none">
+            <div className="flex items-center gap-2 rounded-full bg-black/80 border border-white/25 px-3.5 py-1.5 font-sans text-xs font-semibold backdrop-blur-md shadow-2xl transition-transform duration-150 group-hover:scale-105">
+              <Maximize2 className="h-3.5 w-3.5 stroke-[2.2]" />
+              <span>Expand Credits</span>
+            </div>
+          </div>
+        )}
+
+        {/* Transparent Drop-Shadow Subtitle Overlay (hidden in corner outro mode) */}
+        {!isCompleted && (
+          <SubtitleOverlay
+            video={videoEl}
+            activeUrl={activeSubtitleUrl}
+            offsetMs={subtitleOffsetMs}
+            isOsdVisible={isOsdVisible}
+          />
+        )}
 
         {/* Stats for Nerds Debug Overlay (toggle with . key) */}
         <StatsForNerds
@@ -1539,7 +1542,7 @@ export function PlayerShell({
         {/* Autoplay was policy-blocked: the center Play button below is
             the tap target — this pill only explains the paused state so a
             blocked start never looks like a dead player. */}
-        {autoplayBlocked && !isPlaying && (
+        {!isCompleted && autoplayBlocked && !isPlaying && (
           <div className="tnum pointer-events-none absolute top-5 left-1/2 z-40 -translate-x-1/2 rounded-[8px] border border-[#333333] bg-[#141414] px-4 py-1.5 font-sans text-xs text-white/90 shadow-xl">
             Tap play to start
           </div>
@@ -1548,7 +1551,7 @@ export function PlayerShell({
         {/* Muted fallback is playing: one tap restores sound (a real user
             gesture, so it is always allowed). Offset below the toast slot
             so it never overlaps quality notifications. */}
-        {mutedAutoplay && isPlaying && (
+        {!isCompleted && mutedAutoplay && isPlaying && (
           <button
             type="button"
             onClick={handleUnmute}
@@ -1562,7 +1565,7 @@ export function PlayerShell({
             errored): offer an explicit retry instead of a frozen frame. In
             preview, reloading the admin page would discard unsaved markings,
             so the escape hatch just closes the preview. */}
-        {playbackFatal && (
+        {!isCompleted && playbackFatal && (
           <button
             type="button"
             onClick={() => {
@@ -1610,26 +1613,8 @@ export function PlayerShell({
           showStingerCapture={preview ? showStingerCapture : undefined}
           creditsStart={creditsStart}
           postCreditStingers={postCreditStingers}
-          suppressControls={isCompleting || isCompleted}
+          suppressControls={isCompleted}
         />
-
-        {/* Post Playback Outro Screen */}
-        <AnimatePresence>
-          {isCompleted && !preview && (
-            <PostPlaybackOutro
-              movie={{
-                title: movieDoc?.title || source.title,
-                backdropUrl: movieDoc?.backdropUrl || source.backdropUrl,
-                posterUrl: movieDoc?.posterUrl || source.posterUrl,
-                titleTreatmentUrl: movieDoc?.titleTreatmentUrl || movieDoc?.titleTreatmentSourceUrl,
-                backdropTint: movieDoc?.backdropTint,
-                posterTint: movieDoc?.posterTint,
-                tintColor: movieDoc?.tintColor,
-              }}
-              onReplay={handleReplay}
-            />
-          )}
-        </AnimatePresence>
       </div>
     </main>
   );
