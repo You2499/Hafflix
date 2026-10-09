@@ -366,10 +366,9 @@ export function SeekTimeline({
   const activeCue = findCue(cues, hoverTime, cueHintRef);
 
   // Warm the neighboring atlas sheet while hovering: crossing into a new
-  // 13MP sheet over the tunnel faults a full fetch+decode mid-scrub, so
-  // prefetch ONE neighbor off the interaction path. Sheet order memoized
-  // per cue list (the old O(N^2) rebuild ran per cue crossing); keyed on
-  // the sprite URL string so re-renders don't refire.
+  // sheet over the tunnel faults a fetch+decode mid-scrub, so prefetch ONE
+  // neighbor ahead after a brief dwell (200ms debounce). Bounded and debounced
+  // so rapid scrub sweeps across 38+ sheets don't flood texture memory.
   const prevSpriteRef = useRef<string | null>(null);
   const sheetOrderRef = useRef<string[]>([]);
   const sheetCuesRef = useRef<CueData[]>([]);
@@ -385,21 +384,23 @@ export function SeekTimeline({
     }
     if (!activeSpriteUrl || activeSpriteUrl === prevSpriteRef.current) return;
     prevSpriteRef.current = activeSpriteUrl;
-    try {
-      const order = sheetOrderRef.current;
-      const at = order.indexOf(activeSpriteUrl);
-      // Current sheet (cheap if cached) + exactly one neighbor ahead.
-      const warm = (url: string | undefined) => {
-        if (!url) return;
-        const img = new Image();
-        img.decoding = "async";
-        img.src = url;
-      };
-      warm(activeSpriteUrl);
-      warm(order[at + 1]);
-    } catch {
-      // Prefetch is best-effort only.
-    }
+
+    const timer = setTimeout(() => {
+      try {
+        const order = sheetOrderRef.current;
+        const at = order.indexOf(activeSpriteUrl);
+        const nextSheet = order[at + 1];
+        if (nextSheet) {
+          const img = new Image();
+          img.decoding = "async";
+          img.src = nextSheet;
+        }
+      } catch {
+        // Prefetch is best-effort only.
+      }
+    }, 200);
+
+    return () => clearTimeout(timer);
   }, [activeSpriteUrl, cues]);
 
   const effectiveTime = scrubTime !== null ? scrubTime : currentTime;

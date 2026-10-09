@@ -364,132 +364,82 @@ export function PlayerOSD({
 
   const pendingSeekRef = useRef<number | null>(null);
   const seekResumeRef = useRef(false);
+
   const clampSeek = (t: number): number => {
     if (!video) return t;
     let target = Number.isFinite(t) ? t : 0;
     target = Math.max(0, target);
     try {
       const dur = video.duration;
-      if (Number.isFinite(dur) && dur > 0) target = Math.min(target, Math.max(0, dur - 0.25));
-      const seekable = video.seekable;
-      if (seekable && seekable.length > 0) {
-        // Clamp into the nearest seekable range so Safari native never
-        // lands outside buffered/seekable and parks at 0s forward buffer.
-        let best = target;
-        let bestDist = Infinity;
-        for (let i = 0; i < seekable.length; i += 1) {
-          const s = seekable.start(i);
-          const e = seekable.end(i);
-          if (target >= s && target <= e) {
-            best = target;
-            bestDist = 0;
-            break;
-          }
-          const d = target < s ? s - target : target - e;
-          if (d < bestDist) {
-            bestDist = d;
-            best = target < s ? s + 0.05 : Math.max(s, e - 0.1);
-          }
-        }
-        target = best;
+      if (Number.isFinite(dur) && dur > 0) {
+        target = Math.min(target, Math.max(0, dur - 0.25));
       }
     } catch {
-      // ignore — best-effort clamp only
+      // ignore
     }
     return target;
   };
+
   const doSeek = (timeSeconds: number) => {
     if (!video) return;
     const target = clampSeek(timeSeconds);
     try {
-      const vw = video as HTMLVideoElement & { fastSeek?: (t: number) => void };
-      if (typeof vw.fastSeek === "function" && !video.seeking) {
-        try {
-          vw.fastSeek(target);
-          return;
-        } catch {
-          // fall through to precise seek
-        }
-      }
+      // Direct currentTime assignment is standard, universal, and reliable across
+      // all browser engines. fastSeek is deliberately avoided on Safari / native HLS
+      // as it causes AVPlayer timeline desync and pipeline stalls.
       video.currentTime = target;
     } catch {
       // ignore seek failures during source swap
     }
   };
+
   const handleSeek = (timeSeconds: number) => {
     if (!video) return;
-    // Manual scrub takes over: drop any pending exact-seek correction.
     exactSeekRef.current = null;
-    // Accumulate rapid +/-10s presses: each press adds to the last
-    // requested target (live element position when idle), never drops.
-    // The old 150ms drop-gate lost presses and left stats/buffer readers
-    // on a stale playhead, reading as "seek broke buffering".
-    const now = Date.now();
-    const last = (handleSeek as unknown as { _last?: number })._last ?? 0;
-    const base =
-      pendingSeekRef.current !== null
-        ? pendingSeekRef.current
-        : (() => {
-            try {
-              return video.currentTime;
-            } catch {
-              return timeSeconds;
-            }
-          })();
-    // If this call already carries an absolute target (buttons compute
-    // from live currentTime at click time), prefer it when idle; when a
-    // seek is in flight, accumulate relative deltas instead of jumping
-    // back to a stale base.
-    let target: number;
-    try {
-      if (pendingSeekRef.current !== null || (video.seeking && now - last < 250)) {
-        const delta = timeSeconds - video.currentTime;
-        target = base + (Number.isFinite(delta) ? delta : 0);
-      } else {
-        target = timeSeconds;
-      }
-    } catch {
-      target = timeSeconds;
-    }
-    (handleSeek as unknown as { _last?: number })._last = now;
-    pendingSeekRef.current = clampSeek(target);
-    if (!video.seeking) {
-      seekResumeRef.current = !video.paused;
-      doSeek(pendingSeekRef.current);
-    } else {
-      // Coalesce: fire the latest target on seeked instead of stacking
-      // aborts that leave Safari native parked with 0s forward buffer.
+    const target = clampSeek(timeSeconds);
+
+    if (video.seeking) {
+      // Coalesce: if a seek is already in flight, queue this latest target
+      // so it fires immediately once the current seek lands without stacking
+      // aborted network requests or thrashing the decoder.
+      pendingSeekRef.current = target;
       return;
     }
+
+    pendingSeekRef.current = null;
+    seekResumeRef.current = !video.paused;
+    doSeek(target);
     armHideTimer();
   };
+
   useEffect(() => {
     if (!video) return;
-    const onSeekedCoalesced = () => {
+    const onSeeked = () => {
       const pending = pendingSeekRef.current;
       pendingSeekRef.current = null;
       if (pending !== null) {
-        try {
-          if (Math.abs(video.currentTime - pending) > 0.35) {
-            pendingSeekRef.current = pending;
-            doSeek(pending);
-            return;
-          }
-        } catch {
-          // fall through to resume
-        }
+        doSeek(pending);
+        return;
       }
-      try {
-        if (seekResumeRef.current && video.paused && video.readyState >= 2) {
-          void video.play().catch(() => undefined);
+      // If the video was playing before seeking, ensure playback resumes
+      // cleanly once data is buffered (handling readyState latency on Safari).
+      if (seekResumeRef.current && video.paused) {
+        const tryResume = () => {
+          if (video.paused) {
+            void video.play().catch(() => undefined);
+          }
+        };
+        if (video.readyState >= 2) {
+          tryResume();
+        } else {
+          video.addEventListener("canplay", tryResume, { once: true });
         }
-      } catch {
-        // ignore
       }
       seekResumeRef.current = false;
     };
-    video.addEventListener("seeked", onSeekedCoalesced);
-    return () => video.removeEventListener("seeked", onSeekedCoalesced);
+
+    video.addEventListener("seeked", onSeeked);
+    return () => video.removeEventListener("seeked", onSeeked);
   }, [video]);
 
   // Exact marker jumps: bypass the scrub debounce and correct landing

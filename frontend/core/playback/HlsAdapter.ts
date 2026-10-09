@@ -373,10 +373,10 @@ function attachHlsJs(
     maxLoadingDelay: 4,
     // Disable prefetching during startup to eliminate in-flight fragment aborts
     startFragPrefetch: false,
-    backBufferLength: 30,
+    backBufferLength: 20,
     maxBufferLength: 60,
     maxMaxBufferLength: 120,
-    maxBufferSize: 250 * 1024 * 1024,
+    maxBufferSize: 100 * 1024 * 1024,
     maxBufferHole: 0.5,
     // Append watchdog: a SourceBuffer stuck `updating` without updateend
     // parks the stream in PARSING forever (FRAG_BUFFERED never fires and no
