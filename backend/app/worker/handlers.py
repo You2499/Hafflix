@@ -1821,7 +1821,8 @@ class ProductionHandlers:
                 context.log(f"[TRICKPLAY] Using delivery rendition as source ({_trick_src.name}) instead of 4K master...", "INFO")
         except Exception:
             _trick_src = self._source(context)
-        plan = build_iframe_playlist_plan(_trick_src, output_dir)
+        version_token = f"v{version.version:03d}" if getattr(version, "version", None) else None
+        plan = build_iframe_playlist_plan(_trick_src, output_dir, version_token=version_token)
 
         # Checkpoint resume check
         if plan.playlist_path.is_file() and plan.playlist_path.stat().st_size > 50:

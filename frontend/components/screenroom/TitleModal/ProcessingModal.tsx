@@ -32,7 +32,7 @@ const STAGE_METADATA: Record<string, { label: string; description: string; step:
   SUBTITLES: { label: "Subtitle Extraction", description: "Extracting and validating text subtitle tracks and timecodes.", step: 10 },
   ENCODE_PLAN: { label: "Encoding Plan", description: "Building multi-rung bitrate and resolution ladder.", step: 11 },
   QUALITY_SEARCH: { label: "VMAF Quality Target", description: "Optimizing CRF and encoder targets for visual transparency.", step: 12 },
-  VIDEO: { label: "Video Encoding", description: "Encoding high-efficiency multi-rung video streams (4K / 1080p / 720p).", step: 13 },
+  VIDEO: { label: "Video Encoding", description: "Encoding high-efficiency multi-rung video streams (4K / 1440p / 1080p).", step: 13 },
   AUDIO_DELIVERY: { label: "Audio Delivery", description: "Packaging 5.1 surround sound and stereo audio streams.", step: 14 },
   PACKAGE: { label: "CMAF Packaging", description: "Segmenting audio and video into fragmented MP4 containers.", step: 15 },
   HLS: { label: "HLS Authoring", description: "Generating adaptive bitrate playlists and master manifest.", step: 16 },

@@ -49,6 +49,15 @@ export const createTicket = mutation({
       throw new Error("Playback signing secret is not configured.");
     }
 
+    const movie = await ctx.db
+      .query("movies")
+      .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+      .first();
+
+    if (!movie) {
+      throw new Error("Asset is not published or does not exist.");
+    }
+
     const issuedAt = Date.now();
     const expiresAt = issuedAt + TICKET_TTL_MS;
     const payload = JSON.stringify({

@@ -7,6 +7,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from fastapi import HTTPException, Request, status
 
@@ -26,6 +27,26 @@ PROTECTED_MEDIA_EXTS = {
 }
 
 
+def is_protected_media_path(file_path: str) -> bool:
+    """Determine whether a media asset path requires a signed playback ticket.
+
+    Protected:
+    - Streaming delivery artifacts (.m3u8, .m4s, .mp4, .m4a, .vtt, .ts)
+    - Movie scrubber thumbnail atlases (e.g. thumbnails/thumb-atlas*.webp)
+
+    Public:
+    - Catalog artwork (posters, backdrops, TMDb downloads, custom titles, thumbnails/poster.webp)
+    """
+    clean = file_path.replace("\\", "/").strip()
+    ext = Path(clean).suffix.lower()
+    if ext in PROTECTED_MEDIA_EXTS:
+        return True
+    filename = Path(clean).name.lower()
+    if filename.startswith("thumb-atlas") and ext in {".webp", ".jpg", ".jpeg", ".png"}:
+        return True
+    return False
+
+
 class PlaybackTicketError(ValueError):
     """The presented ticket is malformed, invalid, expired, or misbound."""
 
@@ -43,11 +64,7 @@ class PlaybackTicket:
 
 
 def _secret() -> str:
-    secret = (
-        os.getenv("HAFFLIX_PLAYBACK_SECRET")
-        or settings.playback_secret
-        or os.getenv("CONVEX_SYNC_SECRET")
-    )
+    secret = os.getenv("HAFFLIX_PLAYBACK_SECRET") or settings.playback_secret
     if not secret:
         raise PlaybackTicketConfigurationError(
             "Playback signing secret is not configured."

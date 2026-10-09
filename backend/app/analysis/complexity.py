@@ -305,6 +305,44 @@ def _score_scenes_fast_single_pass(
     try:
         assert proc.stdout is not None
         scene_idx = 0
+        # Silence watchdog (thread): a hung HW decode emits zero frames with
+        # zero errors (proven on 10-bit HEVC + videotoolbox — including hangs
+        # AT EOF after delivering every frame, which wedges proc.wait()
+        # below). 90s without a frame kills the child: _read_exact then hits
+        # EOF and the post-loop wait is bounded too, so every hang degrades
+        # into the software/legacy fallback with logs instead of silence.
+        # Matches scenes.py STALL_TIMEOUT_S.
+        frame_clock = {"last": time.monotonic()}
+        silence_limit = 90.0
+        stop_watch = threading.Event()
+        timed_out = threading.Event()
+
+        def _watch_silence() -> None:
+            while not stop_watch.wait(timeout=5.0):
+                try:
+                    if proc.poll() is not None:
+                        return
+                except Exception:
+                    return
+                if time.monotonic() - frame_clock["last"] > silence_limit:
+                    timed_out.set()
+                    if on_log:
+                        try:
+                            on_log(
+                                f"Complexity {'HW' if use_hwaccel else 'SW'} pass silent for "
+                                f"{silence_limit:.0f}s — killing it and falling back…",
+                                "WARNING",
+                            )
+                        except Exception:
+                            pass
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                    return
+
+        _watch_thread = threading.Thread(target=_watch_silence, daemon=True)
+        _watch_thread.start()
         while True:
             if cancel and cancel():
                 proc.kill()
@@ -313,6 +351,7 @@ def _score_scenes_fast_single_pass(
             raw = _read_exact(proc.stdout, frame_size)
             if raw is None:
                 break
+            frame_clock["last"] = time.monotonic()
             frame_time = decoded / fps
             decoded += 1
             # Advance past scenes this frame has moved beyond, finalizing
@@ -339,14 +378,46 @@ def _score_scenes_fast_single_pass(
                     proc.kill()
                     proc.wait()
                     raise InterruptedError("Complexity analysis cancelled by user")
-        proc.wait()
+
+        stop_watch.set()
+        if proc.poll() is None:
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                proc.kill()
+                proc.wait()
+        else:
+            proc.wait()
+
         while scene_idx < total_scenes:
             _finalize(ordered[scene_idx])
             scene_idx += 1
     finally:
+        stop_watch.set()
         if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                proc.kill()
+                proc.wait()
+
+    if timed_out.is_set():
+        raise RuntimeError(
+            f"ffmpeg produced no frames for {silence_limit:.0f}s "
+            f"({'hwaccel' if use_hwaccel else 'software'} pass)"
+        )
 
     if decoded == 0:
         raise RuntimeError(
@@ -366,16 +437,28 @@ def _score_scenes_fast(
     heartbeat: Callable[[], None] | None,
     on_log: Callable[[str, str], None] | None,
     on_progress: Callable[[float, dict[str, Any] | None], None] | None,
+    trust_hw: bool | None = None,
 ) -> tuple[SceneComplexity, ...]:
-    """Hardware pass first, software single-pass fallback, else raise."""
+    """Hardware pass first, software single-pass fallback, else raise.
+
+    trust_hw=False (HW smoke already failed for this file) skips the HW
+    attempt outright — same verdict scenes.py reached seconds earlier.
+    None keeps legacy order. Explicit True/False honors tests/ops.
+    """
     binary = ffmpeg_binary or shutil.which("ffmpeg") or "ffmpeg"
     attempts: list[bool] = []
-    if os.getenv("CINEMA_COMPLEXITY_NO_HW", "").strip().lower() not in (
+    hw_allowed = trust_hw is not False and os.getenv("CINEMA_COMPLEXITY_NO_HW", "").strip().lower() not in (
         "1",
         "true",
         "yes",
-    ):
+    )
+    if hw_allowed:
         attempts.append(True)
+    elif on_log and trust_hw is False:
+        try:
+            on_log("Complexity: HW already failed smoke — software pass only.", "INFO")
+        except Exception:
+            pass
     attempts.append(False)
     last_error: Exception | None = None
     for use_hw in attempts:
@@ -546,11 +629,27 @@ def score_scenes(
     on_log: Callable[[str, str], None] | None = None,
     on_progress: Callable[[float, dict[str, Any] | None], None] | None = None,
     ffmpeg_binary: str | None = None,
+    trust_hw: bool | None = None,
 ) -> tuple[SceneComplexity, ...]:
     if samples_per_scene < 1:
         raise ValueError("samples_per_scene must be positive")
     if not scenes:
         return ()
+
+    # Same ~5s HW smoke scenes.py runs: a fail skips the HW attempt below
+    # instead of paying another silent hang. Cheap, bounded, never raises.
+    verdict = trust_hw
+    if verdict is None:
+        try:
+            from app.analysis.scenes import probe_hw_decode
+
+            verdict = probe_hw_decode(
+                source,
+                ffmpeg_binary or shutil.which("ffmpeg") or "ffmpeg",
+                on_log=on_log,
+            )
+        except Exception:
+            verdict = None
 
     force_legacy = os.getenv("CINEMA_COMPLEXITY_LEGACY", "").strip().lower() in (
         "1",
@@ -568,6 +667,7 @@ def score_scenes(
                 heartbeat,
                 on_log,
                 on_progress,
+                verdict,
             )
         except InterruptedError:
             raise

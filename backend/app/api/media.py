@@ -11,7 +11,11 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.db import Asset, AssetVersion, SessionLocal
-from app.security.playback import PROTECTED_MEDIA_EXTS, require_playback_ticket
+from app.security.playback import (
+    PROTECTED_MEDIA_EXTS,
+    is_protected_media_path,
+    require_playback_ticket,
+)
 from app.storage.filesystem import LibraryStorage
 
 router = APIRouter(prefix="/media", tags=["media"])
@@ -107,16 +111,9 @@ def _resolve_published_dir(asset_id: str, storage: LibraryStorage) -> Path:
                 break
 
         if published_dir is None:
-            for v in range(10, 0, -1):
-                cand = storage.staged_version_dir(asset_id, v)
-                if cand.is_dir():
-                    published_dir = cand
-                    break
-
-        if published_dir is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Published or staged media for asset {asset_id} not found",
+                detail=f"Published media for asset {asset_id} not found",
             )
 
         _PUBLISHED_DIR_CACHE[asset_id] = (published_dir, now + _CACHE_TTL_SECONDS)
@@ -138,11 +135,10 @@ async def serve_media(
 
     storage = LibraryStorage(settings.library_root)
 
-    # Movie delivery artifacts require a short-lived, asset-bound playback
-    # ticket. Artwork remains public so Next.js image optimization and catalog
-    # preloading retain their existing behavior.
-    requested_ext = Path(file_path).suffix.lower()
-    if requested_ext in PROTECTED_MEDIA_EXTS:
+    # Movie delivery artifacts and scrubber sprite atlases require a short-lived,
+    # asset-bound playback ticket. Catalog artwork remains public so Next.js image
+    # optimization and catalog preloading retain their existing behavior.
+    if is_protected_media_path(file_path):
         require_playback_ticket(request, asset_id)
 
     # Check direct asset file (e.g. custom uploaded cover images, posters)
@@ -161,7 +157,7 @@ async def serve_media(
             }
             if ext in IMAGE_EXTS:
                 return _image_response(candidate_direct, media_type, request, headers)
-            headers["Cache-Control"] = "public, max-age=3600"
+            headers["Cache-Control"] = "private, max-age=3600"
             return FileResponse(
                 path=str(candidate_direct),
                 media_type=media_type,
@@ -207,11 +203,11 @@ async def serve_media(
         return _image_response(target, media_type, request, base_headers)
 
     # Playlists must never be cached (they change during processing/publish).
-    # Segments/sprites are content-addressed per version: immutable-year.
+    # Segments/sprites are content-addressed per version: private immutable-year.
     if ext == ".m3u8":
         cache_control = "no-store, no-cache, must-revalidate"
     else:
-        cache_control = "public, max-age=31536000, immutable"
+        cache_control = "private, max-age=31536000, immutable"
 
     headers = {**base_headers, "Cache-Control": cache_control}
     if ext == ".m3u8":

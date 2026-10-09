@@ -49,21 +49,18 @@ def _source(
 def test_2160p_source_gets_source_bounded_ladder() -> None:
     plan = build_plan(_source())
     assert {item.height for item in plan.video_renditions} == {
-        720,
         1080,
+        1440,
         2160,
     }
-    # AV1 is supported end to end but OFF by default (M2 MacBook Air has
-    # no AV1 hardware encoder — software SVT-AV1 is too slow): pass
-    # ("h264", "hevc", "av1") explicitly to opt in. Default 4K ladder:
-    # 2 H.264 (720/1080, universal fallback, no 1440p/4K) + 2 HEVC
-    # (1080/2160, quality pick plus Apple fallback).
+    # Default 4K ladder: 1 H.264 (1080p universal fallback) +
+    # 3 HEVC (1080p base, 1440p QHD sweet spot, 2160p top 4K rung).
     assert len(plan.video_renditions) == 4
     by_codec: dict[str, list[int]] = {}
     for item in plan.video_renditions:
         by_codec.setdefault(item.codec, []).append(item.width)
-    assert sorted(by_codec["h264"]) == [1280, 1920]
-    assert sorted(by_codec["hevc"]) == [1920, 3840]
+    assert sorted(by_codec["h264"]) == [1920]
+    assert sorted(by_codec["hevc"]) == [1920, 2560, 3840]
     assert "av1" not in by_codec
 
 
@@ -89,8 +86,8 @@ def test_near_standard_source_earns_its_rung() -> None:
     by_codec: dict[str, list[int]] = {}
     for item in plan.video_renditions:
         by_codec.setdefault(item.codec, []).append(item.width)
-    assert sorted(by_codec["h264"]) == [1280, 1920]
-    assert sorted(by_codec["hevc"]) == [1920, 3840]
+    assert sorted(by_codec["h264"]) == [1920]
+    assert sorted(by_codec["hevc"]) == [1920, 2560, 3840]
     top = max(plan.video_renditions, key=lambda item: item.width)
     assert (top.width, top.height) == (3840, 1914)
 

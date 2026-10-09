@@ -87,11 +87,25 @@ def test_expired_ticket_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_missing_secret_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HAFFLIX_PLAYBACK_SECRET", raising=False)
+    monkeypatch.delenv("CINEMA_PLAYBACK_SECRET", raising=False)
     monkeypatch.delenv("CONVEX_SYNC_SECRET", raising=False)
 
     with pytest.raises(RuntimeError, match="not configured"):
         verify_playback_ticket(
             _ticket(secret="test-secret"),
+            "asset-123",
+        )
+
+
+def test_sync_secret_fallback_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONVEX_SYNC_SECRET must never be accepted as a playback signing secret."""
+    monkeypatch.delenv("HAFFLIX_PLAYBACK_SECRET", raising=False)
+    monkeypatch.delenv("CINEMA_PLAYBACK_SECRET", raising=False)
+    monkeypatch.setenv("CONVEX_SYNC_SECRET", "legacy-sync-secret")
+
+    with pytest.raises(RuntimeError, match="not configured"):
+        verify_playback_ticket(
+            _ticket(secret="legacy-sync-secret"),
             "asset-123",
         )
 
@@ -133,7 +147,47 @@ def test_media_endpoint_rejects_protected_ext_without_ticket() -> None:
         asyncio.run(media_api.serve_media("asset-123", "package/x/playlist.m3u8", anon))  # type: ignore[arg-type]
     assert exc.value.status_code == 401
 
-    # Artwork stays public: no 401 (falls through to 404 on this empty test env).
+    # Thumbnail atlases contain movie frames and MUST 401 without auth
+    with pytest.raises(HTTPException) as atlas_exc:
+        asyncio.run(media_api.serve_media("asset-123", "thumbnails/thumb-atlas.webp", anon))  # type: ignore[arg-type]
+    assert atlas_exc.value.status_code == 401
+
+    with pytest.raises(HTTPException) as atlas_indexed_exc:
+        asyncio.run(media_api.serve_media("asset-123", "thumbnails/thumb-atlas-0.webp", anon))  # type: ignore[arg-type]
+    assert atlas_indexed_exc.value.status_code == 401
+
+    # Public catalog artwork stays public: no 401 (falls through to 404 on this empty test env).
     with pytest.raises(HTTPException) as img_exc:
         asyncio.run(media_api.serve_media("no-such-asset", "poster.webp", anon))  # type: ignore[arg-type]
     assert img_exc.value.status_code == 404
+
+
+def test_playback_cookie_secure_respects_proxy_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Behind reverse proxies (Tailscale/Next.js rewrite), x-forwarded-proto sets Secure cookie."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from fastapi import Response
+    from app.api.playback import playback
+
+    monkeypatch.setenv("HAFFLIX_PLAYBACK_SECRET", "test-secret")
+    ticket = _ticket(secret="test-secret")
+
+    # Plain HTTP request with x-forwarded-proto: https
+    request = SimpleNamespace(
+        headers={"authorization": f"Bearer {ticket}", "x-forwarded-proto": "https"},
+        cookies={},
+        url=SimpleNamespace(scheme="http"),
+    )
+    response = MagicMock(spec=Response)
+
+    # Mock DB query to avoid database access in this unit test
+    with pytest.raises(Exception):
+        # Will fail at session lookup after setting the cookie
+        playback("asset-123", request, response)  # type: ignore[arg-type]
+
+    response.set_cookie.assert_called_once()
+    kwargs = response.set_cookie.call_args.kwargs
+    assert kwargs["secure"] is True
+    assert kwargs["httponly"] is True
+    assert kwargs["samesite"] == "lax"
+

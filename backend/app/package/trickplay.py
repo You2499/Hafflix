@@ -27,6 +27,7 @@ def build_iframe_playlist_plan(
     width: int = 320,
     height: int = 180,
     interval_seconds: float = TRICKPLAY_INTERVAL_SECONDS,
+    version_token: str | None = None,
 ) -> IFramePlaylistPlan:
     if width <= 0 or height <= 0:
         raise ValueError("I-frame rendition dimensions must be positive")
@@ -35,6 +36,11 @@ def build_iframe_playlist_plan(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     playlist = output_dir / "iframe.m3u8"
+    segment_pattern = (
+        f"iframe-{version_token}-%05d.ts"
+        if version_token
+        else "iframe-%05d.ts"
+    )
     command = (
         "ffmpeg",
         "-hide_banner",
@@ -68,7 +74,7 @@ def build_iframe_playlist_plan(
         "-hls_flags",
         "independent_segments+iframes_only",
         "-hls_segment_filename",
-        str(output_dir / "iframe-%05d.ts"),
+        str(output_dir / segment_pattern),
         str(playlist),
     )
     plan = IFramePlaylistPlan(playlist, command)

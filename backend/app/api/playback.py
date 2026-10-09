@@ -146,7 +146,13 @@ def _iframe_url(
             relative_path = track_path.relative_to(root)
         except ValueError:
             continue
-        return f"/media/{asset_id}/{relative_path.as_posix()}"
+        url = f"/media/{asset_id}/{relative_path.as_posix()}"
+        try:
+            if track_path.is_file():
+                url += f"?v={int(track_path.stat().st_mtime)}"
+        except OSError:
+            pass
+        return url
     return legacy
 
 
@@ -203,12 +209,17 @@ def _media_family_manifests(
 def playback(asset_id: str, request: Request, response: Response) -> PlaybackSource:
     ticket = require_playback_ticket(request, asset_id)
     presented = request_ticket(request) or ""
+    is_secure = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+        or request.headers.get("x-forwarded-ssl", "").lower() == "on"
+    )
     response.set_cookie(
         key=TICKET_COOKIE_NAME,
         value=presented,
         max_age=cookie_max_age(ticket),
         httponly=True,
-        secure=request.url.scheme == "https",
+        secure=is_secure,
         samesite="lax",
         path="/media",
     )

@@ -1,9 +1,16 @@
 import type { PlaybackSource } from "@/types/v3";
 import { DEFAULT_API_TIMEOUT_MS, fetchWithTimeout } from "./api-client";
 
-const playbackCache = new Map<string, Promise<PlaybackSource>>();
+interface CacheEntry {
+  promise: Promise<PlaybackSource>;
+  cachedAt: number;
+}
+
+const playbackCache = new Map<string, CacheEntry>();
 // Bounded LRU: hover-every-title sessions must not pin metadata forever.
 const MAX_CACHED_SOURCES = 12;
+// 15-minute TTL: enough for hover/click prewarm without pinning stale tickets for hours
+const CACHE_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Speculatively pre-warm playback metadata (<50ms click-to-play).
@@ -19,7 +26,10 @@ export function preloadPlaybackSource(
   playbackTicket?: string,
 ): Promise<PlaybackSource> | undefined {
   const existing = playbackCache.get(assetId);
-  if (existing) return existing;
+  const now = Date.now();
+  if (existing && now - existing.cachedAt < CACHE_TTL_MS) {
+    return existing.promise;
+  }
   if (!playbackTicket) return undefined;
 
   const promise = fetchWithTimeout(
@@ -39,7 +49,7 @@ export function preloadPlaybackSource(
       throw err;
     });
 
-  playbackCache.set(assetId, promise);
+  playbackCache.set(assetId, { promise, cachedAt: now });
   while (playbackCache.size > MAX_CACHED_SOURCES) {
     const oldest = playbackCache.keys().next();
     if (oldest.done) break;
@@ -49,8 +59,14 @@ export function preloadPlaybackSource(
 }
 
 /**
- * Returns pre-warmed playback metadata if available, avoiding network waterfall.
+ * Returns pre-warmed playback metadata if available and unexpired, avoiding network waterfall.
  */
 export function getCachedPlaybackSource(assetId: string): Promise<PlaybackSource> | undefined {
-  return playbackCache.get(assetId);
+  const existing = playbackCache.get(assetId);
+  if (!existing) return undefined;
+  if (Date.now() - existing.cachedAt >= CACHE_TTL_MS) {
+    playbackCache.delete(assetId);
+    return undefined;
+  }
+  return existing.promise;
 }

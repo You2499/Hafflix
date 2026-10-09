@@ -272,6 +272,8 @@ function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
+import { buildMarqueeTracks } from "@/lib/marquee";
+
 export function CinematicBackdrop() {
   const publishedMovies = useQuery(api.movies.listPublished);
   const updateMovieTintsMutation = useMutation(api.movies.updateMovieTints);
@@ -438,26 +440,15 @@ export function CinematicBackdrop() {
 
   const tintVisible = visible.size > 0;
 
-  // Create 5 distinct staggered rows with constant 10-item geometry (identical velocity in skeleton or filled state)
+  // Create 5 distinct staggered rows that loop seamlessly without adjacent duplicate posters
   const tracks = useMemo(() => {
-    let baseList: (MovieItem | undefined)[] =
-      backdropMovies.length > 0 ? [...backdropMovies] : PLACEHOLDER_ITEMS;
-
-    // Pad to 10 items so track width is generous across all screens and loops seamlessly
-    const cardCount = 10;
-    if (backdropMovies.length > 0) {
-      while (baseList.length < cardCount) {
-        baseList = [...baseList, ...backdropMovies];
-      }
-      if (baseList.length > cardCount) {
-        baseList = baseList.slice(0, cardCount);
-      }
+    if (backdropMovies.length === 0) {
+      return TRACKS.map((t) => ({
+        ...t,
+        items: [...PLACEHOLDER_ITEMS.slice(t.offset), ...PLACEHOLDER_ITEMS.slice(0, t.offset)],
+      }));
     }
-
-    return TRACKS.map((t) => ({
-      ...t,
-      items: [...baseList.slice(t.offset), ...baseList.slice(0, t.offset)],
-    }));
+    return buildMarqueeTracks(backdropMovies, TRACKS, 10);
   }, [backdropMovies]);
 
   // A static, GPU-cheap fallback for phones and embedded WebViews. The

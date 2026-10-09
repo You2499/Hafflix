@@ -169,6 +169,9 @@ function TitleStorageBar({
   const fourKBytes = renditions
     .filter((r) => r.resolution_label === "4K UHD")
     .reduce((acc, r) => acc + r.size_bytes, 0);
+  const fourteenFortyBytes = renditions
+    .filter((r) => r.resolution_label === "1440p QHD")
+    .reduce((acc, r) => acc + r.size_bytes, 0);
   const tenEightyBytes = renditions
     .filter((r) => r.resolution_label === "1080p FHD")
     .reduce((acc, r) => acc + r.size_bytes, 0);
@@ -177,11 +180,12 @@ function TitleStorageBar({
     .reduce((acc, r) => acc + r.size_bytes, 0);
   const otherVideoBytes = Math.max(
     0,
-    breakdown.video_bytes - (fourKBytes + tenEightyBytes + sevenTwentyBytes)
+    breakdown.video_bytes - (fourKBytes + fourteenFortyBytes + tenEightyBytes + sevenTwentyBytes)
   );
 
   const segments = [
     { label: "4K UHD", bytes: fourKBytes, color: "bg-[#10B981]", border: "border-[#10B981]/30", dot: "bg-[#10B981]" },
+    { label: "1440p QHD", bytes: fourteenFortyBytes, color: "bg-[#6366F1]", border: "border-[#6366F1]/30", dot: "bg-[#6366F1]" },
     { label: "1080p FHD", bytes: tenEightyBytes, color: "bg-[#3B82F6]", border: "border-[#3B82F6]/30", dot: "bg-[#3B82F6]" },
     { label: "720p HD", bytes: sevenTwentyBytes, color: "bg-[#06B6D4]", border: "border-[#06B6D4]/30", dot: "bg-[#06B6D4]" },
     { label: "Other Video", bytes: otherVideoBytes, color: "bg-[#0EA5E9]", border: "border-[#0EA5E9]/30", dot: "bg-[#0EA5E9]" },

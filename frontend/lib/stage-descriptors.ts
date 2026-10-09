@@ -142,7 +142,7 @@ export const STAGE_METADATA: Record<ProcessingStage, StageInfo> = {
     phase: "Perceptual Optimization",
     phaseIndex: 4,
     descriptor: "Generating an optimized multi-bitrate delivery plan tailored specifically to the film's native resolution, frame rate, and dynamic range.",
-    technicalDetails: "4-rung ladder: H.264 High 720p/1080p universal fallback + HEVC 1080p/4K quality pick. Action-class guardrail floor pixels*0.08*fps, HW-only.",
+    technicalDetails: "4-rung ladder: H.264 High 1080p universal fallback + HEVC 1080p/1440p/4K quality pick. Action-class guardrail floor pixels*0.08*fps, HW-only.",
   },
   QUALITY_SEARCH: {
     index: 11,

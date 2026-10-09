@@ -45,3 +45,71 @@ describe("Username validation rules", () => {
   });
 });
 
+import { buildMarqueeTracks } from "../marquee";
+
+describe("buildMarqueeTracks poster repetition & loop geometry", () => {
+  const tracksDef = [
+    { id: "t1", offset: 0, className: "animate-marquee-track-1" },
+    { id: "t2", offset: 3, className: "animate-marquee-track-2" },
+    { id: "t3", offset: 6, className: "animate-marquee-track-3" },
+    { id: "t4", offset: 2, className: "animate-marquee-track-4" },
+    { id: "t5", offset: 5, className: "animate-marquee-track-5" },
+  ];
+
+  it("never produces adjacent duplicate posters for 3 movies (the Spider-Man bug)", () => {
+    const movies = ["Spider-Man", "The Invite", "The Uprising"];
+    const tracks = buildMarqueeTracks(movies, tracksDef, 10);
+
+    expect(tracks.length).toBe(5);
+
+    for (const track of tracks) {
+      // Must have enough items to span wide screens
+      expect(track.items.length).toBeGreaterThanOrEqual(10);
+
+      // Simulate the 3-set infinite marquee loop (copy a, copy b, copy c)
+      const looped = [...track.items, ...track.items, ...track.items];
+      for (let i = 0; i < looped.length - 1; i++) {
+        expect(looped[i]).not.toBe(looped[i + 1]);
+      }
+    }
+
+    // Verify row 2 does not have two Spider-Mans side-by-side
+    const row2 = tracks[1].items;
+    for (let i = 0; i < row2.length - 1; i++) {
+      expect(row2[i]).not.toBe(row2[i + 1]);
+    }
+  });
+
+  it("staggers adjacent rows so they do not start with the same movie", () => {
+    const movies = ["Spider-Man", "The Invite", "The Uprising"];
+    const tracks = buildMarqueeTracks(movies, tracksDef, 10);
+
+    for (let i = 0; i < tracks.length - 1; i++) {
+      expect(tracks[i].items[0]).not.toBe(tracks[i + 1].items[0]);
+    }
+  });
+
+  it("never produces adjacent duplicate posters across various catalog sizes (2, 4, 5)", () => {
+    for (const count of [2, 4, 5, 7]) {
+      const movies = Array.from({ length: count }, (_, i) => `Movie-${i}`);
+      const tracks = buildMarqueeTracks(movies, tracksDef, 10);
+
+      for (const track of tracks) {
+        const looped = [...track.items, ...track.items, ...track.items];
+        for (let i = 0; i < looped.length - 1; i++) {
+          expect(looped[i]).not.toBe(looped[i + 1]);
+        }
+      }
+    }
+  });
+
+  it("handles empty movie list gracefully", () => {
+    const tracks = buildMarqueeTracks([], tracksDef, 10);
+    expect(tracks.length).toBe(5);
+    for (const track of tracks) {
+      expect(track.items).toEqual([]);
+    }
+  });
+});
+
+

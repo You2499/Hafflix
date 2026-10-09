@@ -221,24 +221,28 @@ def build_plan(
             continue
         seen_codecs.add(codec)
         for width, height in ladder:
-            # Codec ladder policy (4 rungs: 720p/1080p H.264, 1080p HEVC,
-            # 2160p HEVC):
-            # - H.264 is the universal fallback at 720p + 1080p (no 1440p:
-            #   nothing prefers 10 Mbps H.264-1440 over HEVC-1080 below or
-            #   HEVC-2160 above — the middle is covered from both sides).
-            # - HEVC carries 1080p + top rung (quality pick and Apple
-            #   fallback; RPU rides HEVC for Dolby Vision).
+            # Codec ladder policy (4 rungs: 1080p H.264 universal fallback,
+            # 1080p HEVC, 1440p HEVC, 2160p HEVC):
+            # - H.264 is the universal fallback at 1080p (720p dropped:
+            #   modern clients easily stream 1080p H.264; legacy devices keep
+            #   universal compatibility).
+            # - HEVC carries 1080p, 1440p (QHD / Retina 2.5K sweet spot),
+            #   and 2160p (top 4K rung; RPU rides HEVC for Dolby Vision).
             # - AV1 is opt-in only via explicit target_codecs: when present
             #   it takes 1080p and up and displaces HEVC at Full HD
             #   (~40% fewer bits), except where Dolby Vision rides HEVC.
             #   Widths are exact: _ladder() is width-anchored, so these
             #   match on any aspect.
-            if codec == "h264" and width >= 2560:
-                continue
+            has_1080_plus = any(w >= 1920 for w, _ in ladder)
+            if codec == "h264":
+                if has_1080_plus and width < 1920:
+                    continue
+                if width >= 2560:
+                    continue
             if codec == "av1" and width < 1920:
                 continue
             if codec == "hevc" and (
-                width < 1920 or (width == 2560 and ladder[-1][0] >= 3840)
+                (has_1080_plus and width < 1920)
             ):
                 continue
             if (

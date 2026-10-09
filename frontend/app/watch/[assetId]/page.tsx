@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PlayerShell } from "@/components/player/PlayerShell";
 import { ErrorState } from "@/components/resilience/ErrorState";
 import type { PlaybackSource } from "@/types/v3";
@@ -10,6 +10,8 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 
+const TICKET_RENEW_INTERVAL_MS = 5 * 60 * 60 * 1000; // Renew at 5h before 6h expiry
+
 export default function WatchPage({ params }: { params: Promise<{ assetId: string }> }) {
   const [assetId, setAssetId] = useState<string | null>(null);
   const [source, setSource] = useState<PlaybackSource | null>(null);
@@ -18,9 +20,37 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
   const { token } = useAuth();
   const createPlaybackTicket = useMutation(api.playback.createTicket);
 
+  const lastTicketMintedAtRef = useRef<number>(Date.now());
+  const isRenewingRef = useRef<boolean>(false);
+
+  const renewTicket = useCallback(async (currentAssetId: string) => {
+    if (!token || isRenewingRef.current) return;
+    try {
+      isRenewingRef.current = true;
+      const { ticket } = await createPlaybackTicket({
+        authToken: token,
+        assetId: currentAssetId,
+      });
+      // Pinging playback with the fresh Bearer ticket updates the HttpOnly
+      // `hafflix_playback` cookie with a fresh 6-hour Max-Age.
+      await fetchWithTimeout(`/api/v3/playback/${currentAssetId}`, {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${ticket}` },
+      });
+      lastTicketMintedAtRef.current = Date.now();
+    } catch (cause) {
+      console.warn("Failed to renew playback ticket:", cause);
+    } finally {
+      isRenewingRef.current = false;
+    }
+  }, [token, createPlaybackTicket]);
+
   useEffect(() => {
     let disposed = false;
     const controller = new AbortController();
+    let renewTimer: ReturnType<typeof setInterval> | null = null;
+    let onVisibilityChange: (() => void) | null = null;
+
     void params.then(({ assetId: resolvedAssetId }) => {
       if (disposed) return;
       setAssetId(resolvedAssetId);
@@ -31,6 +61,22 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
         return;
       }
 
+      // Schedule proactive ticket & cookie renewal before 6h expiry
+      renewTimer = setInterval(() => {
+        void renewTicket(resolvedAssetId);
+      }, TICKET_RENEW_INTERVAL_MS);
+
+      // On tab resume after sleep/background, refresh if nearing expiry
+      onVisibilityChange = () => {
+        if (document.visibilityState === "visible") {
+          const elapsed = Date.now() - lastTicketMintedAtRef.current;
+          if (elapsed >= TICKET_RENEW_INTERVAL_MS) {
+            void renewTicket(resolvedAssetId);
+          }
+        }
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+
       // Click-path prewarm (usePlayTitle) may have already populated the
       // cache with a ticket-minted fetch — reuse it, else mint and fetch.
       const cached = getCachedPlaybackSource(resolvedAssetId);
@@ -39,8 +85,9 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
         : createPlaybackTicket({
             authToken: token,
             assetId: resolvedAssetId,
-          }).then(({ ticket }) =>
-            fetchWithTimeout(
+          }).then(({ ticket }) => {
+            lastTicketMintedAtRef.current = Date.now();
+            return fetchWithTimeout(
               `/api/v3/playback/${resolvedAssetId}`,
               {
                 cache: "no-store",
@@ -58,8 +105,8 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
               }
               if (!response.ok) throw new Error("Unable to load playback metadata.");
               return (await response.json()) as PlaybackSource;
-            }),
-          )
+            });
+          })
       );
 
       dataPromise
@@ -74,11 +121,14 @@ export default function WatchPage({ params }: { params: Promise<{ assetId: strin
           }
         });
     });
+
     return () => {
       disposed = true;
       controller.abort();
+      if (renewTimer) clearInterval(renewTimer);
+      if (onVisibilityChange) document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [params, token, createPlaybackTicket]);
+  }, [params, token, createPlaybackTicket, renewTicket]);
 
   if (error) {
     return (
