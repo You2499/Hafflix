@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { Play, MonitorSmartphone, Sparkles } from "lucide-react";
 import { formatDuration } from "@/lib/formatters";
-import { formatDateYYYYMMDD, relativeTime } from "@/lib/user-analytics";
+import { formatDateYYYYMMDD, formatSessionExpiry, relativeTime } from "@/lib/user-analytics";
 
 export type UserDetail = {
   profile: { _id: string; username: string; role: string; active: boolean; createdAt: number; updatedAt: number; lastActiveAt?: number; activityCount?: number };
@@ -15,7 +15,7 @@ export type UserDetail = {
   continueWatching: Array<any>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   history: Array<any>;
-  sessions: Array<{ _id: string; tokenPrefix: string; createdAt: number; expiresAt: number; expired: boolean }>;
+  sessions: Array<{ _id: string; tokenPrefix: string; createdAt: number; expiresAt: number; expired: boolean; isCurrent?: boolean }>;
   spotlight: { picks: Array<{ assetId: string; pickedAt: number }>; state: Array<{ assetId: string; savedAt: number; tab?: string }> };
   movies: Record<string, { title?: string; posterUrl?: string | null }>;
   isSelf: boolean;
@@ -128,9 +128,16 @@ export function UserOverviewTab({ detail }: { detail: UserDetail }) {
             <div className="mt-2 space-y-1.5">
               {detail.sessions.slice(0, 4).map((s) => (
                 <div key={s._id} className="flex items-center justify-between gap-2 font-sans text-[11px]">
-                  <span className="terminal text-[#A8A8A8]">…{s.tokenPrefix}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="terminal text-[#A8A8A8]">…{s.tokenPrefix}</span>
+                    {s.isCurrent && (
+                      <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1 py-0.2 font-sans text-[9px] text-emerald-400">
+                        Current
+                      </span>
+                    )}
+                  </div>
                   <span className="tnum text-[#666666]">
-                    {s.expired ? "expired" : `expires ${relativeTime(s.expiresAt)}`}
+                    {formatSessionExpiry(s.expiresAt)}
                   </span>
                 </div>
               ))}

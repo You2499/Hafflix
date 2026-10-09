@@ -163,6 +163,9 @@ export type PlaybackSource = {
   releaseYear?: number | null;
   runtimeMin?: number | null;
   synopsis?: string | null;
+  creditsStartSeconds?: number | null;
+  hasPostCredits?: boolean;
+  postCreditStingers?: Array<{ start_seconds?: number; start?: number; end_seconds?: number | null; end?: number | null }>;
 };
 
 export type MediaFamily =

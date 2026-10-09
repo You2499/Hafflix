@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { PlaybackManager } from "@/core/playback/PlaybackManager";
 import {
   getPlaybackHandle,
@@ -34,6 +35,7 @@ import type { SubtitleTrackOption } from "./SubtitleMenu";
 import type { QualityLevel } from "./QualityMenu";
 import { SubtitleOverlay } from "./SubtitleOverlay";
 import { StatsForNerds } from "./StatsForNerds";
+import { PostPlaybackOutro } from "./PostPlaybackOutro";
 
 const SAVE_INTERVAL_SECONDS = 20;
 
@@ -79,8 +81,59 @@ export function PlayerShell({
     api.movies.getByAssetId,
     source?.assetId ? { assetId: source.assetId } : "skip",
   );
-  const creditsStart = movieDoc?.creditsStart ?? null;
-  const postCreditStingers = movieDoc?.postCreditStingers ?? null;
+  const creditsStart =
+    movieDoc?.creditsStart ??
+    source?.creditsStartSeconds ??
+    (source as { creditsStart?: number | null } | undefined)?.creditsStart ??
+    null;
+  const postCreditStingers =
+    movieDoc?.postCreditStingers ??
+    (source?.postCreditStingers as Array<{ start: number; end?: number }> | undefined) ??
+    null;
+
+  // Determine last stinger boundary
+  const validStingers = useMemo(() => {
+    return (postCreditStingers ?? [])
+      .filter((s) => typeof s.start === "number" && Number.isFinite(s.start) && s.start >= 0)
+      .sort((a, b) => a.start - b.start);
+  }, [postCreditStingers]);
+  const lastStinger = validStingers.length > 0 ? validStingers[validStingers.length - 1] : null;
+  const lastStingerEnd = lastStinger ? (lastStinger.end ?? (lastStinger.start + 30)) : null;
+
+  // Completion trigger boundary:
+  // 1. If movie has stingers, outro triggers after the last stinger ends.
+  // 2. If movie has no stingers, outro triggers as soon as credits start ("take the credit time").
+  // 3. Fallback: triggers on natural video end (onEnded).
+  const completionTriggerTime = useMemo(() => {
+    if (lastStingerEnd !== null) {
+      return lastStingerEnd;
+    }
+    if (typeof creditsStart === "number" && Number.isFinite(creditsStart) && creditsStart > 0) {
+      return creditsStart;
+    }
+    return null;
+  }, [lastStingerEnd, creditsStart]);
+
+  const [isCompleted, setIsCompleted] = useState(false);
+  const [isCompleting, setIsCompleting] = useState(false);
+  const isCompletingRef = useRef(false);
+  const completionTriggerTimeRef = useRef<number | null>(completionTriggerTime);
+  completionTriggerTimeRef.current = completionTriggerTime;
+  const triggerCompletionRef = useRef<() => void>(() => {});
+
+  // Reactive trigger: if the playhead is already at/past completionTriggerTime when metadata loads
+  useEffect(() => {
+    if (preview || isCompleted || isCompletingRef.current) return;
+    const video = videoRef.current;
+    if (!video) return;
+    if (
+      completionTriggerTime !== null &&
+      video.currentTime >= completionTriggerTime &&
+      video.currentTime > 0
+    ) {
+      triggerCompletionRef.current();
+    }
+  }, [completionTriggerTime, isCompleted, preview]);
 
   // Live element state — children receive a real element, never a stale null.
   // videoRef.current is null during first render, so mirror it into state.
@@ -380,6 +433,120 @@ export function PlayerShell({
     };
 
     const lastAdvanceRef: { current: number } = { current: -1 };
+    const triggerCompletion = () => {
+      if (isCompletingRef.current) return;
+      isCompletingRef.current = true;
+      setIsCompleting(true);
+
+      const doc = typeof document !== "undefined"
+        ? (document as Document & {
+            webkitFullscreenElement?: Element | null;
+            mozFullScreenElement?: Element | null;
+            msFullscreenElement?: Element | null;
+            webkitExitFullscreen?: () => Promise<void> | void;
+            mozCancelFullScreen?: () => Promise<void> | void;
+            msExitFullscreen?: () => Promise<void> | void;
+          })
+        : null;
+
+      const vid = video as HTMLVideoElement & {
+        webkitDisplayingFullscreen?: boolean;
+        webkitExitFullscreen?: () => void;
+      };
+
+      const inFullscreen = !!(
+        doc?.fullscreenElement ||
+        doc?.webkitFullscreenElement ||
+        doc?.mozFullScreenElement ||
+        doc?.msFullscreenElement ||
+        vid?.webkitDisplayingFullscreen
+      );
+
+      const finishTransition = () => {
+        try {
+          if (!video.paused) {
+            video.pause();
+            setIsPlaying(false);
+          }
+        } catch {
+          // ignore
+        }
+        setIsCompleted(true);
+        setIsCompleting(false);
+      };
+
+      if (inFullscreen && doc) {
+        let settled = false;
+
+        const onFullscreenSettled = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          // Give browser 120ms to stabilize layout after macOS space animation completes
+          window.setTimeout(() => {
+            finishTransition();
+          }, 120);
+        };
+
+        const handleFullscreenChange = () => {
+          const stillInFs = !!(
+            doc?.fullscreenElement ||
+            doc?.webkitFullscreenElement ||
+            doc?.mozFullScreenElement ||
+            doc?.msFullscreenElement ||
+            vid?.webkitDisplayingFullscreen
+          );
+          if (!stillInFs) {
+            onFullscreenSettled();
+          }
+        };
+
+        const cleanup = () => {
+          if (doc) {
+            doc.removeEventListener("fullscreenchange", handleFullscreenChange);
+            doc.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+            doc.removeEventListener("mozfullscreenchange", handleFullscreenChange);
+            doc.removeEventListener("MSFullscreenChange", handleFullscreenChange);
+          }
+          if (fsFallbackTimer) {
+            window.clearTimeout(fsFallbackTimer);
+          }
+        };
+
+        doc.addEventListener("fullscreenchange", handleFullscreenChange);
+        doc.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+        doc.addEventListener("mozfullscreenchange", handleFullscreenChange);
+        doc.addEventListener("MSFullscreenChange", handleFullscreenChange);
+
+        // Safety timeout fallback: if fullscreenchange does not fire within 700ms, proceed smoothly
+        const fsFallbackTimer = window.setTimeout(() => {
+          onFullscreenSettled();
+        }, 700);
+
+        try {
+          if (document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
+          } else if (doc?.webkitExitFullscreen) {
+            void doc.webkitExitFullscreen();
+          } else if (doc?.mozCancelFullScreen) {
+            void doc.mozCancelFullScreen();
+          } else if (doc?.msExitFullscreen) {
+            void doc.msExitFullscreen();
+          } else if (vid?.webkitExitFullscreen) {
+            vid.webkitExitFullscreen();
+          }
+        } catch {
+          // ignore — fallback timer will handle
+        }
+      } else {
+        // Not in fullscreen: smooth 250ms fade-out of video before mounting outro
+        window.setTimeout(() => {
+          finishTransition();
+        }, 250);
+      }
+    };
+    triggerCompletionRef.current = triggerCompletion;
+
     const onTimeUpdate = () => {
       persist();
       // Ground truth: time advancing means data is flowing — a stuck
@@ -392,6 +559,12 @@ export function PlayerShell({
         }
       } catch {
         // ignore — progress tracking is best-effort
+      }
+      if (!preview) {
+        const triggerTime = completionTriggerTimeRef.current;
+        if (triggerTime !== null && video.currentTime >= triggerTime) {
+          triggerCompletion();
+        }
       }
     };
     const onPlay = () => {
@@ -443,9 +616,21 @@ export function PlayerShell({
     const onSeekedGrace = () => {
       lastSeekAtRef.current = Date.now();
       persist(true);
+      const triggerTime = completionTriggerTimeRef.current;
+      if (
+        triggerTime !== null &&
+        video.currentTime < triggerTime &&
+        !video.ended
+      ) {
+        isCompletingRef.current = false;
+        setIsCompleted(false);
+      }
     };
     const onEnded = () => {
       setIsPlaying(false);
+      if (!preview) {
+        triggerCompletion();
+      }
       persist(true);
       telemetry("ended");
     };
@@ -1298,6 +1483,17 @@ export function PlayerShell({
       .catch(() => undefined);
   };
 
+  const handleReplay = useCallback(() => {
+    isCompletingRef.current = false;
+    setIsCompleting(false);
+    setIsCompleted(false);
+    if (videoEl) {
+      videoEl.currentTime = 0;
+      void videoEl.play().catch(() => undefined);
+      setIsPlaying(true);
+    }
+  }, [videoEl]);
+
   return (
     <main className="relative h-screen w-screen bg-black overflow-hidden select-none">
       {/*
@@ -1308,11 +1504,14 @@ export function PlayerShell({
       <div className="relative h-full w-full bg-black flex items-center justify-center">
         <video
           ref={attachVideoRef}
-          className="h-full w-full object-contain bg-black"
+          className={`h-full w-full object-contain bg-black transition-opacity duration-300 ease-out ${
+            isCompleting || isCompleted ? "opacity-0 pointer-events-none" : "opacity-100"
+          }`}
           playsInline
           preload="auto"
           crossOrigin="anonymous"
           onClick={(e) => {
+            if (isCompleting || isCompleted) return;
             const isTouch =
               ("pointerType" in e.nativeEvent && (e.nativeEvent as PointerEvent).pointerType === "touch") ||
               (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
@@ -1326,7 +1525,7 @@ export function PlayerShell({
           video={videoEl}
           activeUrl={activeSubtitleUrl}
           offsetMs={subtitleOffsetMs}
-          isOsdVisible={isOsdVisible}
+          isOsdVisible={!isCompleting && !isCompleted && isOsdVisible}
         />
 
         {/* Stats for Nerds Debug Overlay (toggle with . key) */}
@@ -1411,7 +1610,26 @@ export function PlayerShell({
           showStingerCapture={preview ? showStingerCapture : undefined}
           creditsStart={creditsStart}
           postCreditStingers={postCreditStingers}
+          suppressControls={isCompleting || isCompleted}
         />
+
+        {/* Post Playback Outro Screen */}
+        <AnimatePresence>
+          {isCompleted && !preview && (
+            <PostPlaybackOutro
+              movie={{
+                title: movieDoc?.title || source.title,
+                backdropUrl: movieDoc?.backdropUrl || source.backdropUrl,
+                posterUrl: movieDoc?.posterUrl || source.posterUrl,
+                titleTreatmentUrl: movieDoc?.titleTreatmentUrl || movieDoc?.titleTreatmentSourceUrl,
+                backdropTint: movieDoc?.backdropTint,
+                posterTint: movieDoc?.posterTint,
+                tintColor: movieDoc?.tintColor,
+              }}
+              onReplay={handleReplay}
+            />
+          )}
+        </AnimatePresence>
       </div>
     </main>
   );

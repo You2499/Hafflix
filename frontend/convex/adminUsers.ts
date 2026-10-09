@@ -247,6 +247,7 @@ export const detail = query({
         createdAt: s.createdAt,
         expiresAt: s.expiresAt,
         expired: s.expiresAt <= Date.now(),
+        isCurrent: s.token === args.authToken,
       }))
       .sort((a, b) => b.createdAt - a.createdAt);
 
@@ -511,3 +512,21 @@ export const revokeSession = mutation({
     return { revoked: true };
   },
 });
+
+/** Revoke all sessions for a user EXCEPT the caller's current session. */
+export const revokeOtherSessions = mutation({
+  args: { authToken: v.string(), userId: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdminForUserId(ctx, args.authToken);
+    const sessions = await ctx.db.query("sessions").collect();
+    const userSessions = sessions.filter((s) => s.userId === args.userId);
+    let revoked = 0;
+    for (const s of userSessions) {
+      if (s.token === args.authToken) continue;
+      await ctx.db.delete(s._id);
+      revoked += 1;
+    }
+    return { revoked };
+  },
+});
+

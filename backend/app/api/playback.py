@@ -301,4 +301,11 @@ def playback(asset_id: str, request: Request = None, response: Response = None) 
             release_year=asset.release_year,
             runtime_min=asset.runtime_min,
             synopsis=asset.synopsis,
+            credits_start_seconds=getattr(asset, "credits_start_seconds", None),
+            has_post_credits=bool(getattr(asset, "has_post_credits", False)),
+            post_credit_stingers=(
+                json.loads(asset.post_credit_stingers_json)
+                if getattr(asset, "post_credit_stingers_json", None)
+                else []
+            ),
         )

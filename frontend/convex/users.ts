@@ -37,7 +37,7 @@ async function mintSession(ctx: MutationCtx, userId: string) {
  * sessionStorage is tab-scoped, so closed tabs orphan their rows until
  * the 30d TTL — without a cap an active account accumulates dozens.
  */
-export const MAX_SESSIONS_PER_USER = 10;
+export const MAX_SESSIONS_PER_USER = 3;
 
 /**
  * Hygiene for one profile: drop its expired rows, then keep only the N

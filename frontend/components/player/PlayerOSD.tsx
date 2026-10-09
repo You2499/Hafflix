@@ -60,6 +60,8 @@ interface PlayerOSDProps {
   /** Minimal transport (admin preview): no title cluster, keyboard help
       or quality menu — play, seek, volume, timecode, capture only. */
   minimalTransport?: boolean;
+  /** Suppress all HUD overlays, gradients, and transport controls (used during completion transition). */
+  suppressControls?: boolean;
 }
 
 function formatTime(seconds: number): string {
@@ -103,6 +105,7 @@ export function PlayerOSD({
   minimalTransport,
   creditsStart,
   postCreditStingers,
+  suppressControls = false,
 }: PlayerOSDProps) {
   const [isVisible, setIsVisible] = useState(true);
   // Only one popup menu at a time — opening one closes the other.
@@ -116,9 +119,18 @@ export function PlayerOSD({
   const [bufferedRanges, setBufferedRanges] = useState<{ start: number; end: number }[]>([]);
   const hideTimerRef = useRef<number | null>(null);
 
+  const controlsVisible = !suppressControls && (isVisible || !isPlaying);
+
   useEffect(() => {
-    onVisibilityChange?.(isVisible);
-  }, [isVisible, onVisibilityChange]);
+    if (suppressControls) {
+      setOpenMenu(null);
+      setShowKeyboardHelp(false);
+    }
+  }, [suppressControls]);
+
+  useEffect(() => {
+    onVisibilityChange?.(controlsVisible);
+  }, [controlsVisible, onVisibilityChange]);
 
   const lastPointerMoveRef = useRef<number>(0);
   // Pointer path stays throttled (100ms gate): mousemove storms must not
@@ -599,13 +611,14 @@ export function PlayerOSD({
   return (
     <div
       className={`absolute inset-0 z-30 flex flex-col justify-between select-none ${
-        isVisible || !isPlaying ? "cursor-default" : "cursor-none"
+        controlsVisible ? "cursor-default" : "cursor-none"
       }`}
-      onPointerMove={resetHideTimer}
+      onPointerMove={suppressControls ? undefined : resetHideTimer}
     >
       <div
         className="absolute inset-0 z-0"
         onClick={(e) => {
+          if (suppressControls) return;
           const isTouch =
             ("pointerType" in e.nativeEvent && (e.nativeEvent as PointerEvent).pointerType === "touch") ||
             (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
@@ -622,7 +635,7 @@ export function PlayerOSD({
       <div
         aria-hidden="true"
         className={`pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/85 via-black/40 to-transparent transition-opacity duration-150 ease-out ${
-          isVisible || !isPlaying ? "opacity-100" : "opacity-0"
+          controlsVisible ? "opacity-100" : "opacity-0"
         }`}
       />
 
@@ -630,14 +643,14 @@ export function PlayerOSD({
       <div
         aria-hidden="true"
         className={`pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/95 via-black/60 to-transparent transition-opacity duration-150 ease-out ${
-          isVisible || !isPlaying ? "opacity-100" : "opacity-0"
+          controlsVisible ? "opacity-100" : "opacity-0"
         }`}
       />
 
       {/* Top Bar (Back Button — hidden in inline preview embeds) */}
       <div
         className={`relative z-10 flex items-center justify-between px-6 pt-5 transition-opacity duration-150 ease-out ${
-          isVisible || !isPlaying ? "opacity-100" : "opacity-0 pointer-events-none"
+          controlsVisible ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
         {!hideBack &&
@@ -666,7 +679,7 @@ export function PlayerOSD({
         type="button"
         onClick={onTogglePlay}
         className={`absolute left-1/2 top-1/2 z-10 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/80 border border-white/20 text-white shadow-2xl transition-all duration-150 ease-out hover:bg-black/95 hover:scale-105 active:scale-95 ${
-          isPlaying && !isVisible ? "opacity-0 pointer-events-none" : "opacity-100"
+          controlsVisible ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
         aria-label={isPlaying ? "Pause" : "Play"}
       >
@@ -690,13 +703,14 @@ export function PlayerOSD({
         currentTime={currentTime}
         creditsStart={creditsStart}
         postCreditStingers={postCreditStingers}
-        isControlsVisible={isVisible || !isPlaying}
+        isControlsVisible={controlsVisible}
+        onJump={handleSeek}
       />
 
       {/* Bottom Transport Controls */}
       <div
         className={`relative z-10 px-6 pb-6 transition-opacity duration-150 ease-out ${
-          isVisible || !isPlaying ? "opacity-100" : "opacity-0 pointer-events-none"
+          controlsVisible ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
         <SeekTimeline
@@ -704,6 +718,7 @@ export function PlayerOSD({
           duration={duration}
           buffered={bufferedRanges}
           thumbnailVttUrl={thumbnailVttUrl}
+          video={video}
           onSeek={handleSeek}
           onSeekExact={handleSeekExact}
           sceneTimes={timelineMarkers?.map((m) => m.time)}

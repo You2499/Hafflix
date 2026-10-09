@@ -1,0 +1,254 @@
+"use client";
+
+import React, { useCallback, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, RotateCcw } from "lucide-react";
+import { motion } from "framer-motion";
+import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
+import { optimizedTreatment } from "@/lib/treatment";
+
+export interface PostPlaybackOutroProps {
+  movie: {
+    title: string;
+    backdropUrl?: string | null;
+    posterUrl?: string | null;
+    titleTreatmentUrl?: string | null;
+    backdropTint?: string | null;
+    posterTint?: string | null;
+    tintColor?: string | null;
+  };
+  onReplay?: () => void;
+}
+
+function colorWithAlpha(color: string, alpha: number): string {
+  if (!color) return `rgba(230, 0, 35, ${alpha})`;
+  const trimmed = color.trim();
+  if (trimmed.startsWith("#")) {
+    let hex = trimmed.slice(1);
+    if (hex.length === 3) {
+      hex = hex.split("").map((c) => c + c).join("");
+    }
+    if (hex.length >= 6) {
+      const r = parseInt(hex.substring(0, 2), 16);
+      const g = parseInt(hex.substring(2, 4), 16);
+      const b = parseInt(hex.substring(4, 6), 16);
+      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+      }
+    }
+  }
+  if (trimmed.startsWith("rgb")) {
+    const parts = trimmed.match(/\d+/g);
+    if (parts && parts.length >= 3) {
+      return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${alpha})`;
+    }
+  }
+  return trimmed;
+}
+
+export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
+  const router = useRouter();
+  const [treatmentFailed, setTreatmentFailed] = useState(false);
+
+  const hasBackdrop = Boolean(movie.backdropUrl);
+  const coverUrl = movie.backdropUrl || movie.posterUrl || null;
+  const clientTint = useAdaptiveTint(coverUrl);
+  const effectiveTint =
+    movie.backdropTint || movie.posterTint || movie.tintColor || clientTint || "#E60023";
+
+  const treatmentUrl = movie.titleTreatmentUrl;
+
+  const handleBackToHome = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      if (typeof document !== "undefined" && document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      router.push("/");
+    },
+    [router],
+  );
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+      className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-[#0A0A0A] select-none [isolation:isolate]"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Completed: ${movie.title}`}
+    >
+      {/* Layer 0: Spotlight Cover Background */}
+      {coverUrl && (
+        hasBackdrop ? (
+          <motion.div
+            initial={{ scale: 1.06, opacity: 0 }}
+            animate={{ scale: 1, opacity: 0.75 }}
+            transition={{ duration: 1.3, ease: [0.16, 1, 0.3, 1] }}
+            className="absolute inset-0 z-0 pointer-events-none"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={coverUrl}
+              alt=""
+              aria-hidden="true"
+              className="h-full w-full object-cover object-center"
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            initial={{ scale: 1.15, opacity: 0 }}
+            animate={{ scale: 1.08, opacity: 0.35 }}
+            transition={{ duration: 1.4, ease: [0.16, 1, 0.3, 1] }}
+            className="absolute inset-0 z-0 pointer-events-none overflow-hidden"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={coverUrl}
+              alt=""
+              aria-hidden="true"
+              className="h-full w-full object-cover object-center blur-2xl saturate-150"
+            />
+          </motion.div>
+        )
+      )}
+
+      {/* Layer 1: Ambient Backdrop Scrims */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-b from-black/85 via-black/50 to-[#0A0A0A]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 bg-[#0A0A0A]/40 backdrop-blur-[2px]"
+      />
+
+      {/* Layer 2A: Dramatic Rising Curtain Wash derived from Spotlight Tint */}
+      <motion.div
+        initial={{ y: "100%", opacity: 0 }}
+        animate={{ y: "0%", opacity: 0.85 }}
+        transition={{ duration: 1.15, ease: [0.16, 1, 0.3, 1] }}
+        style={{
+          background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.9)} 0%, ${colorWithAlpha(effectiveTint, 0.55)} 35%, ${colorWithAlpha(effectiveTint, 0.15)} 70%, transparent 100%)`,
+        }}
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[85%] z-20 mix-blend-screen"
+        aria-hidden="true"
+      />
+
+      {/* Layer 2B: Atmospheric Radial Surge derived from Tint */}
+      <motion.div
+        initial={{ scaleY: 0.4, opacity: 0, y: "40%" }}
+        animate={{ scaleY: 1, opacity: 0.6, y: "0%" }}
+        transition={{ duration: 1.4, ease: [0.16, 1, 0.3, 1], delay: 0.08 }}
+        style={{
+          background: `radial-gradient(ellipse 110% 80% at 50% 90%, ${colorWithAlpha(effectiveTint, 0.85)} 0%, ${colorWithAlpha(effectiveTint, 0.3)} 50%, transparent 80%)`,
+        }}
+        className="pointer-events-none absolute inset-0 z-20 mix-blend-screen"
+        aria-hidden="true"
+      />
+
+      {/* Layer 2C: Ambient Horizon Glow Drift */}
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 0.35 }}
+        transition={{ duration: 1.6, delay: 0.2, ease: "easeOut" }}
+        style={{
+          background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.6)} 0%, transparent 50%)`,
+        }}
+        className="pointer-events-none absolute inset-0 z-20 mix-blend-screen"
+        aria-hidden="true"
+      />
+
+      {/* Layer 3: Top Navigation Bar with Hafflix Logo (Matches homepage coordinates exactly) */}
+      <header
+        className="relative top-0 z-40 w-full pt-4"
+        style={{ isolation: "isolate" }}
+      >
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          className="flex h-16 w-full items-center justify-between gap-3 px-5 sm:gap-4 sm:px-8 md:px-10 lg:px-12 xl:px-14"
+        >
+          <Link
+            href="/"
+            onClick={handleBackToHome}
+            aria-label="Hafflix home"
+            className="rounded-md transition-opacity hover:opacity-85 shrink-0 outline-none"
+          >
+            <Image
+              src="/hafflix-logo.png"
+              unoptimized
+              alt="Hafflix"
+              width={640}
+              height={181}
+              priority
+              decoding="async"
+              className="h-6 w-auto"
+            />
+          </Link>
+        </motion.div>
+      </header>
+
+      {/* Layer 4: Center Title Treatment (Swipe-Up & Fade Reveal) */}
+      <motion.main
+        initial={{ opacity: 0, y: 35, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.85, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-30 flex flex-1 flex-col items-center justify-center px-6 py-8"
+      >
+        <div className="flex max-w-4xl items-center justify-center drop-shadow-[0_20px_50px_rgba(0,0,0,0.95)]">
+          {treatmentUrl && !treatmentFailed ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={optimizedTreatment(treatmentUrl, 640) || treatmentUrl}
+              alt={movie.title}
+              onError={() => setTreatmentFailed(true)}
+              className="max-h-[160px] sm:max-h-[220px] md:max-h-[280px] lg:max-h-[340px] w-auto max-w-[85vw] sm:max-w-[75vw] md:max-w-[65vw] object-contain drop-shadow-[0_12px_36px_rgba(0,0,0,0.85)]"
+            />
+          ) : (
+            <h1 className="max-w-3xl text-center font-display text-4xl font-bold tracking-tight text-white drop-shadow-[0_12px_36px_rgba(0,0,0,0.95)] sm:text-6xl md:text-7xl">
+              {movie.title}
+            </h1>
+          )}
+        </div>
+      </motion.main>
+
+      {/* Layer 5: Bottom Navigation Action Cluster */}
+      <motion.footer
+        initial={{ opacity: 0, y: 25 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.8, delay: 0.45, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-30 flex flex-col items-center justify-center px-6 pb-12 sm:pb-16"
+      >
+        <div className="flex flex-wrap items-center justify-center gap-3.5">
+          {/* Primary CTA: Back to Home with ArrowLeft icon */}
+          <Link
+            href="/"
+            onClick={handleBackToHome}
+            className="inline-flex h-11 sm:h-12 items-center justify-center gap-2 rounded-[8px] bg-white px-7 sm:px-8 font-display text-xs sm:text-sm font-semibold text-black shadow-2xl transition-all duration-200 hover:bg-[#E8E8E8] hover:scale-105 active:scale-95"
+          >
+            <ArrowLeft className="h-4 w-4 stroke-[2.5]" />
+            <span>Home</span>
+          </Link>
+
+          {/* Secondary Action: Watch Again with Rewatch RotateCcw icon */}
+          {onReplay && (
+            <button
+              type="button"
+              onClick={onReplay}
+              className="inline-flex h-11 sm:h-12 items-center justify-center gap-2 rounded-[8px] border border-[#383838] bg-[#1C1C1C]/90 backdrop-blur-md px-5 sm:px-6 font-display text-xs sm:text-sm font-semibold text-white transition-all duration-200 hover:bg-[#2A2A2A] hover:border-white/30 hover:scale-105 active:scale-95"
+            >
+              <RotateCcw className="h-4 w-4 stroke-[2.2]" />
+              <span>Watch Again</span>
+            </button>
+          )}
+        </div>
+      </motion.footer>
+    </motion.div>
+  );
+}

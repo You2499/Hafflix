@@ -7,7 +7,7 @@ import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { CustomTextInput } from "@/components/primitives/CustomTextInput";
 import { friendlyAuthError } from "@/components/auth";
-import { relativeTime } from "@/lib/user-analytics";
+import { formatSessionExpiry, relativeTime } from "@/lib/user-analytics";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { UserDetail } from "./UserOverviewTab";
 
@@ -28,6 +28,7 @@ export function UserManageTab({
   const updateMut = useMutation(api.adminUsers.updateUser);
   const clearSpotMut = useMutation(api.adminUsers.clearSpotlight);
   const revokeMut = useMutation(api.adminUsers.revokeSession);
+  const revokeOtherMut = useMutation(api.adminUsers.revokeOtherSessions);
   const cleanupMut = useMutation(api.adminUsers.cleanupSessions);
 
   const [username, setUsername] = useState(detail.profile.username);
@@ -208,55 +209,88 @@ export function UserManageTab({
             Sessions ({detail.sessions.length})
           </p>
           {detail.sessions.length > 1 && (
-            <button
-              type="button"
-              disabled={busy === "cleanup"}
-              onClick={() => {
-                if (!token) return;
-                setBusy("cleanup");
-                cleanupMut({ authToken: token, userId })
-                  .then((r) => onActionDone(`Cleaned sessions: ${r.expired} expired, ${r.capped} excess removed.`))
-                  .catch((e) => onActionDone(`Cleanup failed: ${e instanceof Error ? e.message : String(e)}`))
-                  .finally(() => setBusy(null));
-              }}
-              className="rounded-[6px] border border-[#333333] px-2.5 py-1 font-sans text-[11px] text-[#888888] hover:text-white disabled:opacity-40"
-            >
-              {busy === "cleanup" ? "Cleaning…" : "Clean up expired"}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busy === "revokeOther"}
+                onClick={() => {
+                  if (!token) return;
+                  setBusy("revokeOther");
+                  revokeOtherMut({ authToken: token, userId })
+                    .then((r) => onActionDone(`Revoked ${r.revoked} other active session${r.revoked === 1 ? "" : "s"}.`))
+                    .catch((e) => onActionDone(`Revoke failed: ${e instanceof Error ? e.message : String(e)}`))
+                    .finally(() => setBusy(null));
+                }}
+                className="rounded-[6px] border border-red-500/30 bg-red-500/10 px-2.5 py-1 font-sans text-[11px] text-red-300 hover:bg-red-500/20 hover:text-red-200 disabled:opacity-40 transition-colors"
+              >
+                {busy === "revokeOther" ? "Revoking…" : detail.isSelf ? "Sign out other devices" : "Revoke other sessions"}
+              </button>
+              <button
+                type="button"
+                disabled={busy === "cleanup"}
+                onClick={() => {
+                  if (!token) return;
+                  setBusy("cleanup");
+                  cleanupMut({ authToken: token, userId })
+                    .then((r) => onActionDone(`Cleaned sessions: ${r.expired} expired, ${r.capped} excess removed.`))
+                    .catch((e) => onActionDone(`Cleanup failed: ${e instanceof Error ? e.message : String(e)}`))
+                    .finally(() => setBusy(null));
+                }}
+                className="rounded-[6px] border border-[#333333] px-2.5 py-1 font-sans text-[11px] text-[#888888] hover:text-white disabled:opacity-40 transition-colors"
+              >
+                {busy === "cleanup" ? "Cleaning…" : "Clean up excess"}
+              </button>
+            </div>
           )}
         </div>
         {detail.sessions.length === 0 ? (
           <p className="mt-2 font-sans text-xs text-[#666666]">No tokens. User is signed out everywhere.</p>
         ) : (
           <div className="mt-2 space-y-2">
-            {detail.sessions.map((s) => (
-              <div key={s._id} className="flex items-center justify-between gap-3 rounded-[8px] border border-[#1E1E1E] bg-[#141414] px-3 py-2">
-                <div className="min-w-0">
-                  <p className="terminal font-sans text-xs text-white">…{s.tokenPrefix}</p>
-                  <p className="tnum font-sans text-[10px] text-[#666666]">
-                    created {relativeTime(s.createdAt)} · {s.expired ? "expired" : `expires ${relativeTime(s.expiresAt)}`}
-                  </p>
+            {detail.sessions.map((s) => {
+              const isCurrent = Boolean(s.isCurrent || (token && s.tokenPrefix === token.slice(0, 8)));
+              return (
+                <div key={s._id} className="flex items-center justify-between gap-3 rounded-[8px] border border-[#1E1E1E] bg-[#141414] px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="terminal font-sans text-xs text-white">…{s.tokenPrefix}</p>
+                      {isCurrent && (
+                        <span className="rounded-[4px] bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 font-sans text-[9px] font-medium text-emerald-400">
+                          Current Session
+                        </span>
+                      )}
+                    </div>
+                    <p className="tnum font-sans text-[10px] text-[#666666]">
+                      created {relativeTime(s.createdAt)} · {formatSessionExpiry(s.expiresAt)}
+                    </p>
+                  </div>
+                  {!s.expired && (
+                    isCurrent ? (
+                      <span className="font-sans text-[10px] uppercase tracking-wider text-[#555555] px-2">
+                        Active
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy === s._id}
+                        onClick={() => {
+                          if (!token) return;
+                          setBusy(s._id);
+                          revokeMut({ authToken: token, sessionId: s._id as unknown as Id<"sessions"> })
+                            .then(() => onActionDone("Session revoked. Device will sign out."))
+                            .catch((e) => onActionDone(`Revoke failed: ${e instanceof Error ? e.message : String(e)}`))
+                            .finally(() => setBusy(null));
+                        }}
+                        className="flex h-7 items-center gap-1 rounded-[6px] border border-[#333333] px-2.5 font-sans text-[11px] text-[#888888] hover:border-red-500/40 hover:text-red-400 disabled:opacity-40 transition-colors"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        <span>Revoke</span>
+                      </button>
+                    )
+                  )}
                 </div>
-                {!s.expired && (
-                  <button
-                    type="button"
-                    disabled={busy === s._id}
-                    onClick={() => {
-                      if (!token) return;
-                      setBusy(s._id);
-                      revokeMut({ authToken: token, sessionId: s._id as unknown as Id<"sessions"> })
-                        .then(() => onActionDone("Session revoked. Device will sign out."))
-                        .catch((e) => onActionDone(`Revoke failed: ${e instanceof Error ? e.message : String(e)}`))
-                        .finally(() => setBusy(null));
-                    }}
-                    className="flex h-7 items-center gap-1 rounded-[6px] border border-[#333333] px-2.5 font-sans text-[11px] text-[#888888] hover:border-red-500/40 hover:text-red-400 disabled:opacity-40"
-                  >
-                    <LogOut className="h-3 w-3" />
-                    <span>Revoke</span>
-                  </button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

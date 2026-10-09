@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   filterUsers,
+  formatSessionExpiry,
   isDormant,
   relativeTime,
   sortUsers,
@@ -26,6 +27,25 @@ describe("relativeTime", () => {
     expect(relativeTime(NOW - 5 * 60000, NOW)).toBe("5m ago");
     expect(relativeTime(NOW - 3 * 3600000, NOW)).toBe("3h ago");
     expect(relativeTime(NOW - 2 * 86400000, NOW)).toBe("2d ago");
+  });
+  it("formats future timestamps without outputting misleading Just now", () => {
+    expect(relativeTime(NOW + 5 * 60000, NOW)).toBe("in 5m");
+    expect(relativeTime(NOW + 3 * 3600000, NOW)).toBe("in 3h");
+    expect(relativeTime(NOW + 28 * 86400000, NOW)).toBe("in 4w");
+  });
+});
+
+describe("formatSessionExpiry", () => {
+  it("formats future session expiration cleanly", () => {
+    expect(formatSessionExpiry(NOW + 30 * 86400000, NOW)).toBe("expires in 1mo");
+    expect(formatSessionExpiry(NOW + 15 * 86400000, NOW)).toBe("expires in 15d");
+    expect(formatSessionExpiry(NOW + 2 * 3600000, NOW)).toBe("expires in 2h");
+    expect(formatSessionExpiry(NOW + 20 * 60000, NOW)).toBe("expires in 20m");
+  });
+  it("formats past session expiration cleanly", () => {
+    expect(formatSessionExpiry(NOW - 10 * 60000, NOW)).toBe("expired 10m ago");
+    expect(formatSessionExpiry(NOW, NOW)).toBe("expired just now");
+    expect(formatSessionExpiry(null, NOW)).toBe("expired");
   });
 });
 

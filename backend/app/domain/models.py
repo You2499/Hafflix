@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -162,4 +164,7 @@ class PlaybackSource(ApiModel):
     release_year: int | None = None
     runtime_min: int | None = None
     synopsis: str | None = None
+    credits_start_seconds: float | None = None
+    has_post_credits: bool = False
+    post_credit_stingers: list[dict[str, Any]] = Field(default_factory=list)
 

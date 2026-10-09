@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Sparkles, Film } from "lucide-react";
+import { ArrowRight } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
 
 export interface StingerSpan {
   start: number;
@@ -12,7 +13,7 @@ export interface StingerCountdownInfo {
   number: number;
   totalStingers: number;
   remainingSeconds: number;
-  progress: number; // 1.0 (at window start) -> 0.0 (when stinger hits)
+  progress: number;
   stinger: StingerSpan;
 }
 
@@ -62,22 +63,103 @@ export function getActiveStingerCountdown(
   return null;
 }
 
-function formatCountdownTime(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
+/**
+ * Formats verbage matching Hafflix specs:
+ * 1st stinger: "There is a post credit scene in xs or xmin : xxs"
+ * Subsequent: "There is another post credit scene in xs or xmin : xxs"
+ */
+export function formatStingerCountdownText(
+  remainingSeconds: number,
+  stingerNumber: number = 1,
+): string {
+  const prefix =
+    stingerNumber > 1
+      ? "There is another post credit scene in "
+      : "There is a post credit scene in ";
+
+  const s = Math.max(0, Math.floor(remainingSeconds));
   const m = Math.floor(s / 60);
   const sec = s % 60;
-  if (m > 0) {
-    return `${m}:${String(sec).padStart(2, "0")}`;
-  }
-  return `${sec}s`;
+
+  const timeStr =
+    m > 0
+      ? `${m}min : ${String(sec).padStart(2, "0")}s`
+      : `${sec}s`;
+
+  return `${prefix}${timeStr}`;
 }
 
-interface PostCreditStingerPillProps {
+interface AnimatedDigitProps {
+  char: string;
+  order?: number;
+}
+
+function AnimatedDigit({ char, order = 0 }: AnimatedDigitProps) {
+  return (
+    <span
+      style={{ perspective: 300 }}
+      className="relative inline-flex h-[1.3em] min-w-[0.62em] items-center justify-center overflow-hidden align-middle"
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span
+          key={char}
+          initial={{ y: "100%", opacity: 0, rotateX: -35 }}
+          animate={{ y: "0%", opacity: 1, rotateX: 0 }}
+          exit={{ y: "-100%", opacity: 0, rotateX: 35 }}
+          transition={{
+            duration: 0.28,
+            delay: order * 0.04,
+            ease: [0.22, 1, 0.36, 1],
+          }}
+          className="inline-block font-mono font-semibold text-white tnum"
+        >
+          {char}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+}
+
+export function AnimatedCountdown({ remainingSeconds }: { remainingSeconds: number }) {
+  const s = Math.max(0, Math.floor(remainingSeconds));
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+
+  const minStr = m > 0 ? String(m) : null;
+  const secStr = m > 0 ? String(sec).padStart(2, "0") : String(sec);
+
+  const totalDigits = (minStr ? minStr.length : 0) + secStr.length;
+
+  return (
+    <span className="inline-flex items-center font-sans tracking-normal tnum">
+      {minStr !== null && (
+        <>
+          {minStr.split("").map((digit, i) => {
+            const order = totalDigits - 1 - i;
+            return <AnimatedDigit key={`min-${i}`} char={digit} order={order} />;
+          })}
+          <span className="px-0.5 text-white/90">min : </span>
+        </>
+      )}
+
+      {secStr.split("").map((digit, i) => {
+        const digitIndex = (minStr ? minStr.length : 0) + i;
+        const order = totalDigits - 1 - digitIndex;
+        return <AnimatedDigit key={`sec-${i}`} char={digit} order={order} />;
+      })}
+      <span className="text-white/90">s</span>
+    </span>
+  );
+}
+
+export interface PostCreditStingerPillProps {
   currentTime: number;
   creditsStart?: number | null;
   postCreditStingers?: StingerSpan[] | null;
   /** Whether player controls (seek bar, fullscreen) are currently visible */
   isControlsVisible?: boolean;
+  /** Optional click handler to seek directly to the stinger scene */
+  onJump?: (targetSeconds: number) => void;
 }
 
 export function PostCreditStingerPill({
@@ -85,6 +167,7 @@ export function PostCreditStingerPill({
   creditsStart,
   postCreditStingers,
   isControlsVisible = true,
+  onJump,
 }: PostCreditStingerPillProps) {
   const countdown = useMemo(
     () => getActiveStingerCountdown(currentTime, creditsStart, postCreditStingers),
@@ -93,8 +176,13 @@ export function PostCreditStingerPill({
 
   if (!countdown) return null;
 
-  const { number, remainingSeconds, progress } = countdown;
+  const { number, remainingSeconds, progress, stinger } = countdown;
   const widthPercent = Math.max(0, Math.min(100, progress * 100));
+  const prefix =
+    number > 1
+      ? "There is another post credit scene in "
+      : "There is a post credit scene in ";
+  const fullAriaLabel = formatStingerCountdownText(remainingSeconds, number);
 
   return (
     <div
@@ -104,37 +192,37 @@ export function PostCreditStingerPill({
         isControlsVisible ? "bottom-[108px]" : "bottom-7"
       }`}
     >
-      <div className="relative flex select-none items-center overflow-hidden rounded-full border border-white/20 bg-[#121212]/92 px-4 py-2.5 shadow-[0_8px_32px_rgba(0,0,0,0.7)] backdrop-blur-md">
-        {/* Draining background fill (Netflix style next/stinger indicator) */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onJump?.(stinger.start);
+        }}
+        aria-label={`${fullAriaLabel}. Jump to post credit scene.`}
+        className="pointer-events-auto group relative inline-flex h-11 select-none items-center overflow-hidden rounded-[8px] border border-[#333333] bg-[#141414]/95 pl-4 pr-2 font-sans text-xs font-semibold text-white shadow-[0_8px_32px_rgba(0,0,0,0.75)] backdrop-blur-md transition-colors duration-150 ease-out hover:border-white/30 hover:bg-[#1A1A1A] cursor-pointer sm:text-[13px]"
+      >
+        {/* Draining progress bar fill (reducing as countdown elapses) */}
         <div
           aria-hidden="true"
-          className="absolute inset-y-0 left-0 bg-white/15 transition-all duration-200 ease-linear"
+          className="pointer-events-none absolute inset-y-0 left-0 bg-white/20 transition-all duration-200 ease-linear"
           style={{ width: `${widthPercent}%` }}
         />
 
-        {/* Bottom accent progress track */}
-        <div aria-hidden="true" className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-black/40">
-          <div
-            className="h-full bg-[#E50914] shadow-[0_0_8px_rgba(229,9,20,0.8)] transition-all duration-200 ease-linear"
-            style={{ width: `${widthPercent}%` }}
-          />
-        </div>
+        {/* Vertically centered content: prefix text + animated digits + arrow badge */}
+        <div className="relative z-10 flex items-center gap-1.5 leading-none">
+          <span className="text-white/95">{prefix}</span>
 
-        {/* Pill Content */}
-        <div className="relative z-10 flex items-center gap-2.5">
-          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#E50914]/20 text-[#E50914]">
-            <Sparkles className="h-3 w-3 fill-[#E50914]" />
-          </div>
+          <AnimatedCountdown remainingSeconds={remainingSeconds} />
 
-          <span className="font-sans text-[11px] font-bold uppercase tracking-wider text-white drop-shadow-sm sm:text-xs">
-            THERE IS A POST CREDIT CUT SCENE {number}
-          </span>
-
-          <span className="tnum font-mono text-[11px] font-semibold text-white/75 drop-shadow-sm">
-            {formatCountdownTime(remainingSeconds)}
+          {/* Visual affordance badge with -> arrow (unclickable, whole pill is the button) */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none ml-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-[#E60023] text-white shadow-sm transition-all duration-150 group-hover:bg-[#CC001F] group-hover:scale-105"
+          >
+            <ArrowRight className="h-4 w-4 stroke-[2.5]" />
           </span>
         </div>
-      </div>
+      </button>
     </div>
   );
 }

@@ -20,7 +20,26 @@ export type UserSortKey =
 export function relativeTime(ts: number | undefined | null, now = Date.now()): string {
   if (ts == null || !Number.isFinite(ts) || ts <= 0) return "Never";
   const diff = now - ts;
-  if (diff < 0) return "Just now";
+  if (diff < 0) {
+    const futureMs = -diff;
+    const min = Math.floor(futureMs / 60000);
+    if (min < 1) return "in <1m";
+    if (min < 60) return `in ${min}m`;
+    const h = Math.floor(min / 60);
+    if (h < 24) return `in ${h}h`;
+    const d = Math.floor(h / 24);
+    if (d < 7) return `in ${d}d`;
+    if (d < 30) {
+      const w = Math.floor(d / 7);
+      return w <= 1 ? "in 1w" : `in ${w}w`;
+    }
+    if (d < 365) {
+      const mo = Math.floor(d / 30);
+      return mo <= 1 ? "in 1mo" : `in ${mo}mo`;
+    }
+    const y = Math.floor(d / 365);
+    return y <= 1 ? "in 1y" : `in ${y}y`;
+  }
   const min = Math.floor(diff / 60000);
   if (min < 1) return "Just now";
   if (min < 60) return `${min}m ago`;
@@ -38,6 +57,26 @@ export function relativeTime(ts: number | undefined | null, now = Date.now()): s
   }
   const y = Math.floor(d / 365);
   return y <= 1 ? "1y ago" : `${y}y ago`;
+}
+
+export function formatSessionExpiry(expiresAt: number | undefined | null, now = Date.now()): string {
+  if (expiresAt == null || !Number.isFinite(expiresAt) || expiresAt <= 0) return "expired";
+  if (expiresAt <= now) {
+    const elapsed = now - expiresAt;
+    const min = Math.floor(elapsed / 60000);
+    if (min < 1) return "expired just now";
+    return `expired ${relativeTime(expiresAt, now)}`;
+  }
+  const remaining = expiresAt - now;
+  const min = Math.floor(remaining / 60000);
+  if (min < 1) return "expires in <1m";
+  if (min < 60) return `expires in ${min}m`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `expires in ${h}h`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `expires in ${d}d`;
+  const mo = Math.floor(d / 30);
+  return `expires in ${mo}mo`;
 }
 
 export function formatDateYYYYMMDD(ts: number | undefined | null): string {

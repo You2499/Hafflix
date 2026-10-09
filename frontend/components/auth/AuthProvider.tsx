@@ -104,32 +104,26 @@ const SESSION_KEY = "hafflix:session";
 function readStoredSession(): AuthSession | null {
   if (typeof window === "undefined") return null;
   try {
-    const stored = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+    const stored = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
     if (!stored) return null;
     const parsed = JSON.parse(stored) as Partial<AuthSession>;
     // Legacy snapshots (role-based, no token) are unverifiable — drop them
     // and force a fresh password login that mints a real token.
     if (!parsed.token || !parsed.userId || !parsed.username) return null;
-    try {
-      sessionStorage.setItem(
-        SESSION_KEY,
-        JSON.stringify({
-          token: parsed.token,
-          userId: parsed.userId,
-          username: parsed.username,
-          loginAt: typeof parsed.loginAt === "number" ? parsed.loginAt : Date.now(),
-        } satisfies AuthSession),
-      );
-      localStorage.removeItem(SESSION_KEY);
-    } catch {
-      // Ignore
-    }
-    return {
+    const cleanSession: AuthSession = {
       token: parsed.token,
       userId: parsed.userId,
       username: parsed.username,
       loginAt: typeof parsed.loginAt === "number" ? parsed.loginAt : Date.now(),
     };
+    try {
+      const serial = JSON.stringify(cleanSession);
+      localStorage.setItem(SESSION_KEY, serial);
+      sessionStorage.setItem(SESSION_KEY, serial);
+    } catch {
+      // Ignore
+    }
+    return cleanSession;
   } catch {
     return null;
   }
@@ -218,7 +212,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // row per sign-in. Fire-and-forget: the new session is already minted.
     try {
       const stored =
-        sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+        localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
       const prevToken = stored
         ? ((JSON.parse(stored) as Partial<AuthSession>).token ?? undefined)
         : undefined;
@@ -236,8 +230,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     setSession(newSession);
     try {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
-      localStorage.removeItem(SESSION_KEY);
+      const serial = JSON.stringify(newSession);
+      localStorage.setItem(SESSION_KEY, serial);
+      sessionStorage.setItem(SESSION_KEY, serial);
     } catch {
       // Ignore
     }
@@ -259,8 +254,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     });
     try {
-      sessionStorage.removeItem(SESSION_KEY);
       localStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(SESSION_KEY);
     } catch {
       // Ignore
     }
@@ -281,7 +276,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ...(patch.username ? { username: patch.username } : {}),
       };
       try {
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+        const serial = JSON.stringify(next);
+        localStorage.setItem(SESSION_KEY, serial);
+        sessionStorage.setItem(SESSION_KEY, serial);
       } catch {
         // Ignore
       }

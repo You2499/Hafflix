@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { getActiveStingerCountdown } from "../PostCreditStingerPill";
+import {
+  getActiveStingerCountdown,
+  formatStingerCountdownText,
+} from "../PostCreditStingerPill";
 
 describe("getActiveStingerCountdown", () => {
   it("returns null before credits start", () => {
@@ -78,5 +81,43 @@ describe("getActiveStingerCountdown", () => {
 
     // 5. After Scene 2: hidden
     expect(getActiveStingerCountdown(8400, creditsStart, stingers)).toBeNull();
+  });
+});
+
+describe("formatStingerCountdownText", () => {
+  it("formats first stinger with seconds under 1 minute", () => {
+    expect(formatStingerCountdownText(45, 1)).toBe(
+      "There is a post credit scene in 45s",
+    );
+    expect(formatStingerCountdownText(5, 1)).toBe(
+      "There is a post credit scene in 5s",
+    );
+    expect(formatStingerCountdownText(0, 1)).toBe(
+      "There is a post credit scene in 0s",
+    );
+  });
+
+  it("formats first stinger with minutes and padded seconds (xmin : xxs)", () => {
+    expect(formatStingerCountdownText(525, 1)).toBe(
+      "There is a post credit scene in 8min : 45s",
+    );
+    expect(formatStingerCountdownText(65, 1)).toBe(
+      "There is a post credit scene in 1min : 05s",
+    );
+    expect(formatStingerCountdownText(60, 1)).toBe(
+      "There is a post credit scene in 1min : 00s",
+    );
+  });
+
+  it("formats subsequent stingers with 'There is another post credit scene in'", () => {
+    expect(formatStingerCountdownText(30, 2)).toBe(
+      "There is another post credit scene in 30s",
+    );
+    expect(formatStingerCountdownText(135, 2)).toBe(
+      "There is another post credit scene in 2min : 15s",
+    );
+    expect(formatStingerCountdownText(120, 3)).toBe(
+      "There is another post credit scene in 2min : 00s",
+    );
   });
 });
