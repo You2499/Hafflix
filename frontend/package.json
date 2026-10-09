@@ -11,7 +11,8 @@
     "start": "next start -p 3000",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:unit": "vitest run lib hooks core",
+    "test:unit": "vitest run lib hooks core components",
+    "test:cleanroom": "node scripts/cleanroom-report.js",
     "test:e2e": "playwright test"
   },
   "dependencies": {
