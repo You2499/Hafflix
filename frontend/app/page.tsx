@@ -603,9 +603,8 @@ export default function HafflixPage() {
   // Preparation rail jobs: show active processing jobs
   const railJobs = catalog.active;
 
-  // Adaptive page wash: Persistent root wash that smoothly morphs across hues
+  // Adaptive page wash: Root wash that smoothly blends the hero title's sampled hue
   // and dissolves to/from pure black (#0A0A0A) with cinematic ease-in-out.
-  const brandCrimson = "#E60023";
   const heroArt =
     library.length > 0 && heroAsset
       ? (heroAsset.backdropUrl || heroAsset.posterUrl || null)
@@ -666,12 +665,9 @@ export default function HafflixPage() {
   }, [heroCoverId]);
 
   // Compute what color should currently be targeted:
-  // - Shows & Movies tabs: signature brand crimson "#E60023"
   // - Home tab: sampled heroTint from the published hero asset (if any)
+  // - Other tabs or missing tint: null (pure black #0A0A0A, never red)
   const targetWashColor = useMemo(() => {
-    if (tab === "shows" || tab === "movies") {
-      return brandCrimson;
-    }
     if (tab === "home" && heroTint) {
       return heroTint;
     }
@@ -679,8 +675,9 @@ export default function HafflixPage() {
   }, [tab, heroTint]);
 
   // Persistent wash color state: holds last valid color during fade-out to black
-  // so CSS dissolves opacity cleanly to #0A0A0A without muddy color interpolation
-  const [washColor, setWashColor] = useState<string>(() => heroTint || brandCrimson);
+  // so CSS dissolves opacity cleanly to #0A0A0A without muddy color interpolation.
+  // Initial state is null (transparent) — NEVER red, eliminating any flash on refresh, login, or return.
+  const [washColor, setWashColor] = useState<string | null>(() => (tab === "home" ? (heroTint ?? null) : null));
 
   useEffect(() => {
     if (targetWashColor) {
@@ -690,16 +687,19 @@ export default function HafflixPage() {
 
   // Wash is visible ONLY when:
   // 1) Not in search mode
-  // 2) Shows / Movies tab: always visible
-  // 3) Home tab: published library has content, heroAsset exists, Spotlight image is fully ready/decoded,
-  //    heroTint is resolved, and not initial loading.
+  // 2) On Home tab
+  // 3) Published library has content, heroAsset exists, Spotlight image is fully ready/decoded,
+  //    heroTint is resolved, washColor is set, and not initial loading.
   // When empty library, loading, or Spotlight image decoding: smoothly eases out to pure page black (#0A0A0A).
   const isWashVisible = Boolean(
-    !isSearching && (
-      tab === "shows" ||
-      tab === "movies" ||
-      (tab === "home" && library.length > 0 && heroAsset && spotReady && heroTint && !isLoading)
-    )
+    !isSearching &&
+      tab === "home" &&
+      library.length > 0 &&
+      heroAsset &&
+      spotReady &&
+      heroTint &&
+      washColor &&
+      !isLoading
   );
 
   const handleOpenQueueOrProgress = useCallback(() => {
@@ -723,7 +723,7 @@ export default function HafflixPage() {
         <div
           className="absolute inset-x-0 top-0 h-[1100px]"
           style={{
-            backgroundColor: washColor,
+            backgroundColor: washColor ?? "transparent",
             opacity: isWashVisible ? 0.55 : 0,
             transition:
               "opacity 650ms cubic-bezier(0.4, 0, 0.2, 1), background-color 750ms cubic-bezier(0.4, 0, 0.2, 1)",
@@ -736,7 +736,7 @@ export default function HafflixPage() {
         <div
           className="absolute inset-x-0 top-0 h-[2200px]"
           style={{
-            backgroundColor: washColor,
+            backgroundColor: washColor ?? "transparent",
             opacity: isWashVisible ? 0.3 : 0,
             transition:
               "opacity 650ms cubic-bezier(0.4, 0, 0.2, 1), background-color 750ms cubic-bezier(0.4, 0, 0.2, 1)",

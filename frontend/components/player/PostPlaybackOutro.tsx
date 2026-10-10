@@ -56,7 +56,7 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
   const coverUrl = movie.backdropUrl || movie.posterUrl || null;
   const clientTint = useAdaptiveTint(coverUrl);
   const effectiveTint =
-    movie.backdropTint || movie.posterTint || movie.tintColor || clientTint || "#E60023";
+    movie.backdropTint || movie.posterTint || movie.tintColor || clientTint || null;
 
   const treatmentUrl = movie.titleTreatmentUrl;
 
@@ -128,40 +128,46 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
       />
 
       {/* Layer 2A: Dramatic Rising Curtain Wash derived from Spotlight Tint */}
-      <motion.div
-        initial={{ y: "100%", opacity: 0 }}
-        animate={{ y: "0%", opacity: 0.85 }}
-        transition={{ duration: 0.95, ease: [0.16, 1, 0.3, 1] }}
-        style={{
-          background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.9)} 0%, ${colorWithAlpha(effectiveTint, 0.55)} 35%, ${colorWithAlpha(effectiveTint, 0.15)} 70%, transparent 100%)`,
-        }}
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[85%] z-20 mix-blend-screen will-change-transform"
-        aria-hidden="true"
-      />
+      {effectiveTint && (
+        <motion.div
+          initial={{ y: "100%", opacity: 0 }}
+          animate={{ y: "0%", opacity: 0.85 }}
+          transition={{ duration: 0.95, ease: [0.16, 1, 0.3, 1] }}
+          style={{
+            background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.9)} 0%, ${colorWithAlpha(effectiveTint, 0.55)} 35%, ${colorWithAlpha(effectiveTint, 0.15)} 70%, transparent 100%)`,
+          }}
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[85%] z-20 mix-blend-screen will-change-transform"
+          aria-hidden="true"
+        />
+      )}
 
       {/* Layer 2B: Atmospheric Radial Surge derived from Tint */}
-      <motion.div
-        initial={{ scaleY: 0.4, opacity: 0, y: "40%" }}
-        animate={{ scaleY: 1, opacity: 0.6, y: "0%" }}
-        transition={{ duration: 1.15, ease: [0.16, 1, 0.3, 1], delay: 0.05 }}
-        style={{
-          background: `radial-gradient(ellipse 110% 80% at 50% 90%, ${colorWithAlpha(effectiveTint, 0.85)} 0%, ${colorWithAlpha(effectiveTint, 0.3)} 50%, transparent 80%)`,
-        }}
-        className="pointer-events-none absolute inset-0 z-20 mix-blend-screen will-change-transform"
-        aria-hidden="true"
-      />
+      {effectiveTint && (
+        <motion.div
+          initial={{ scaleY: 0.4, opacity: 0, y: "40%" }}
+          animate={{ scaleY: 1, opacity: 0.6, y: "0%" }}
+          transition={{ duration: 1.15, ease: [0.16, 1, 0.3, 1], delay: 0.05 }}
+          style={{
+            background: `radial-gradient(ellipse 110% 80% at 50% 90%, ${colorWithAlpha(effectiveTint, 0.85)} 0%, ${colorWithAlpha(effectiveTint, 0.3)} 50%, transparent 80%)`,
+          }}
+          className="pointer-events-none absolute inset-0 z-20 mix-blend-screen will-change-transform"
+          aria-hidden="true"
+        />
+      )}
 
       {/* Layer 2C: Ambient Horizon Glow Drift */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 0.35 }}
-        transition={{ duration: 1.3, delay: 0.15, ease: "easeOut" }}
-        style={{
-          background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.6)} 0%, transparent 50%)`,
-        }}
-        className="pointer-events-none absolute inset-0 z-20 mix-blend-screen"
-        aria-hidden="true"
-      />
+      {effectiveTint && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 0.35 }}
+          transition={{ duration: 1.3, delay: 0.15, ease: "easeOut" }}
+          style={{
+            background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.6)} 0%, transparent 50%)`,
+          }}
+          className="pointer-events-none absolute inset-0 z-20 mix-blend-screen"
+          aria-hidden="true"
+        />
+      )}
 
       {/* Layer 3: Top Navigation Bar with Hafflix Logo (Matches homepage coordinates exactly) */}
       <header

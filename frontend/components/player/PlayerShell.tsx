@@ -136,7 +136,7 @@ export function PlayerShell({
     movieDoc?.posterTint ||
     movieDoc?.tintColor ||
     clientTint ||
-    "#E60023";
+    null;
 
   // Prewarm outro images during playback so they decode with 0ms delay on completion
   useEffect(() => {
