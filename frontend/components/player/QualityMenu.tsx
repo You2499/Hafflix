@@ -34,6 +34,11 @@ interface QualityMenuProps {
   open: boolean;
   onToggle: () => void;
   onClose: () => void;
+  /**
+   * Admin feature-flag gate (Flags tab → quality-menu). The button stays
+   * mounted but inert when false — Auto ABR owns the ladder.
+   */
+  disabled?: boolean;
 }
 
 function familyLabel(family: MediaFamily): string {
@@ -53,6 +58,7 @@ export function QualityMenu({
   open,
   onToggle,
   onClose,
+  disabled = false,
 }: QualityMenuProps) {
   const ordered = FAMILY_PREFERENCE.filter(
     (f) => availableFamilies.includes(f) && (familyLevels[f]?.length ?? 0) > 0,
@@ -120,15 +126,18 @@ export function QualityMenu({
       <button
         type="button"
         onClick={onToggle}
-        className="sr-focusable flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 font-sans text-xs font-medium text-white/80 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white border border-transparent hover:border-[#333333]"
-        aria-label="Video quality"
+        disabled={disabled}
+        className="sr-focusable flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 font-sans text-xs font-medium text-white/80 transition-colors duration-150 ease-out hover:bg-white/10 hover:text-white border border-transparent hover:border-[#333333] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-white/80"
+        aria-label={disabled ? "Video quality (disabled by admin)" : "Video quality"}
+        title={disabled ? "Quality selection is disabled" : undefined}
         aria-expanded={open}
+        aria-disabled={disabled}
       >
         <Settings2 className="h-4 w-4" />
         <span className="hidden sm:inline">{label}</span>
       </button>
 
-      {open && (
+      {open && !disabled && (
         <div className="absolute bottom-full right-0 z-50 mb-2 w-64 overflow-hidden rounded-[14px] border border-[#2C2C2C] bg-[#141414] p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.95)]">
           <div className="max-h-80 space-y-0.5 overflow-y-auto scrollbar-none">
               <button

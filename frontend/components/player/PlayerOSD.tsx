@@ -42,6 +42,11 @@ interface PlayerOSDProps {
   availableFamilies: MediaFamily[];
   onSelectAuto: () => void;
   onSelectQualityLevel: (family: MediaFamily, index: number) => void;
+  /**
+   * Admin feature-flag gate (Flags tab → quality-menu, realtime). False
+   * unmounts the quality button entirely — Auto ABR stays in charge.
+   */
+  qualityEnabled?: boolean;
   /** Attached codec family (e.g. "hevc-hdr10") for tier labels + data cost. */
   family: string | null;
   /** Playing but starved for data: pin the controls instead of auto-hiding
@@ -97,6 +102,7 @@ export function PlayerOSD({
   availableFamilies,
   onSelectAuto,
   onSelectQualityLevel,
+  qualityEnabled = true,
   family,
   onVisibilityChange,
   onToggleStats,
@@ -796,7 +802,7 @@ export function PlayerOSD({
               />
             )}
 
-            {!minimalTransport && (
+            {!minimalTransport && qualityEnabled && (
               <QualityMenu
                 currentFamily={(family as MediaFamily | null) ?? null}
                 familyLevels={familyLevels}
@@ -808,6 +814,7 @@ export function PlayerOSD({
                 open={openMenu === "quality"}
                 onToggle={() => setOpenMenu((prev) => (prev === "quality" ? null : "quality"))}
                 onClose={() => setOpenMenu(null)}
+                disabled={!qualityEnabled}
               />
             )}
 

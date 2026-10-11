@@ -86,6 +86,12 @@ export function PlayerShell({
     api.movies.getByAssetId,
     source?.assetId ? { assetId: source.assetId } : "skip",
   );
+  // Realtime feature flags (Flags admin tab → quality-menu). Subscribes per
+  // profile so an admin toggle applies live mid-playback with no refresh.
+  // Unresolved (loading) → false: the quality button stays hidden until
+  // the server confirms it is on.
+  const flagValues = useQuery(api.featureFlags.resolve, { userId: viewerId, keys: ["quality-menu"] });
+  const qualityMenuEnabled = flagValues?.["quality-menu"] ?? false;
   const creditsStart =
     movieDoc?.creditsStart ??
     source?.creditsStartSeconds ??
@@ -1648,6 +1654,7 @@ export function PlayerShell({
           }
           onSelectAuto={handleSelectAuto}
           onSelectQualityLevel={handleSelectQualityLevel}
+          qualityEnabled={qualityMenuEnabled}
           family={family}
           onVisibilityChange={setIsOsdVisible}
           onToggleStats={() => setShowStats((prev) => !prev)}

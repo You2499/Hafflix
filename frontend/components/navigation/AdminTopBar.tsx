@@ -15,6 +15,7 @@ const TABS = [
   { id: "library", label: "Library", href: "/admin?tab=library" },
   { id: "database", label: "Database", href: "/admin?tab=database" },
   { id: "users", label: "Users", href: "/admin?tab=users" },
+  { id: "flags", label: "Flags", href: "/admin?tab=flags" },
 ] as const;
 
 export function AdminTopBar() {
@@ -31,7 +32,9 @@ export function AdminTopBar() {
           ? "database"
           : currentTab === "users"
             ? "users"
-            : "ingest";
+            : currentTab === "flags"
+              ? "flags"
+              : "ingest";
 
   return (
     <header

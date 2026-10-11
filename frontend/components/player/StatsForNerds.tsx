@@ -23,7 +23,7 @@ function bps(v: number | null | undefined): string {
 
 function Row({ k, v, warn }: { k: string; v: string; warn?: boolean }) {
   return (
-    <div className="terminal flex items-baseline justify-between gap-3 py-[2px] text-[11px]">
+    <div className="terminal flex items-baseline justify-between gap-2 py-[1px] text-[11px] leading-[1.35]">
       <span className="shrink-0 text-white/40">{k}</span>
       <span className={`break-all text-right ${warn ? "text-[#F59E0B]" : "text-white/90"}`}>{v}</span>
     </div>
@@ -32,7 +32,7 @@ function Row({ k, v, warn }: { k: string; v: string; warn?: boolean }) {
 
 function Section({ t, children }: { t: string; children: React.ReactNode }) {
   return (
-    <div className="mb-2.5 last:mb-0">
+    <div className="mb-2 last:mb-0">
       <div className="mb-0.5 border-b border-[#222222] pb-0.5 font-sans text-[10px] font-semibold uppercase tracking-[0.08em] text-white/40">
         {t}
       </div>
@@ -175,6 +175,42 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
   const recentBw = getRecentBandwidth();
   const segDur = snap?.segmentDuration || 6;
 
+  // Proof rows for the "why not 4K" verdict: our own ceiling plus the panel
+  // AVPlayer actually renders into. If Peak cap reads unlimited while the rung
+  // holds below top, the hold is Apple's display-size / internal-estimate
+  // decision — never a cap we control.
+  let peakCap: number | null | undefined;
+  try {
+    peakCap = (video as unknown as { webkitPreferredPeakBitRate?: number })
+      .webkitPreferredPeakBitRate ?? null;
+  } catch {
+    peakCap = null;
+  }
+  const peakCapLabel =
+    typeof peakCap === "undefined" || peakCap == null
+      ? "n/a (no API)"
+      : peakCap === 0
+        ? "unlimited"
+        : bps(peakCap);
+  let displayLabel = "—";
+  let elementLabel = "—";
+  try {
+    if (typeof window !== "undefined" && window.screen) {
+      const dpr = window.devicePixelRatio || 1;
+      displayLabel = `${window.screen.width}×${window.screen.height} css · DPR ${dpr}`;
+    }
+    const cw = (video as HTMLVideoElement).clientWidth || 0;
+    const ch = (video as HTMLVideoElement).clientHeight || 0;
+    if (cw > 0 && ch > 0) {
+      const dpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
+      elementLabel = `${cw}×${ch} css (${Math.round(cw * dpr)}×${Math.round(ch * dpr)} px)`;
+    }
+  } catch {
+    // labels stay em-dash
+  }
+  const reportForCopy = getCapabilityReport(video);
+  const startIdxForCopy = reportForCopy?.startIndex ?? null;
+
   const copyDiagnostics = () => {
     const report = getCapabilityReport(video);
     const cap = report?.capability ?? null;
@@ -191,6 +227,8 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       `Resolution: ${width > 0 && height > 0 ? `${width}×${height}` : "—"}`,
       `Frame Rate: ${snap?.frameRate ? `${snap.frameRate.toFixed(3)} fps` : "—"}`,
       `HDR / Color: ${snap ? hdr : "—"}`,
+      `Display (screen): ${displayLabel}`,
+      `Video Element: ${elementLabel}`,
       `Video Codec: ${snap?.videoCodec || "—"}`,
       `Audio: ${snap?.audioTrack || snap?.audioCodec || "—"}`,
       "",
@@ -201,12 +239,15 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       `Session / Probed BW: ${bps(curRecentBw)}`,
       `Mode: ${snap ? (snap.autoEnabled ? "auto" : "locked") : "—"}`,
       `Active Rung: ${levels.length > 0 && activeIdx >= 0 ? `${activeIdx + 1} of ${levels.length} · ${rungLabel(levels[activeIdx])}` : "—"}`,
+      `Data Rate: ${activeIdx >= 0 ? rungCost(levels[activeIdx]) : "—"}`,
       `Next Rung: ${nextIdx >= 0 && levels[nextIdx] ? `${rungLabel(levels[nextIdx])} · ${bps(levels[nextIdx]?.bitrate ?? null)}` : "—"}`,
       `Throughput Jitter: ${snap?.throughputJitter != null ? `${(snap.throughputJitter * 100).toFixed(1)}% (${snap.throughputJitter < 0.12 ? "stable" : snap.throughputJitter <= 0.25 ? "normal" : "volatile"})` : "—"}`,
       `Dynamic Headroom Required: ${snap?.dynamicHeadroom != null ? `${snap.dynamicHeadroom.toFixed(2)}x` : "—"}`,
       `Auto Level Capping: ${snap?.autoLevelCapping != null && snap.autoLevelCapping >= 0 ? `${snap.autoLevelCapping + 1} of ${levels.length}` : "uncapped"}`,
       `Max Auto Level: ${snap?.maxAutoLevel != null ? `${snap.maxAutoLevel + 1} of ${levels.length}` : "—"}`,
+      `Peak Cap (webkitPreferredPeakBitRate): ${peakCapLabel}`,
       `Fragment Age: ${snap?.lastFragAgeMs != null ? `${(snap.lastFragAgeMs / 1000).toFixed(1)}s` : "—"}`,
+      `FPS Cap: ${snap?.fpsDropNoted ? "held (drop noted)" : "no"}`,
       "",
       "--- Buffer ---",
       `Forward Buffer: ${fwd.toFixed(2)}s (${segCount} segments)`,
@@ -223,7 +264,10 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       `Engine: ${snap?.engineLabel || modeLabel}`,
       `Family: ${report?.family || "none"}`,
       `Demoted Families: ${report?.demoted?.length ? report.demoted.join(", ") : "none"}`,
+      `Offered Families: ${report?.available?.length ? report.available.join(", ") : "—"}`,
+      `Recommended Rung: ${startIdxForCopy != null && startIdxForCopy >= 0 && levels[startIdxForCopy] ? `${startIdxForCopy + 1} of ${levels.length} · ${rungLabel(levels[startIdxForCopy])}` : "—"}`,
       `Capabilities: H264=${cap?.h264 ? "yes" : "no"}, HEVC=${cap?.hevc ? "yes" : "no"}, AV1=${cap?.av1 ? "yes" : "no"}, HDR=${cap?.hdr ? "yes" : "no"}, DV=${cap?.dolbyVisionP5 || cap?.dolbyVisionP8 ? "yes" : "no"}`,
+      `Transport: native=${cap?.nativeHls ? "yes" : "no"} / mse=${cap?.mse ? "yes" : "no"}, qualified=${cap?.qualified === false ? "no (SDR-safe)" : "yes"}, firefoxCapped=${cap?.firefoxCapped ? "yes" : "no"}`,
       "=====================================",
     ];
 
@@ -252,8 +296,18 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
   };
 
   return (
-    <div className="terminal pointer-events-auto absolute right-5 top-20 z-[60] max-h-[calc(100vh-7rem)] w-[330px] overflow-y-auto custom-dark-scrollbar rounded-[14px] border border-[#2C2C2C] bg-[#141414] px-3.5 py-3 shadow-[0_20px_50px_rgba(0,0,0,0.95)]">
-      <div className="mb-2 flex items-center justify-between border-b border-[#262626] pb-1.5">
+    <div
+      className="pointer-events-auto absolute inset-0 z-[60] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[2px]"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Stats for nerds"
+    >
+      <div
+        className="terminal flex max-h-full w-[min(1060px,96%)] flex-col overflow-hidden rounded-[14px] border border-[#2C2C2C] bg-[#141414] shadow-[0_20px_50px_rgba(0,0,0,0.95)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+      <div className="flex items-center justify-between border-b border-[#262626] px-3.5 pb-1.5 pt-2.5">
         <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#8E8E8E]">Stats For Nerds</span>
         <div className="flex items-center gap-1.5">
           <button
@@ -261,7 +315,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
             onClick={copyDiagnostics}
             aria-label="Copy diagnostics to clipboard"
             title="Copy diagnostics to clipboard"
-            className="sr-focusable flex items-center gap-1 rounded-[6px] px-2 py-0.5 border border-[#2C2C2C] bg-[#1A1A1A] text-[10px] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
+            className="sr-focusable flex h-7 items-center gap-1 rounded-[6px] px-2.5 border border-[#2C2C2C] bg-[#1A1A1A] text-[10px] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
           >
             {copied ? (
               <>
@@ -279,17 +333,20 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
             type="button"
             onClick={onClose}
             aria-label="Close stats"
-            className="sr-focusable rounded-[6px] p-1 border border-[#2C2C2C] bg-[#1A1A1A] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
+            className="sr-focusable flex h-7 w-7 items-center justify-center rounded-[6px] border border-[#2C2C2C] bg-[#1A1A1A] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
+      <div className="custom-dark-scrollbar grid grid-cols-1 gap-x-6 overflow-y-auto px-3.5 pb-3 pt-2 md:grid-cols-3">
       <Section t="Video">
         <Row k="Resolution" v={width > 0 && height > 0 ? `${width}×${height}` : "—"} />
         <Row k="Frame Rate" v={snap?.frameRate && snap.frameRate > 0 ? `${snap.frameRate.toFixed(3)} fps` : "—"} />
         <Row k="HDR" v={snap ? hdr : "—"} />
+        <Row k="Display" v={displayLabel} />
+        <Row k="Element" v={elementLabel} />
       </Section>
 
       <Section t="Codecs">
@@ -346,6 +403,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
         {snap?.maxAutoLevel != null && levels.length > 0 ? (
           <Row k="MaxAuto" v={`${snap.maxAutoLevel + 1} of ${levels.length}`} />
         ) : null}
+        <Row k="Peak cap" v={peakCapLabel} />
         {snap?.lastFragAgeMs != null ? (
           <Row
             k="Frag age"
@@ -429,6 +487,8 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
 
       <CapabilitySection video={video} />
       <FamilyDecisionSection video={video} levels={levels} activeIdx={activeIdx} />
+      </div>
+      </div>
     </div>
   );
 }

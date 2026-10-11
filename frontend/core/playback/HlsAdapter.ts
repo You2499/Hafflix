@@ -1078,12 +1078,16 @@ function attachNativeHls(
     const peak = variant.bandwidth;
     const avg = variant.averageBandwidth ?? peak;
     const isTop = idx === variants.length - 1;
-    // For top rung (e.g. 2160p), grant 35%+ headroom or 20 Mbps minimum,
-    // explicitly informing AVPlayer that high-bitrate 4K raster is permitted on iPad.
-    // For intermediate rungs, constrain to this rung's peak plus 15% headroom,
+    // Top rung (e.g. 2160p): FULLY UNCAPPED (0 = unlimited). A finite 20 Mbps
+    // ceiling can still pin AVPlayer below the top variant when the manifest's
+    // peak BANDWIDTH exceeds it, and it gives Apple's viewport heuristics an
+    // excuse to hold 1440p. 0 removes every ceiling we control — if AVPlayer
+    // still holds below top after this, it is Apple's own display-size /
+    // internal-estimate decision, never our cap.
+    // Intermediate rungs: constrain to this rung's peak plus 15% headroom,
     // so AVPlayer stays within this rung until BBA promotes targetIdx.
     v.webkitPreferredPeakBitRate = isTop
-      ? Math.max(peak * 1.35, avg * 1.5, 20_000_000)
+      ? 0
       : Math.max(peak * 1.15, avg * 1.25);
   };
 
@@ -1184,7 +1188,13 @@ function attachNativeHls(
     }
 
     if (startupCapActive && fwd > UP_BUFFER_S) {
+      // Lift the cold-start advisory cap — the pre-commit code forgot to move
+      // the ceiling here and left the ≤3 Mbps start pick pinning Safari for
+      // the session. Re-apply the CURRENT target's ceiling (0/unlimited when
+      // the target is already top) so the cap matches BBA intent instead of
+      // fossilizing at the startup rung.
       startupCapActive = false;
+      applyPeakBitRate(targetIdx);
     }
 
     // 4. Sample network throughput
@@ -1211,7 +1221,14 @@ function attachNativeHls(
       return;
     }
 
-    // 7. Ladder Promotion (Pure Buffer-Based Adaptation + Line Rate Headroom)
+    // 7. Ladder Promotion (Pure Buffer-Based Adaptation — buffer energy ONLY).
+    // Jitter / headroom / display-size NEVER gate here: jitter is telemetry-only
+    // (see getSnapshot), headroom ignores its jitter arg by design, and this
+    // repo removed every maxHeight / capLevelToPlayerSize ceiling in 2bb3c49
+    // (hls.js runs capLevelToPlayerSize:false; native never filters variants
+    // by width/height). Saturated buffer promotes unconditionally — the 50s
+    // cushion on iPad is a massive shock absorber, so probing the next rung
+    // cannot stall playback even if the throughput sample is stale.
     if (!fpsDropNoted && targetIdx < variants.length - 1) {
       const candIdx = targetIdx + 1;
       const candVariant = variants[candIdx];
@@ -1225,16 +1242,17 @@ function attachNativeHls(
       let shouldUpgrade = false;
 
       // Tier A: Saturated Buffer Energy (>= 18s forward buffer, e.g. 20s - 50s on iPad):
-      // The buffer is a massive shock absorber. If throughput is at least 85% of candAvg (or buffer >= 25s), promote!
-      if (fwd >= 18.0 && (est === 0 || est >= candAvg * 0.85 || fwd >= 25.0)) {
+      // PURE BBA — promote unconditionally. No throughput multiple, no jitter.
+      if (fwd >= 18.0) {
         shouldUpgrade = true;
       }
       // Tier B: Healthy Buffer Cushion (>= 12s forward buffer):
-      else if (fwd >= 12.0 && (est === 0 || est >= candAvg * 1.05)) {
+      // Lenient line-rate sanity only (0.95x, no jitter inflation).
+      else if (fwd >= 12.0 && (est === 0 || est >= candAvg * 0.95)) {
         shouldUpgrade = true;
       }
       // Tier C: High line rate (>= 8s forward buffer):
-      else if (fwd >= 8.0 && est >= candAvg * 1.25) {
+      else if (fwd >= 8.0 && est >= candAvg * 1.15) {
         shouldUpgrade = true;
       }
 
@@ -1325,9 +1343,11 @@ function attachNativeHls(
           const variant = variants[index];
           const peak = variant.bandwidth;
           const avg = variant.averageBandwidth ?? peak;
+          // Manual quality lock — top rung is uncapped (0) so a manual 4K
+          // pick can never be pinned below the top variant by our own ceiling.
           const isTop = index === variants.length - 1;
           v.webkitPreferredPeakBitRate = isTop
-            ? Math.max(peak * 1.35, avg * 1.5, 20_000_000)
+            ? 0
             : Math.max(peak * 1.15, avg * 1.25);
         }
       }
@@ -1447,13 +1467,17 @@ function attachNativeHls(
   // Always load master manifest so demuxed audio tracks are attached
   applySource(manifestUrl, null);
   if (targetIdx >= 0 && variants[targetIdx]) {
-    const v = video as unknown as { webkitPreferredPeakBitRate?: number };
-    if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
-      const bw = variants[targetIdx].averageBandwidth ?? variants[targetIdx].bandwidth;
-      if (bw) {
-        v.webkitPreferredPeakBitRate = bw * 1.15;
-        startupCapActive = true;
-      }
+    // Seed the advisory ceiling through the same helper the BBA loop uses,
+    // so a top-rung start opens UNCAPPED (0) instead of fossilizing a finite
+    // bw*1.15 cap that would pin AVPlayer below 2160p from the first frame.
+    applyPeakBitRate(targetIdx);
+    try {
+      const v = video as unknown as { webkitPreferredPeakBitRate?: number };
+      startupCapActive =
+        typeof v.webkitPreferredPeakBitRate !== "undefined" &&
+        v.webkitPreferredPeakBitRate !== 0;
+    } catch {
+      startupCapActive = false;
     }
   }
   loadVariants(0);

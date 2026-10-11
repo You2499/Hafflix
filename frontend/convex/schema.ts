@@ -202,4 +202,26 @@ export default defineSchema({
     updatedAt: v.number(),
     status: v.string(),
   }),
+
+  // 11. Feature flags (admin-controlled realtime gates, e.g. manual quality
+  // selection). Global default per key; per-profile overrides win over the
+  // global. Players subscribe via `featureFlags.resolve` so an admin toggle
+  // applies live mid-playback with no refresh.
+  feature_flags: defineTable({
+    key: v.string(),
+    enabled: v.boolean(),
+    updatedAt: v.number(),
+  }).index("by_key", ["key"]),
+
+  // 12. Per-profile feature flag overrides (userId = profile id from
+  // getViewerId / sessions; "all" is never stored here — global lives above).
+  feature_flag_overrides: defineTable({
+    flagKey: v.string(),
+    userId: v.string(),
+    enabled: v.boolean(),
+    updatedAt: v.number(),
+  })
+    .index("by_flag_user", ["flagKey", "userId"])
+    .index("by_flag", ["flagKey"])
+    .index("by_user", ["userId"]),
 });

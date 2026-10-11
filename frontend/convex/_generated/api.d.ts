@@ -11,6 +11,7 @@
 import type * as adminUsers from "../adminUsers.js";
 import type * as continueWatching from "../continueWatching.js";
 import type * as crypto from "../crypto.js";
+import type * as featureFlags from "../featureFlags.js";
 import type * as history from "../history.js";
 import type * as http from "../http.js";
 import type * as movies from "../movies.js";
@@ -30,6 +31,7 @@ declare const fullApi: ApiFromModules<{
   adminUsers: typeof adminUsers;
   continueWatching: typeof continueWatching;
   crypto: typeof crypto;
+  featureFlags: typeof featureFlags;
   history: typeof history;
   http: typeof http;
   movies: typeof movies;
