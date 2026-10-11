@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { CheckCircle2, User, KeyRound, Shield, ShieldAlert, X } from "lucide-react";
-import { useMutation } from "convex/react";
+import { AlertCircle, CheckCircle2, User, KeyRound, Loader2, Shield, ShieldAlert, X } from "lucide-react";
+import { useMutation, useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useAuth, friendlyAuthError } from "@/components/auth";
 import { getAvatarInitial } from "@/components/auth/ProfileAvatar";
@@ -26,12 +26,21 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
+  // Real-time username availability check state
+  const [usernameStatus, setUsernameStatus] = useState<{
+    checking: boolean;
+    available?: boolean;
+    message?: string;
+  }>({ checking: false });
+
+  const convex = useConvex();
   const updateAccountMutation = useMutation(api.users.updateAccount);
 
   // Sync state whenever dialog opens or session updates
   useEffect(() => {
     if (open && session?.username) {
       setUsername(session.username);
+      setUsernameStatus({ checking: false });
       setNewPassword("");
       setConfirmPassword("");
       setError(null);
@@ -39,12 +48,70 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
     }
   }, [open, session?.username]);
 
+  // Debounced username availability lookup (matches Auth screen SignUpForm)
+  useEffect(() => {
+    const trimmed = username.trim().toLowerCase();
+    const current = (session?.username ?? "").trim().toLowerCase();
+
+    // If unchanged, empty, or too short, reset status
+    if (!trimmed || trimmed.length < 3 || trimmed === current) {
+      setUsernameStatus({ checking: false });
+      return;
+    }
+
+    if (trimmed.length > 20) {
+      setUsernameStatus({
+        checking: false,
+        available: false,
+        message: "Cannot exceed 20 characters",
+      });
+      return;
+    }
+
+    if (!/^[a-zA-Z0-9_]+$/.test(trimmed)) {
+      setUsernameStatus({
+        checking: false,
+        available: false,
+        message: "Only letters, numbers, and underscores allowed",
+      });
+      return;
+    }
+
+    let active = true;
+    setUsernameStatus({ checking: true });
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await convex.query(api.users.checkUsernameAvailable, {
+          username: trimmed,
+        });
+        if (!active) return;
+        setUsernameStatus({
+          checking: false,
+          available: res.available,
+          message: res.reason,
+        });
+      } catch {
+        if (!active) return;
+        setUsernameStatus({ checking: false });
+      }
+    }, 300);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [username, session?.username, convex]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccess(false);
 
     const cleanUsername = username.trim().toLowerCase();
+    const currentUsername = (session?.username ?? "").trim().toLowerCase();
+    const isUsernameChanged = cleanUsername !== currentUsername;
+
     if (!cleanUsername || cleanUsername.length < 3) {
       setError("Username must be at least 3 characters long");
       return;
@@ -55,6 +122,11 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
     }
     if (!/^[a-zA-Z0-9_]+$/.test(cleanUsername)) {
       setError("Username may only contain letters, numbers, and underscores");
+      return;
+    }
+
+    if (isUsernameChanged && usernameStatus.available === false) {
+      setError(usernameStatus.message || "Username is not available");
       return;
     }
 
@@ -83,6 +155,7 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
         setSuccess(true);
         setNewPassword("");
         setConfirmPassword("");
+        setUsernameStatus({ checking: false });
       }
     } catch (err: unknown) {
       setError(friendlyAuthError(err, "Failed to update profile. Please try again."));
@@ -94,6 +167,7 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
   const handleClose = () => {
     setError(null);
     setSuccess(false);
+    setUsernameStatus({ checking: false });
     onClose();
   };
 
@@ -179,11 +253,31 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
           </div>
         )}
 
-        {/* Username Field — Replaces Current Password */}
+        {/* Change Username Field with Real-Time Availability Checker */}
         <div className="space-y-1.5">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#A3A3A3]">
-            Username
-          </label>
+          <div className="flex h-4 items-center justify-between">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#A3A3A3]">
+              Change Username
+            </label>
+            {usernameStatus.checking && (
+              <span className="flex items-center gap-1 text-[11px] text-[#A3A3A3]">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                <span>Checking...</span>
+              </span>
+            )}
+            {!usernameStatus.checking && usernameStatus.available === true && (
+              <span className="flex items-center gap-1 text-[11px] text-[#33D17A]">
+                <CheckCircle2 className="h-3 w-3" />
+                <span>Available</span>
+              </span>
+            )}
+            {!usernameStatus.checking && usernameStatus.available === false && usernameStatus.message && (
+              <span className="flex items-center gap-1 text-[11px] text-[#FF5C5C]">
+                <AlertCircle className="h-3 w-3" />
+                <span>{usernameStatus.message}</span>
+              </span>
+            )}
+          </div>
           <CustomTextInput
             value={username}
             onChange={(e) => {
