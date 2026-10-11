@@ -138,3 +138,102 @@ def test_build_thumbnail_atlas_writes_webp_and_vtt(tmp_path: Path, monkeypatch) 
     assert vtt.startswith("WEBVTT\n")
     assert "#xywh=0,0,8,8" in vtt
     assert "#xywh=8,0,8,8" in vtt
+
+
+def test_extract_frame_survives_past_eof_forward_nudge() -> None:
+    """Regression: last-scene pick near EOF must not die on a +2s nudge past duration.
+
+    Production failure: pick at 7566.762s (duration 7567.275s) scored blank,
+    the +2.0s nudge at 7568.762s raised, and the whole 1671-frame stage
+    aborted at 98% without ever trying the valid -2.0s nudge.
+    """
+    import app.analysis.thumbnail_builder as builder
+    from app.analysis.thumbnail_builder import _extract_frame
+    from PIL import Image
+
+    duration = 7567.275
+    pick = 7566.7625
+
+    def fake_at(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
+        if time_seconds > duration - 0.25:
+            raise RuntimeError(f"unable to extract thumbnail at {time_seconds:.3f}s")
+        if abs(time_seconds - pick) < 0.01:
+            return Image.new("RGB", (width, height), (0, 0, 0))
+        rng = np.random.default_rng(7)
+        return Image.fromarray(rng.integers(0, 255, (height, width, 3), dtype=np.uint8))
+
+    original = builder._extract_frame_at
+    builder._extract_frame_at = fake_at  # type: ignore[method-assign]
+    try:
+        image = _extract_frame("src", pick, 48, 27, duration_seconds=duration)
+    finally:
+        builder._extract_frame_at = original  # type: ignore[method-assign]
+    assert np.asarray(image.convert("L"), dtype=np.float32).mean() > 12
+
+
+def test_extract_frame_skips_failed_nudge_without_duration() -> None:
+    """Without a probed duration, a raising nudge still falls through to the next one."""
+    import app.analysis.thumbnail_builder as builder
+    from app.analysis.thumbnail_builder import _extract_frame
+    from PIL import Image
+
+    def fake_at(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
+        if abs(time_seconds - 12.0) < 0.01:
+            raise RuntimeError("unable to extract thumbnail at 12.000s")
+        if abs(time_seconds - 10.0) < 0.01:
+            return Image.new("RGB", (width, height), (0, 0, 0))
+        rng = np.random.default_rng(7)
+        return Image.fromarray(rng.integers(0, 255, (height, width, 3), dtype=np.uint8))
+
+    original = builder._extract_frame_at
+    builder._extract_frame_at = fake_at  # type: ignore[method-assign]
+    try:
+        image = _extract_frame("src", 10.0, 48, 27)
+    finally:
+        builder._extract_frame_at = original  # type: ignore[method-assign]
+    assert np.asarray(image.convert("L"), dtype=np.float32).mean() > 12
+
+
+def test_build_thumbnail_atlas_never_fails_on_single_bad_frame(tmp_path: Path) -> None:
+    """One undecodable timestamp degrades to a placeholder; the stage still completes."""
+    import app.analysis.thumbnail_builder as builder
+
+    original_extract = builder._extract_frame
+
+    def fake_extract(source: str, time_seconds: float, width: int, height: int, duration_seconds=None):
+        if abs(time_seconds - 2.0) < 0.01:
+            raise RuntimeError("unable to extract thumbnail at 2.000s")
+        return original_extract(source, time_seconds, width, height, duration_seconds)
+
+    original_at = builder._extract_frame_at
+    # Make the surviving frame cheap and deterministic (avoid real ffmpeg).
+    def fake_at(source: str, time_seconds: float, width: int, height: int):
+        from PIL import Image
+
+        rng = np.random.default_rng(3)
+        return Image.fromarray(rng.integers(0, 255, (height, width, 3), dtype=np.uint8))
+
+    builder._extract_frame = fake_extract  # type: ignore[method-assign]
+    builder._extract_frame_at = fake_at  # type: ignore[method-assign]
+    try:
+        logs: list[tuple[str, str]] = []
+        choices = (
+            type("Choice", (), {"time_seconds": 1.0})(),
+            type("Choice", (), {"time_seconds": 2.0})(),
+        )
+        atlas_path, vtt_path = build_thumbnail_atlas(
+            tmp_path / "source.mp4",
+            choices,
+            tmp_path / "out",
+            width=8,
+            height=8,
+            columns=2,
+            duration_seconds=100.0,
+            on_log=lambda msg, lvl="INFO": logs.append((lvl, msg)),
+        )
+    finally:
+        builder._extract_frame = original_extract  # type: ignore[method-assign]
+        builder._extract_frame_at = original_at  # type: ignore[method-assign]
+    assert atlas_path.exists()
+    assert vtt_path.exists()
+    assert any(level == "WARNING" for level, _ in logs)

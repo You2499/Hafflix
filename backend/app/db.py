@@ -123,6 +123,9 @@ class Asset(Base):
     # title. Canonical store; the single column above is legacy (read once
     # as a migration source, then ignored).
     post_credit_stingers_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    thematic_rails_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    spotlight_chips_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
@@ -440,6 +443,7 @@ def initialize_database() -> None:
     Base.metadata.create_all(_engine)
     _ensure_tmdb_columns()
     _ensure_credits_columns()
+    _ensure_embedding_columns()
     _repair_library_root()
 
 
@@ -488,6 +492,23 @@ def _ensure_credits_columns() -> None:
         "ALTER TABLE assets ADD COLUMN has_post_credits BOOLEAN NOT NULL DEFAULT 0",
         "ALTER TABLE assets ADD COLUMN post_credits_at_seconds FLOAT",
         "ALTER TABLE assets ADD COLUMN post_credit_stingers_json TEXT NOT NULL DEFAULT '[]'",
+    ]
+    with _engine.begin() as connection:
+        for statement in statements:
+            try:
+                connection.execute(sqlalchemy.text(statement))
+            except Exception:
+                continue
+
+
+def _ensure_embedding_columns() -> None:
+    """Idempotent additive migration for EmbeddingGemma 2 semantic vectors & thematic rails."""
+    import sqlalchemy
+
+    statements = [
+        "ALTER TABLE assets ADD COLUMN embedding_json TEXT",
+        "ALTER TABLE assets ADD COLUMN thematic_rails_json TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE assets ADD COLUMN spotlight_chips_json TEXT NOT NULL DEFAULT '[]'",
     ]
     with _engine.begin() as connection:
         for statement in statements:

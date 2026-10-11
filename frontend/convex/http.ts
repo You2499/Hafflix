@@ -289,4 +289,108 @@ http.route({
   }),
 });
 
+/**
+ * OPTIONS handler for tunnel update CORS preflight.
+ */
+http.route({
+  path: "/api/tunnel/update",
+  method: "OPTIONS",
+  handler: httpAction(async () => {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }),
+});
+
+/**
+ * Direct HTTP endpoint for instant tunnel URL synchronization (<50ms).
+ */
+http.route({
+  path: "/api/tunnel/update",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const authHeader = request.headers.get("Authorization");
+    const secret = process.env.CONVEX_SYNC_SECRET || "hafflix-cinema-convex-sync-secret-2026";
+
+    if (!authHeader || authHeader !== `Bearer ${secret}`) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+
+    try {
+      const body = (await request.json()) as { url?: string; status?: string };
+      if (!body.url) {
+        return new Response(JSON.stringify({ error: "url required" }), {
+          status: 400,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+        });
+      }
+      await ctx.runMutation(api.tunnel.setActive, {
+        url: body.url,
+        status: body.status ?? "live",
+      });
+      return new Response(JSON.stringify({ ok: true, url: body.url }), {
+        status: 200,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Tunnel update failed";
+      return new Response(JSON.stringify({ error: message }), {
+        status: 400,
+        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+      });
+    }
+  }),
+});
+
+/**
+ * Permanent Public Gateway:
+ * Redirects visitors immediately to the active high-speed Cloudflare Anycast tunnel.
+ * Zero-config, never expires, completely transparent to users on iPhone/iPad/desktop.
+ */
+async function handleGatewayRedirect(ctx: any) {
+  const tunnel = await ctx.runQuery(api.tunnel.getActive);
+  if (!tunnel?.url) {
+    return new Response(
+      `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="2"><title>Hafflix Starting...</title><style>body{background:#0a0a0a;color:#fff;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;}</style></head><body><div><h2 style="font-size:24px;margin-bottom:8px;">Hafflix Cinema Starting Up</h2><p style="color:#888;font-size:14px;">Connecting high-speed Cloudflare tunnel... Auto-refreshing in 2 seconds.</p></div></body></html>`,
+      {
+        status: 503,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0, s-maxage=0",
+          "Pragma": "no-cache",
+          "Expires": "0",
+          "Retry-After": "2",
+        },
+      }
+    );
+  }
+  return new Response(
+    `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0; url=${tunnel.url}"><script>window.location.replace("${tunnel.url}");</script></head><body>Redirecting to Cinema...</body></html>`,
+    {
+      status: 302,
+      headers: {
+        Location: tunnel.url,
+        "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0, s-maxage=0",
+        "Pragma": "no-cache",
+        "Expires": "0",
+        "Surrogate-Control": "no-store",
+        "Content-Type": "text/html; charset=utf-8",
+      },
+    }
+  );
+}
+
+http.route({
+  path: "/",
+  method: "GET",
+  handler: httpAction(handleGatewayRedirect),
+});
+
+http.route({
+  path: "/cinema",
+  method: "GET",
+  handler: httpAction(handleGatewayRedirect),
+});
+
 export default http;

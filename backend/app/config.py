@@ -41,10 +41,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _anchor_paths(self) -> Settings:
-        # Resolve once at startup: a CWD-relative "./cinema/library" would
-        # otherwise fork databases/libraries whenever a process launches
-        # from a different directory.
-        object.__setattr__(self, "library_root", Path(self.library_root).resolve())
+        # Resolve relative to the backend directory, not process CWD, so
+        # running CLI commands from root vs backend never forks databases.
+        backend_dir = Path(__file__).resolve().parent.parent
+        lib_root = Path(self.library_root)
+        if not lib_root.is_absolute():
+            lib_root = (backend_dir / lib_root).resolve()
+        else:
+            lib_root = lib_root.resolve()
+        object.__setattr__(self, "library_root", lib_root)
         object.__setattr__(self, "input_dir", Path(self.input_dir).resolve())
         return self
 

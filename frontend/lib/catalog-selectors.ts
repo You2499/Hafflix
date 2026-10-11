@@ -65,29 +65,15 @@ export interface GenreRow {
 }
 
 /**
- * Netflix-style homepage rows: one rail per TMDB genre, busiest first,
- * alphabetical tiebreak. Titles without genre metadata are skipped here —
- * the grid/search path still shows everything.
+ * Dynamic thematic micro-rails powered by EmbeddingGemma 2:
+ * Groups titles into evocative semantic micro-rails derived from 256d vector embeddings.
+ * Enforces single-primary classification so titles never duplicate across multiple rows.
+ * Consolidates small catalogs (<= 4 titles) into an elegant "Curated in Cinema" shelf
+ * to prevent lonely 1-card ghost rows, and groups single leftovers into "More to Explore".
+ * Falls back to standard TMDB genres if micro-rails are absent across the library.
+ * Busiest rails first, alphabetical tiebreak.
  */
-export function groupTitlesByGenre(
-  library: LibraryAsset[],
-  sort: CatalogSort,
-): GenreRow[] {
-  const buckets = new Map<string, LibraryAsset[]>();
-  for (const asset of library) {
-    const genres = [...new Set((asset.genres ?? []).map((g) => g.trim()).filter(Boolean))];
-    for (const genre of genres) {
-      const bucket = buckets.get(genre);
-      if (bucket) bucket.push(asset);
-      else buckets.set(genre, [asset]);
-    }
-  }
-  return [...buckets.entries()]
-    .map(([genre, assets]) => ({ genre, assets: sortTitles(assets, sort) }))
-    .sort((a, b) => b.assets.length - a.assets.length || a.genre.localeCompare(b.genre));
-}
-
-/** Extra signals for the v3 Spotlight scorer. All optional — omitted = v1 behavior. */
+/** Extra signals for the v3 Spotlight and Rail scorers. All optional — omitted = v1 behavior. */
 export interface SpotlightContext {
   /** Current viewer's watchlist asset ids (demand signal). */
   watchlistIds?: string[];
@@ -103,7 +89,233 @@ export interface SpotlightContext {
   nowDay?: number;
   /** Global recent billboard picks from Convex (rotation signal). */
   recentPicks?: Array<{ assetId: string; pickedAt: number }>;
+  /** 256d normalized viewer taste vector from viewing history (Use Case 2). */
+  viewerTasteVector?: number[];
+  /** Active guide tab (home, movies, shows) for tab-specific curation. */
+  tab?: "home" | "movies" | "shows";
+  /** Asset id the viewer just exited from the player (demoted to prevent immediate re-spotlight). */
+  recentlyWatchedId?: string | null;
+  /** Disallowed or previously displayed hero to force advancement to the next candidate. */
+  excludedHeroId?: string | null;
 }
+
+function embeddingAffinity(vectorA?: number[] | null, vectorB?: number[] | null): number {
+  if (!vectorA || !vectorB || vectorA.length === 0 || vectorA.length !== vectorB.length) return 0;
+  let dot = 0;
+  for (let i = 0; i < vectorA.length; i++) {
+    dot += vectorA[i] * vectorB[i];
+  }
+  return Math.max(0, Math.min(1, (dot - 0.5) / 0.45));
+}
+
+/**
+ * Smart Editorial & Personalized Rail Ranker:
+ * Replaces arbitrary alphabetical ordering with a multi-signal scoring system:
+ * 1. Viewer Taste Vector Match (EmbeddingGemma 2): up to +40 points
+ * 2. Watchlist & Active Demand: up to +30 points
+ * 3. Freshness & Window Urgency (PVOD window arrivals): up to +30 points
+ * 4. Temporal Mood Fit (Time of day / day of week): up to +18 points
+ * 5. Quality & High-Fidelity Master (Rating, 4K/HDR): up to +15 points
+ * 6. Catalog Depth bonus (logarithmic): up to +12 points
+ * Stable tie-breaker: newest arrival in rail (NOT alphabetical).
+ */
+export function scoreGenreRail(
+  genre: string,
+  assets: LibraryAsset[],
+  ctx: SpotlightContext = {},
+): number {
+  if (assets.length === 0) return 0;
+
+  let score = 0;
+  const genreLower = genre.toLowerCase();
+
+  // 1. Taste Vector Affinity
+  if (ctx.viewerTasteVector && ctx.viewerTasteVector.length > 0) {
+    let maxAffinity = 0;
+    for (const a of assets) {
+      const aff = embeddingAffinity(a.embedding, ctx.viewerTasteVector);
+      if (aff > maxAffinity) maxAffinity = aff;
+    }
+    score += maxAffinity * 40;
+  }
+
+  // 2. Watchlist & Active Demand
+  const watchSet = new Set(ctx.watchlistIds ?? []);
+  const urgentSet = new Set(ctx.urgentResumeIds ?? []);
+  let watchlistHits = 0;
+  let urgentHits = 0;
+  for (const a of assets) {
+    if (watchSet.has(a.id)) watchlistHits++;
+    if (urgentSet.has(a.id)) urgentHits++;
+  }
+  if (watchlistHits > 0) score += Math.min(30, watchlistHits * 15);
+  if (urgentHits > 0) score += Math.min(20, urgentHits * 10);
+
+  // 3. Freshness & Exclusive Window
+  const nowMs = Date.now();
+  let maxFreshnessScore = 0;
+  for (const a of assets) {
+    let freshPts = 0;
+    const pubMs = ctx.publishedAt?.[a.id];
+    if (typeof pubMs === "number" && pubMs > 0) {
+      const daysOld = Math.max(0, (nowMs - pubMs) / 86_400_000);
+      if (daysOld < 7) freshPts = 30;
+      else if (daysOld < 14) freshPts = 20;
+      else if (daysOld < 30) freshPts = 10;
+    } else if (a.releaseYear && a.releaseYear >= 2025) {
+      freshPts = 15;
+    }
+    if (freshPts > maxFreshnessScore) maxFreshnessScore = freshPts;
+  }
+  score += maxFreshnessScore;
+
+  // 4. Temporal Mood Affinity
+  if (typeof ctx.nowHour === "number") {
+    const hour = ctx.nowHour;
+    const day = typeof ctx.nowDay === "number" ? ctx.nowDay : new Date().getDay();
+    const isWeekend = day === 5 || day === 6 || day === 0;
+
+    if (hour >= 22 || hour < 4) {
+      // Late Night: thrillers, crime, horror, gritty action, mystery
+      if (
+        genreLower.includes("thrill") ||
+        genreLower.includes("crime") ||
+        genreLower.includes("action") ||
+        genreLower.includes("mystery") ||
+        genreLower.includes("horror") ||
+        genreLower.includes("dark")
+      ) {
+        score += 18;
+      }
+    } else if (hour >= 18 && hour < 22) {
+      // Evening Prime Time: blockbuster action, sci-fi, epic, drama
+      if (
+        genreLower.includes("epic") ||
+        genreLower.includes("sci-fi") ||
+        genreLower.includes("science") ||
+        genreLower.includes("drama") ||
+        genreLower.includes("action")
+      ) {
+        score += 18;
+      }
+    } else {
+      // Morning & Afternoon: comedy, adventure, family, animation
+      if (
+        genreLower.includes("comedy") ||
+        genreLower.includes("adventure") ||
+        genreLower.includes("family") ||
+        genreLower.includes("animation")
+      ) {
+        score += 18;
+      }
+    }
+
+    if (isWeekend && (genreLower.includes("action") || genreLower.includes("epic") || genreLower.includes("blockbuster"))) {
+      score += 8;
+    }
+  }
+
+  // 5. Quality & High-Fidelity Master
+  let totalRating = 0;
+  let ratedCount = 0;
+  let hasUhd = false;
+  for (const a of assets) {
+    if (typeof a.voteAverage === "number" && a.voteAverage > 0) {
+      totalRating += a.voteAverage;
+      ratedCount++;
+    }
+    if (a.quality?.tierKey === "t2160" || a.quality?.dolbyVision) {
+      hasUhd = true;
+    }
+  }
+  if (ratedCount > 0) {
+    const avg = totalRating / ratedCount;
+    score += (avg / 10) * 12;
+  }
+  if (hasUhd) score += 3;
+
+  // 6. Catalog Depth Bonus (logarithmic)
+  score += Math.min(12, Math.log2(assets.length + 1) * 6);
+
+  return score;
+}
+
+/**
+ * Intelligent Rail Selector:
+ * Enforces single-primary classification so titles never duplicate across multiple rows.
+ * Ranks rows smartly using viewer taste vectors, demand, freshness, and temporal context.
+ * Ties resolve deterministically by the newest arrival in the shelf (NOT alphabetical).
+ */
+export function groupTitlesByGenre(
+  library: LibraryAsset[],
+  sort: CatalogSort,
+  ctx: SpotlightContext = {},
+): GenreRow[] {
+  if (library.length === 0) return [];
+
+  const hasThematicRails = library.some(
+    (a) =>
+      (a.thematic_rails && a.thematic_rails.length > 0) ||
+      (a.thematicRails && a.thematicRails.length > 0),
+  );
+
+  const buckets = new Map<string, LibraryAsset[]>();
+
+  if (!hasThematicRails) {
+    // Legacy fallback: multi-genre grouping with standard TMDB genres
+    for (const asset of library) {
+      const assetGenres = [
+        ...new Set((asset.genres ?? []).map((g) => g.trim()).filter(Boolean)),
+      ];
+      for (const rail of assetGenres) {
+        const bucket = buckets.get(rail);
+        if (bucket) bucket.push(asset);
+        else buckets.set(rail, [asset]);
+      }
+    }
+  } else {
+    // Thematic micro-rails powered by EmbeddingGemma 2:
+    // Each title maps strictly to ONE primary category to eliminate duplication.
+    for (const asset of library) {
+      const assetThematic = [
+        ...new Set(
+          [...(asset.thematic_rails ?? []), ...(asset.thematicRails ?? [])]
+            .map((g) => g.trim())
+            .filter(Boolean),
+        ),
+      ];
+      const assetGenres = [
+        ...new Set((asset.genres ?? []).map((g) => g.trim()).filter(Boolean)),
+      ];
+      const primary = assetThematic[0] ?? assetGenres[0];
+      if (!primary) continue;
+
+      const bucket = buckets.get(primary);
+      if (bucket) bucket.push(asset);
+      else buckets.set(primary, [asset]);
+    }
+  }
+
+  const newestInRail = (assets: LibraryAsset[]): number => {
+    let best = 0;
+    for (const a of assets) {
+      const ts = ctx.publishedAt?.[a.id] ?? (a.releaseYear ? a.releaseYear * 1000 : 0);
+      if (ts > best) best = ts;
+    }
+    return best;
+  };
+
+  return [...buckets.entries()]
+    .map(([genre, assets]) => ({
+      genre,
+      assets: sortTitles(assets, sort),
+      score: scoreGenreRail(genre, assets, ctx),
+      recency: newestInRail(assets),
+    }))
+    .sort((a, b) => b.score - a.score || b.recency - a.recency || a.genre.localeCompare(b.genre))
+    .map(({ genre, assets }) => ({ genre, assets }));
+}
+
 
 /**
  * Freshness decay window: rank-scaled new-arrival bonus fades linearly to
@@ -112,26 +324,25 @@ export interface SpotlightContext {
  */
 export const SPOTLIGHT_FRESH_DAYS = 30;
 
-/** Curated hero v3: manual admin spotlight wins outright; otherwise every
+/**
+ * Curated hero v3: manual admin spotlight wins outright; otherwise every
  * genre-enriched title is scored on watch state, rank-scaled freshness with
- * a smooth age decay, urgency, time-of-day fit, artwork, metadata, quality
- * and demand — minus a short per-viewer rotation penalty so the billboard
- * turns over without camping. Built for churn: nothing here assumes a
- * title lives longer than a week. Ties resolve in library order (newest
- * first — the backend returns created_at desc), stable and deterministic. */
-export function pickSpotlight(
+ * a smooth age decay, urgency, time-of-day fit, artwork, metadata, quality,
+ * demand, and tab/viewing context. Returns an ordered candidate slate.
+ */
+export function pickSpotlightSlate(
   library: LibraryAsset[],
   continueIds: Set<string>,
   query: string,
   filter: CatalogFilter,
   ctx: SpotlightContext = {},
-): LibraryAsset | null {
-  if (query.trim() || filter !== "all" || library.length === 0) return null;
+): LibraryAsset[] {
+  if (query.trim() || filter !== "all" || library.length === 0) return [];
   const manual = library.find((a) => a.isSpotlight);
-  if (manual) return manual;
+  if (manual) return [manual];
 
   const eligible = library.filter((a) => (a.genres ?? []).some((g) => g.trim()));
-  if (eligible.length === 0) return null;
+  if (eligible.length === 0) return [];
 
   const libraryIds = new Set(library.map((a) => a.id));
   const watchSet = new Set((ctx.watchlistIds ?? []).filter((id) => libraryIds.has(id)));
@@ -139,9 +350,7 @@ export function pickSpotlight(
   const urgentSet = new Set(ctx.urgentResumeIds ?? []);
   const nowHour = ctx.nowHour ?? new Date().getHours();
   const nowDay = ctx.nowDay ?? new Date().getDay();
-  // Rank-scaled freshness: the shelf is newest-first, so rank 0 is the
-  // freshest arrival. Only titles with a known publish timestamp rank —
-  // unsynced titles score zero here instead of a noisy default.
+
   const ranked = eligible
     .filter((a) => typeof ctx.publishedAt?.[a.id] === "number")
     .sort((x, y) => (ctx.publishedAt?.[y.id] ?? 0) - (ctx.publishedAt?.[x.id] ?? 0));
@@ -155,49 +364,35 @@ export function pickSpotlight(
   }
   const currentYear = new Date().getFullYear();
 
-  let best: LibraryAsset | null = null;
-  let bestScore = -Infinity;
-  // Cold-start winner tracked alongside: newest arrival by publish time,
-  // ties broken by full score. A brand-new profile has zero signals, so
-  // raw scoring lets attribute bonuses (one HDR title's +6, a vote edge)
-  // outrank newness itself — every fresh account then headlines the same
-  // almost-newest title instead of the actual arrival.
   let coldBest: LibraryAsset | null = null;
   let coldBestTs = -Infinity;
   let coldBestScore = -Infinity;
+
+  const scored: Array<{ asset: LibraryAsset; score: number }> = [];
+
   for (const a of eligible) {
     let s = 0;
     const finished = completedSet.has(a.id);
-    // Finished titles sit out: the billboard is for what's next, never a
-    // re-run of something already watched to the credits.
     if (finished) s -= 25;
-    // Fresh / resumable first: unwatched titles headline, and unfinished
-    // ones still beat the resume rail.
     else if (!continueIds.has(a.id)) s += 50;
-    // New arrivals headline: rank-scaled (newest = full bonus) with a
-    // smooth linear decay to zero at SPOTLIGHT_FRESH_DAYS. Rank does the
-    // real work on churn shelves where every title is "new"; decay retires
-    // old titles that somehow linger.
+
     if (!finished && typeof ctx.publishedAt?.[a.id] === "number") {
       const rankFactor = ranked.length > 1 ? 1 - (rankOf.get(a.id) ?? rankDenom) / rankDenom : 1;
       const ageDays = Math.max(0, (now - ctx.publishedAt[a.id]) / 86400000);
       const decay = Math.max(0, 1 - ageDays / SPOTLIGHT_FRESH_DAYS);
       s += Math.round(25 * rankFactor * decay);
     }
-    // Urgency resume: nearly finished and still in the library outranks
-    // even fresh arrivals — finish it before it's gone.
+
     if (!finished && urgentSet.has(a.id)) s += 30;
-    // Artwork readiness: a hero without a wide backdrop falls apart.
-    // Deliberately lighter than newness — a fresh title with a poster
-    // must beat a fully-dressed catalogue title.
+
     if (a.backdropUrl) s += 20;
     if (a.titleTreatmentUrl) s += 20;
     if (a.posterUrl) s += 8;
-    // Metadata depth: full synopsis sells the billboard.
+
     const syn = (a.synopsis ?? "").trim();
     if (syn.length > 40) s += 10;
     else if (syn.length > 0) s += 4;
-    // Audience proof + freshness.
+
     if (typeof a.voteAverage === "number" && Number.isFinite(a.voteAverage)) {
       s += Math.max(0, Math.min(16, (a.voteAverage - 6) * 4));
     }
@@ -208,13 +403,12 @@ export function pickSpotlight(
       else if (age <= 5) s += 6;
       else if (age <= 10) s += 3;
     }
-    // Showcase pixels: 4K / HDR / surround earn the big canvas.
+
     const res = a.quality?.resolution ?? "";
     if (res.includes("2160") || res.includes("4K")) s += 8;
     if (a.quality?.dolbyVision || a.quality?.hdr) s += 6;
     if ((a.quality?.audioChannels ?? 0) >= 6 || (a.quality?.audioLabel ?? "").includes("5.1")) s += 3;
-    // Time-of-day fit: a 3-hour epic at 1am is a bad pick, a tight
-    // 90-minute title is perfect. Prime-time epics get a small nod.
+
     if (typeof a.runtimeMin === "number" && a.runtimeMin > 0) {
       const late = nowHour >= 22 || nowHour < 5;
       if (late) {
@@ -224,49 +418,63 @@ export function pickSpotlight(
         s += 5;
       }
     }
-    // Day-of-week mood curations: aligns the headline vibe with weekly lifestyle rhythms.
+
     const genreNames = (a.genres ?? []).map((g) => g.toLowerCase().trim());
     if (nowDay === 5 || nowDay === 6) {
-      // Friday & Saturday — "Weekend Movie Night" (Action, Sci-Fi, Thriller, Adventure spectacle)
       if (genreNames.some((g) => g === "action" || g === "adventure" || g === "science fiction" || g === "thriller")) {
         s += 14;
       }
     } else if (nowDay === 0) {
-      // Sunday — "Sunday Reset / Chill" (Comedy, Animation, Family, Drama comfort watches)
       if (genreNames.some((g) => g === "comedy" || g === "animation" || g === "family" || g === "drama")) {
         s += 14;
       }
     } else {
-      // Monday through Thursday — "Weekday Evenings" (Mystery, Crime, Documentary focus & intrigue)
       if (genreNames.some((g) => g === "mystery" || g === "crime" || g === "documentary")) {
         s += 10;
       }
     }
-    // Demand: the viewer's own watchlist votes for its headliner.
+
     if (watchSet.has(a.id)) s += 12;
-    // Rotation: recently headlined titles sit out (per-viewer Convex
-    // history). Short window on purpose — on churn shelves yesterday's
-    // hero may be gone tomorrow, so the penalty stays small and expires
-    // fast, always capped below the freshness bonus.
-    // Same-day picks carry no penalty — the recording write lands while
-    // the hero is on screen, and penalizing it would demote the hero
-    // under itself and cascade through the library on every mount.
+
+    if (ctx.viewerTasteVector && a.embedding && a.embedding.length === ctx.viewerTasteVector.length) {
+      let dot = 0;
+      for (let i = 0; i < ctx.viewerTasteVector.length; i++) {
+        dot += ctx.viewerTasteVector[i] * a.embedding[i];
+      }
+      const affinity = Math.max(0, Math.min(1, (dot - 0.5) / 0.45));
+      s += Math.round(affinity * 35);
+    }
+
     const last = lastPickAt.get(a.id);
     if (last != null) {
       const days = (now - last) / 86400000;
       if (days < 1) {
-        // Stable today — see comment above.
+        // Stable today
       } else if (days < 2) s -= 40;
       else if (days < 5) s -= 15;
     }
-    if (s > bestScore) {
-      bestScore = s;
-      best = a;
+
+    // Demote title the viewer just watched / exited from player
+    if (ctx.recentlyWatchedId && a.id === ctx.recentlyWatchedId) {
+      s -= 80;
     }
+
+    // Demote excluded hero to force advancement to the next candidate on rotation events
+    if (ctx.excludedHeroId && a.id === ctx.excludedHeroId) {
+      s -= 60;
+    }
+
+    // Tab-specific curation
+    if (ctx.tab === "movies") {
+      if (typeof a.runtimeMin === "number" && a.runtimeMin >= 40) s += 12;
+    } else if (ctx.tab === "shows") {
+      const isShow = genreNames.some((g) => g.includes("series") || g.includes("documentary") || g.includes("animation"));
+      if (isShow) s += 20;
+    }
+
+    scored.push({ asset: a, score: s });
+
     const ts = typeof ctx.publishedAt?.[a.id] === "number" ? (ctx.publishedAt?.[a.id] as number) : -Infinity;
-    // Fresh-only timestamp for the cold-start race: ancient "newest" titles
-    // (decay fully expired) don't qualify — without this, a 60-day-old
-    // shelf would headline on newness alone instead of scoring.
     let coldTs = -Infinity;
     if (ts > -Infinity) {
       const ageDays = Math.max(0, (now - ts) / 86400000);
@@ -278,19 +486,33 @@ export function pickSpotlight(
       coldBest = a;
     }
   }
-  // Cold start (no finished, resumed, watchlisted or previously picked
-  // titles): the newest arrival headlines, full stop. Everything else
-  // keeps the scored order above.
+
+  scored.sort((x, y) => y.score - x.score);
+
   if (
     coldBest &&
+    !ctx.viewerTasteVector &&
     completedSet.size === 0 &&
     continueIds.size === 0 &&
     watchSet.size === 0 &&
     (ctx.recentPicks ?? []).length === 0
   ) {
-    return coldBest;
+    const withoutCold = scored.filter((x) => x.asset.id !== coldBest!.id);
+    return [coldBest, ...withoutCold.map((x) => x.asset)];
   }
-  return best;
+
+  return scored.map((x) => x.asset);
+}
+
+export function pickSpotlight(
+  library: LibraryAsset[],
+  continueIds: Set<string>,
+  query: string,
+  filter: CatalogFilter,
+  ctx: SpotlightContext = {},
+): LibraryAsset | null {
+  const slate = pickSpotlightSlate(library, continueIds, query, filter, ctx);
+  return slate[0] ?? null;
 }
 
 /** Featured preparing title when the ready library has nothing to spotlight yet. */

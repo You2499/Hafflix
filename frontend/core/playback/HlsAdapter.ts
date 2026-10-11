@@ -940,6 +940,21 @@ function attachHlsJs(
 
   let errorStreak = 0;
   hls.on(Hls.Events.ERROR, (_event, data) => {
+    const httpStatus =
+      data.response?.code ??
+      (data.context as unknown as { xhr?: { status?: number } })?.xhr?.status ??
+      (data.networkDetails as unknown as { status?: number })?.status;
+
+    if (httpStatus === 401) {
+      console.warn("[Playback] HTTP 401 Unauthorized encountered. Terminating playback.");
+      handle.destroy();
+      video.dispatchEvent(new CustomEvent("playback-auth-expired"));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
+      }
+      return;
+    }
+
     if (!data.fatal) {
       errorStreak = 0;
       return;
@@ -1341,6 +1356,12 @@ async function probeFamilyStartIndex(
       headers: authHeaders,
       signal,
     });
+    if (playlistRes.status === 401) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
+      }
+      return -1;
+    }
     if (!playlistRes.ok) return -1;
     const playlistText = await playlistRes.text();
     const segLine = playlistText
@@ -1358,6 +1379,12 @@ async function probeFamilyStartIndex(
       },
       signal,
     });
+    if (segRes.status === 401) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
+      }
+      return -1;
+    }
     if (!segRes.ok && segRes.status !== 206) return -1;
     const reader = segRes.body?.getReader();
     if (!reader) return -1;
@@ -1432,6 +1459,14 @@ export async function attachHls(
       { cache: "no-store", credentials: "include", headers: authHeaders },
       MANIFEST_TIMEOUT_MS,
     );
+    if (response.status === 401) {
+      console.warn("[Playback] HTTP 401 Unauthorized fetching manifest. Triggering auth eviction.");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
+      }
+      video.dispatchEvent(new CustomEvent("playback-auth-expired"));
+      throw new Error("Playback authentication expired (401)");
+    }
     if (response.ok) {
       const text = await response.text();
       seed = parseMasterPlaylist(text, manifestUrl);

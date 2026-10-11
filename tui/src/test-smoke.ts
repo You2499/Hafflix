@@ -107,11 +107,11 @@ async function runSmokeTests() {
   assert.strictEqual(formatJobElapsed(completedJob), '2h 02m', 'Completed job must freeze at stage duration');
   console.log('  ✔ Formatters & Job Elapsed logic verified');
 
-  // 4. Serve/funnel detection (tolerant: stack may be down during smoke)
-  console.log('  Testing funnel detection...');
+  // 4. Serve/tunnel detection (tolerant: stack may be down during smoke)
+  console.log('  Testing tunnel & gateway detection...');
   const serveInfo = detectServeAccess();
   assert(serveInfo.localDevUrl.includes('3000'));
-  console.log(`  ✔ Serve: funnel=${serveInfo.funnelStatus}, node=${serveInfo.nodeName || 'none'}`);
+  console.log(`  ✔ Serve: tunnel=${serveInfo.tunnelStatus}, gateway=${serveInfo.gatewayUrl}`);
 
   // 5. Backend health check
   console.log('  Testing backend health check...');
@@ -125,9 +125,10 @@ async function runSmokeTests() {
   const watcher = new LogWatcher();
   const netEntries = watcher.tailNetworkLogs(LOG_DIR, 40);
   assert(Array.isArray(netEntries), 'tailNetworkLogs must return an entries array');
-  const funnelEntries = watcher.tailFunnelLog(LOG_DIR, 30);
-  assert(Array.isArray(funnelEntries), 'tailFunnelLog must return an entries array');
-  console.log(`  ✔ Poll tails return arrays (net=${netEntries.length}, funnel=${funnelEntries.length})`);
+  const tunnelEntries = watcher.tailTunnelLog(LOG_DIR, 30);
+  assert(Array.isArray(tunnelEntries), 'tailTunnelLog must return an entries array');
+  console.log(`  ✔ Poll tails return arrays (net=${netEntries.length}, tunnel=${tunnelEntries.length})`);
+
 
   console.log('🎉 ALL SMOKE TESTS PASSED SUCCESSFULLY!');
 }

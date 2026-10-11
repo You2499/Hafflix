@@ -290,21 +290,23 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
     }
 
     if (input === 'c') {
-      if (data.publicInfo.funnelUrl) {
-        copyToClipboard(data.publicInfo.funnelUrl);
+      const copyUrl = data.publicInfo.gatewayUrl || data.publicInfo.tunnelUrl || data.publicInfo.funnelUrl;
+      if (copyUrl) {
+        copyToClipboard(copyUrl);
         setCopiedFeedback(true);
-        setStatusMessage('✔ Public funnel link copied to clipboard');
+        setStatusMessage('✔ Permanent gateway link copied to clipboard');
       } else {
-        setStatusMessage('Funnel link not serving yet');
+        setStatusMessage('Gateway link not active yet');
       }
       return;
     }
 
     if (input === 't') {
       const ok = restartFunnel();
-      setStatusMessage(ok ? '↻ Funnel restarting — supervisor re-attaches shortly' : '▲ Funnel restart failed');
+      setStatusMessage(ok ? '↻ Cloudflare tunnel restarting — supervisor re-attaches shortly' : '▲ Tunnel restart failed');
       return;
     }
+
 
     if (input === 'o') {
       openInBrowser(data.publicInfo.adminUrl);
@@ -426,13 +428,14 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
               />
               <Box width={safeColumns} paddingX={1}>
                 <Text>
-                  <Text color="#737373">Serve: </Text>
-                  <Text color={data.publicInfo.funnelUrl ? 'cyanBright' : '#737373'} bold>
-                    {data.publicInfo.funnelUrl || 'funnel down'}
+                  <Text color="#737373">Gateway: </Text>
+                  <Text color={data.publicInfo.gatewayUrl ? 'cyanBright' : '#737373'} bold>
+                    {data.publicInfo.gatewayUrl || 'gateway down'}
                   </Text>
                   <Text color="#555555">  (tab 4 for details · [c] copy · [t] restart)</Text>
                 </Text>
               </Box>
+
             </Box>
           )}
 

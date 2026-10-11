@@ -81,6 +81,11 @@ class StingerMark(ApiModel):
     end_seconds: float | None = None
 
 
+class EditorialChip(ApiModel):
+    text: str
+    icon: str
+
+
 class LibraryAsset(ApiModel):
     id: str
     title: str
@@ -103,6 +108,9 @@ class LibraryAsset(ApiModel):
     credits_start_seconds: float | None = None
     has_post_credits: bool = False
     post_credit_stingers: list[StingerMark] = Field(default_factory=list)
+    embedding: list[float] | None = None
+    thematic_rails: list[str] = Field(default_factory=list)
+    spotlight_chips: list[EditorialChip] = Field(default_factory=list)
 
 
 class AssetMetadataUpdate(ApiModel):
@@ -110,6 +118,11 @@ class AssetMetadataUpdate(ApiModel):
     release_year: int | None = None
     synopsis: str | None = None
     poster_url: str | None = None
+    spotlight_chips: list[EditorialChip] | None = None
+
+
+class UpdateChipsPayload(ApiModel):
+    chips: list[EditorialChip]
 
 
 class ProcessingJobCard(ApiModel):
@@ -147,6 +160,7 @@ class TitleDisplay(ApiModel):
     x: float | None = None
     y: float | None = None
     w: float | None = None
+    rot: float | None = None
 
 
 class PlaybackSource(ApiModel):

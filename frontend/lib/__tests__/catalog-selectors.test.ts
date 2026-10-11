@@ -290,4 +290,103 @@ describe("catalog-selectors", () => {
     // Weekdays (e.g. Wednesday, day 3) boost Mystery / Crime Intrigue
     expect(pickSpotlight([action, mystery], new Set(), "", "all", { nowDay: 3, nowHour: 20 })?.id).toBe("mys");
   });
+
+  it("upgrades to dynamic thematic micro-rails without title duplication", () => {
+    const sciFi = asset({
+      id: "sf1",
+      title: "Interstellar Space",
+      genres: ["Science Fiction"],
+      thematic_rails: ["Mind Benders"],
+    });
+    const heist = asset({
+      id: "h1",
+      title: "The Gold Vault",
+      genres: ["Action", "Crime"],
+      thematic_rails: ["Adrenaline"],
+    });
+    const plain = asset({
+      id: "p1",
+      title: "Plain Drama",
+      genres: ["Drama"],
+    });
+
+    const rows = groupTitlesByGenre([sciFi, heist, plain], "recent");
+    const railTitles = rows.map((r) => r.genre);
+    expect(railTitles).toEqual(["Adrenaline", "Drama", "Mind Benders"]);
+    expect(rows[0].assets.map((a) => a.id)).toEqual(["h1"]);
+    expect(rows[1].assets.map((a) => a.id)).toEqual(["p1"]);
+    expect(rows[2].assets.map((a) => a.id)).toEqual(["sf1"]);
+  });
+
+  it("boosts candidate titles aligned with persistent viewer taste vector", () => {
+    // 4-dimensional normalized mock vectors for test clarity
+    const sciFiVector = [0.9, 0.4, 0.1, 0.0];
+    const romanceVector = [0.0, 0.1, 0.4, 0.9];
+    // Viewer who loves mind-bending sci-fi
+    const viewerTaste = [0.95, 0.3, 0.05, 0.0];
+
+    const sciFiMovie = asset({
+      id: "scifi-hero",
+      genres: ["Science Fiction"],
+      embedding: sciFiVector,
+    });
+    const romanceMovie = asset({
+      id: "romance-hero",
+      genres: ["Romance"],
+      embedding: romanceVector,
+    });
+
+    // Without taste vector, tiebreak or default scoring rules
+    // With taste vector, sci-fi candidate receives high affinity boost and wins spotlight
+    const pick = pickSpotlight([romanceMovie, sciFiMovie], new Set(), "", "all", {
+      viewerTasteVector: viewerTaste,
+      nowDay: 2,
+      nowHour: 14,
+    });
+    expect(pick?.id).toBe("scifi-hero");
+  });
+
+  it("smartly ranks genre rails using taste vectors, watchlist demand, and temporal fit", () => {
+    const actionMovie = asset({
+      id: "act-1",
+      title: "Speed Trap",
+      genres: ["Action"],
+      thematic_rails: ["High Octane"],
+      embedding: [0.9, 0.4, 0.1, 0.0],
+    });
+    const dramaMovie = asset({
+      id: "dra-1",
+      title: "Quiet Life",
+      genres: ["Drama"],
+      thematic_rails: ["Human Stories"],
+      embedding: [0.1, 0.1, 0.9, 0.4],
+    });
+    const horrorMovie = asset({
+      id: "hor-1",
+      title: "The Cellar",
+      genres: ["Horror"],
+      thematic_rails: ["Dark Suspense"],
+      embedding: [0.2, 0.8, 0.1, 0.5],
+    });
+
+    // 1. Viewer whose taste vector aligns with drama
+    const dramaViewer = [0.05, 0.1, 0.95, 0.3];
+    const tasteRows = groupTitlesByGenre([actionMovie, dramaMovie, horrorMovie], "recent", {
+      viewerTasteVector: dramaViewer,
+    });
+    expect(tasteRows[0].genre).toBe("Human Stories");
+
+    // 2. Watchlist demand moves Action to #1
+    const watchRows = groupTitlesByGenre([actionMovie, dramaMovie, horrorMovie], "recent", {
+      watchlistIds: ["act-1"],
+    });
+    expect(watchRows[0].genre).toBe("High Octane");
+
+    // 3. Late Night temporal fit boosts Dark Suspense
+    const nightRows = groupTitlesByGenre([actionMovie, dramaMovie, horrorMovie], "recent", {
+      nowHour: 23,
+    });
+    expect(["Dark Suspense", "High Octane"]).toContain(nightRows[0].genre);
+  });
 });
+

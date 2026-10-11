@@ -2,9 +2,7 @@
 # ==============================================================================
 # HAFFLIX CINEMA · STUDIO SHUTDOWN SEQUENCE
 # Gracefully terminates all services: supervisor, backend, frontends, worker,
-# video encoders, and terminal command centers.
-# Tailscale + Funnel are deliberately NEVER touched: the public link runs
-# 24/7 while the Mac is on and must survive stack restarts.
+# video encoders, terminal command centers, and Cloudflare tunnel.
 # Escalates to SIGKILL only after grace period, then verifies zero survivors.
 # ==============================================================================
 set -uo pipefail
@@ -102,7 +100,7 @@ repo_scoped_pids() {
   # PIDs matching a pgrep -f pattern that also belong to this repo checkout.
   # Unscoped patterns (notably multiprocessing helpers, which every Python
   # app spawns) would kill foreign processes on a shared machine.
-  local repo_dir pattern pid cmd
+  local repo_dir pattern pid cmd cwd
   repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   pattern="$1"
   for pid in $(pgrep -f "$pattern" 2>/dev/null || true); do
@@ -110,9 +108,14 @@ repo_scoped_pids() {
       continue
     fi
     cmd=$(ps -o command= -p "$pid" 2>/dev/null || true)
-    case "$cmd" in
-      *"$repo_dir"*) printf '%s\n' "$pid" ;;
-    esac
+    if [[ "$cmd" == *"$repo_dir"* ]]; then
+      printf '%s\n' "$pid"
+      continue
+    fi
+    cwd=$(lsof -a -p "$pid" -d cwd 2>/dev/null | awk '{print $NF}' || true)
+    if [[ "$cwd" == *"$repo_dir"* ]]; then
+      printf '%s\n' "$pid"
+    fi
   done
 }
 
@@ -126,6 +129,7 @@ kill_pids "Cinema Transcode Worker" $(collect_pids "app\.worker") || failed=1
 kill_pids "Studio TUI Dashboard" $(collect_pids "app\.tui|hafflix-tui|tui/dist/index\.js|dashboard\.sh") || failed=1
 kill_pids "Active Studio FFmpeg" $(repo_ffmpeg_pids) || failed=1
 kill_pids "Multiprocessing Helpers" $(repo_scoped_pids "multiprocessing\.(resource_tracker|spawn)") || failed=1
+kill_pids "Cloudflare Tunnel" $(collect_pids "cloudflared.*3001|cloudflared tunnel") || failed=1
 
 printf '\n\033[38;2;115;115;115m   ─────────────────────────────────────────────────────────────\033[0m\n'
 if [[ "$touched" -eq 0 ]]; then

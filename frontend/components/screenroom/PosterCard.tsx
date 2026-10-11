@@ -110,17 +110,15 @@ export function PosterCard({ asset, onOpenDetails, onPlay, playingId, eager }: P
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               ref={treatmentRef}
-              src={optimizedTreatment(asset.titleTreatmentUrl) ?? asset.titleTreatmentUrl}
+              src={optimizedTreatment(asset.titleTreatmentUrl, 640) ?? asset.titleTreatmentUrl}
               alt=""
-              width={600}
-              height={200}
               draggable={false}
               loading="lazy"
               fetchPriority="low"
               decoding="async"
               onLoad={() => setTreatmentLoaded(true)}
               onError={() => setTreatmentFailed(true)}
-              className={`w-full max-h-[44px] sm:max-h-[50px] object-contain object-bottom-left transition-opacity duration-150 ease-out ${
+              className={`block h-auto w-full select-none drop-shadow-xl transition-opacity duration-150 ease-out ${
                 showTreatment ? "opacity-100" : "opacity-0"
               }`}
             />

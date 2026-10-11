@@ -43,31 +43,121 @@ def _frame_quality(image: Image.Image) -> float:
 
 # Nudge offsets (seconds) tried when a pick lands on a blank/blurry frame.
 # Midpoints are advisory — a sharp frame 2-4s away beats a black frame
-# on-time for scrub previews. Bounded: original + 3 retries max, so bad
-# frames cost at most 4 extracts and good frames (the vast majority) cost 1.
-_NUDGE_OFFSETS = (0.0, 2.0, -2.0, 4.0)
+# on-time for scrub previews. Backward-first: a pick within 2s of EOF
+# (e.g. the last scene midpoint) must retry inward, never outward past
+# the container duration where no frame exists. Bounded: original + 4
+# retries max, so bad frames cost at most 5 extracts and good frames
+# (the vast majority) cost 1.
+_NUDGE_OFFSETS = (0.0, -2.0, 2.0, -4.0, 4.0)
+
+# Headroom kept from the probed container duration: timestamps at or
+# past EOF have no decodable frame (ffmpeg exits non-zero, cv2 returns
+# not-ok). Nudges landing in this zone are skipped without an extract.
+_EOF_HEADROOM_SECONDS = 0.25
 
 
-def _extract_frame(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
-    """Best-of-N extract: keep the sharpest non-blank frame near the target."""
+def _probe_duration_seconds(source: str) -> float | None:
+    """Best-effort container duration for EOF-aware nudge clamping.
+
+    Never raises: returns None when ffprobe is missing, slow, or the
+    file is unreadable, in which case callers fall back to
+    try-each-nudge resilience alone.
+    """
+    try:
+        import subprocess
+
+        try:
+            from app.config import settings
+
+            ffprobe = settings.ffprobe_binary
+        except Exception:
+            ffprobe = "ffprobe"
+        res = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                source,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout:
+            duration = float(res.stdout.strip().split()[0])
+            if duration > 0:
+                return duration
+    except Exception:
+        pass
+    return None
+
+
+def _extract_frame(
+    source: str,
+    time_seconds: float,
+    width: int,
+    height: int,
+    duration_seconds: float | None = None,
+) -> Image.Image:
+    """Best-of-N extract: keep the sharpest non-blank frame near the target.
+
+    Never lets one bad nudge fail the extract: each attempt is isolated,
+    out-of-range attempts (negative or past EOF) are skipped, and decode
+    failures fall through to the next nudge. Raises only when every
+    nudge fails (e.g. the source vanished mid-job); the atlas builder
+    catches even that and substitutes a placeholder so one bad timestamp
+    can never fail a thousand-frame stage.
+    """
     if time_seconds < 0:
         raise ValueError("thumbnail time must be non-negative")
     best: Image.Image | None = None
     best_score = float("-inf")
     seen: set[float] = set()
+    last_error: Exception | None = None
     for offset in _NUDGE_OFFSETS:
         attempt = time_seconds + offset
         if attempt < 0 or attempt in seen:
             continue
         seen.add(attempt)
-        image = _extract_frame_at(source, attempt, width, height)
+        if (
+            duration_seconds is not None
+            and duration_seconds > 0
+            and attempt > duration_seconds - _EOF_HEADROOM_SECONDS
+        ):
+            continue
+        try:
+            image = _extract_frame_at(source, attempt, width, height)
+        except Exception as exc:
+            last_error = exc
+            continue
         score = _frame_quality(image)
         if score > best_score:
             best, best_score = image, score
         if score >= 15.0:
             break
-    assert best is not None
-    return best
+    if best is not None:
+        return best
+    # All nudges skipped (past-EOF clamp) or failed: retry once clamped
+    # just inside EOF, where a decodable frame almost always exists.
+    # This heals picks whose original timestamp itself sat past the
+    # probed duration (scene rounding) without costing the common path.
+    if duration_seconds is not None and duration_seconds > 1.0:
+        clamped = max(0.0, duration_seconds - 0.5)
+        if clamped not in seen:
+            try:
+                return _extract_frame_at(source, clamped, width, height)
+            except Exception as exc:
+                last_error = exc
+    if last_error is not None:
+        raise RuntimeError(
+            f"unable to extract thumbnail at {time_seconds:.3f}s"
+        ) from last_error
+    raise RuntimeError(f"unable to extract thumbnail at {time_seconds:.3f}s")
 
 
 def _extract_frame_at(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
@@ -161,6 +251,7 @@ def build_thumbnail_atlas(
     heartbeat: Callable[[], None] | None = None,
     on_log: Callable[[str, str], None] | None = None,
     on_progress: Callable[[float, dict[str, Any] | None], None] | None = None,
+    duration_seconds: float | None = None,
 ) -> tuple[Path, Path]:
     if width <= 0 or height <= 0 or columns <= 0 or max_rows_per_sheet <= 0:
         raise ValueError("thumbnail dimensions, columns, and rows must be positive")
@@ -207,15 +298,48 @@ def build_thumbnail_atlas(
     last_progress_time = 0.0
     last_log_time = 0.0
     extracted = 0
+    fallbacks = 0
+    # EOF-aware nudges need the container duration. Prefer the caller's
+    # memoized probe (zero extra ffprobe); fall back to one best-effort
+    # probe here rather than failing past-EOF nudges blindly.
+    resolved_duration = duration_seconds
+    if resolved_duration is None:
+        resolved_duration = _probe_duration_seconds(source_str)
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cinema-thumb") as pool:
         future_to_idx = {
-            pool.submit(_extract_frame, source_str, choice.time_seconds, width, height): idx
+            pool.submit(
+                _extract_frame,
+                source_str,
+                choice.time_seconds,
+                width,
+                height,
+                resolved_duration,
+            ): idx
             for idx, choice in enumerate(choices)
         }
         for future in as_completed(future_to_idx):
             idx = future_to_idx[future]
-            images[idx] = future.result()
+            try:
+                images[idx] = future.result()
+            except Exception as exc:  # one bad frame must never fail the stage
+                fallbacks += 1
+                images[idx] = Image.new("RGB", (width, height), (16, 16, 16))
+                choice_time = choices[idx].time_seconds
+                # Throttle per-frame warnings: a dead source would otherwise
+                # emit thousands of log rows. First few at WARNING, rest at
+                # DEBUG, plus a summary after the loop.
+                if on_log and fallbacks <= 3:
+                    on_log(
+                        f"[THUMBNAILS] Thumbnail at {choice_time:.3f}s unavailable "
+                        f"({exc}); using placeholder ({fallbacks} so far)",
+                        "WARNING",
+                    )
+                elif on_log and fallbacks == 4:
+                    on_log(
+                        "[THUMBNAILS] Further thumbnail fallbacks will be counted silently",
+                        "WARNING",
+                    )
             extracted += 1
             if heartbeat:
                 heartbeat()
@@ -255,6 +379,13 @@ def build_thumbnail_atlas(
                     f"{fps:.1f} fps | ETA: {stage_eta}s",
                     "INFO",
                 )
+
+    if fallbacks and on_log:
+        on_log(
+            f"[THUMBNAILS] {fallbacks}/{total_choices} thumbnails used placeholders "
+            f"(undecodable timestamps skipped, atlas stays complete)",
+            "WARNING",
+        )
 
     # Phase 2 — assemble sheets in choice order (pixel-identical layout).
     # Poster = sharpest non-blank extracted frame by measured quality (the

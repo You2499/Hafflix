@@ -77,9 +77,10 @@ def _treatment_display(asset_dir: Path) -> TitleDisplay | None:
     x = _coord(display.get("x"), -25.0, 100.0)
     y = _coord(display.get("y"), -25.0, 100.0)
     w = _coord(display.get("w"), 10.0, 100.0)
-    if scale == 1.0 and x is None and y is None and w is None:
+    rot = _coord(display.get("rot"), -180.0, 180.0)
+    if scale == 1.0 and x is None and y is None and w is None and rot is None:
         return None
-    return TitleDisplay(scale=scale, x=x, y=y, w=w)
+    return TitleDisplay(scale=scale, x=x, y=y, w=w, rot=rot)
 
 
 def _stinger_marks(raw_json: str | None) -> list[StingerMark]:
@@ -119,18 +120,16 @@ def library(request: Request = None, response: Response = None) -> list[LibraryA
             select(
                 func.count(Asset.id),
                 func.max(Asset.updated_at),
+                func.group_concat(Asset.thematic_rails_json),
             ).where(Asset.state == "READY")
         ).one()
         cast_mark = session.execute(select(func.count(CastMember.id))).scalar()
         etag = hashlib.sha256(
-            f"{asset_mark[0]}|{asset_mark[1]}|{cast_mark}|{spotlight_id}".encode()
+            f"{asset_mark[0]}|{asset_mark[1]}|{asset_mark[2]}|{cast_mark}|{spotlight_id}".encode()
         ).hexdigest()[:32]
         etag_quoted = f'"{etag}"'
         if response is not None:
-            response.headers["ETag"] = etag_quoted
-            response.headers["Cache-Control"] = "private, no-cache"
-        if request is not None and request.headers.get("if-none-match") == etag_quoted:
-            raise HTTPException(status_code=304)
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         rows = session.scalars(
             select(Asset)
             .where(Asset.state == "READY")
@@ -246,6 +245,9 @@ def library(request: Request = None, response: Response = None) -> list[LibraryA
                     credits_start_seconds=row.credits_start_seconds,
                     has_post_credits=bool(row.has_post_credits),
                     post_credit_stingers=_stinger_marks(row.post_credit_stingers_json),
+                    embedding=json.loads(row.embedding_json) if row.embedding_json else None,
+                    thematic_rails=json.loads(row.thematic_rails_json or "[]"),
+                    spotlight_chips=json.loads(row.spotlight_chips_json or "[]") if getattr(row, "spotlight_chips_json", None) else [],
                 )
             )
         if healed:

@@ -25,7 +25,7 @@ TITLE_META_FILENAME = "title-treatment.json"
 TITLE_SOURCE_STEM = "title-treatment-source"
 SOURCE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 TMP_ROOT_NAME = "tmp"
-TMP_TTL_SECONDS = 24 * 3600
+TMP_TTL_SECONDS = 3600
 
 
 class TitleBandPayload(BaseModel):
@@ -42,6 +42,8 @@ class DetectResponse(BaseModel):
     width: int
     height: int
     bands: list[TitleBandPayload]
+    source_url: str | None = None
+    params: dict[str, object] | None = None
 
 
 class TitleParams(BaseModel):
@@ -50,9 +52,11 @@ class TitleParams(BaseModel):
     y: float = Field(ge=0.0, le=1.0)
     w: float = Field(gt=0.0, le=1.0)
     h: float = Field(gt=0.0, le=1.0)
-    mode: str = Field(default="keyed", pattern="^(keyed|flat)$")
+    mode: str = Field(default="ai", pattern="^(ai|color_match|keyed|flat)$")
     feather: int = Field(default=1, ge=0, le=8)
     threshold: int | None = Field(default=None, ge=0, le=1000)
+    match_color: str | None = Field(default=None, max_length=16)
+    tolerance: int | None = Field(default=None, ge=1, le=150)
     # Overlay display scale (fraction of the designed width) applied by
     # every render site. Lets admins shrink oversized legacy treatments
     # with a live preview instead of re-cutting the PNG.
@@ -63,6 +67,7 @@ class TitleParams(BaseModel):
     display_x: float | None = Field(default=None, ge=-25.0, le=100.0)
     display_y: float | None = Field(default=None, ge=-25.0, le=100.0)
     display_w: float | None = Field(default=None, ge=10.0, le=100.0)
+    display_rot: float | None = Field(default=None, ge=-180.0, le=180.0)
     # Remnant declutter (0-3): higher levels judge large background
     # remnants by letterform shape instead of exempting giants, and raise
     # the noise floor. 0 preserves the legacy output exactly.
@@ -82,6 +87,7 @@ class DisplayUpdate(BaseModel):
     x: float | None = Field(default=None, ge=-25.0, le=100.0)
     y: float | None = Field(default=None, ge=-25.0, le=100.0)
     w: float | None = Field(default=None, ge=10.0, le=100.0)
+    rot: float | None = Field(default=None, ge=-180.0, le=180.0)
 
 
 class CurrentResponse(BaseModel):
@@ -181,23 +187,37 @@ def detect(asset_id: str, image: UploadFile = File(...)) -> DetectResponse:
     token = uuid4().hex
     directory = _token_dir(token)
     directory.mkdir(parents=True, exist_ok=True)
-    suffix = Path(image.filename or "poster.png").suffix.lower() or ".png"
-    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
-        raise HTTPException(status_code=400, detail="image must be PNG, JPEG, or WebP")
-    target = directory / f"source{suffix}"
+    from PIL import Image as PilImage
+    from PIL import UnidentifiedImageError
+
     try:
-        with target.open("wb") as dst:
-            shutil.copyfileobj(image.file, dst)
+        raw = image.file.read()
     finally:
         image.file.close()
+    if not raw or len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=422, detail="image must be non-empty and under 20 MB")
+
+    try:
+        parsed = PilImage.open(io.BytesIO(raw))
+        parsed.load()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="image must be a valid image file") from exc
+
+    suffix = Path(image.filename or "artwork.png").suffix.lower()
+    if suffix not in SOURCE_SUFFIXES:
+        suffix = ".png"
+    target = directory / f"source{suffix}"
+    if suffix in SOURCE_SUFFIXES and parsed.format in ("PNG", "JPEG", "WEBP"):
+        target.write_bytes(raw)
+    else:
+        parsed.save(target, format="PNG")
+
     try:
         bands = detect_title_bands(target)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    from PIL import Image as PilImage
 
-    with PilImage.open(target) as handle:
-        width, height = handle.size
+    width, height = parsed.size
     return DetectResponse(
         token=token,
         width=width,
@@ -220,6 +240,8 @@ def preview(asset_id: str, params: TitleParams) -> Response:
             feather=params.feather,
             threshold=params.threshold,
             declutter=params.declutter,
+            match_color=params.match_color,
+            tolerance=params.tolerance,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -251,6 +273,8 @@ def save(asset_id: str, params: TitleParams) -> SaveResponse:
             feather=params.feather,
             threshold=params.threshold,
             declutter=params.declutter,
+            match_color=params.match_color,
+            tolerance=params.tolerance,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -265,12 +289,22 @@ def save(asset_id: str, params: TitleParams) -> SaveResponse:
         image = image.resize(
             (1200, max(1, round(image.height * ratio))), PilImage.LANCZOS
         )
+    if image.height > 800:
+        from PIL import Image as PilImage
+
+        ratio = 800 / image.height
+        image = image.resize(
+            (max(1, round(image.width * ratio)), 800), PilImage.LANCZOS
+        )
     target = asset_dir / TITLE_FILENAME
-    image.save(target, optimize=True)
+    image.save(target, format="PNG", optimize=True, compress_level=9)
     try:
         target.chmod(0o644)
     except OSError:
         pass
+    for stray in asset_dir.glob("title-treatment*.tmp*"):
+        with suppress(OSError):
+            stray.unlink()
     # Persist the source poster alongside the overlay so the Metadata
     # tab can re-open this exact treatment for editing later.
     source_ext = source.suffix.lower()
@@ -291,6 +325,8 @@ def save(asset_id: str, params: TitleParams) -> SaveResponse:
         "feather": params.feather,
         "threshold": params.threshold,
         "declutter": params.declutter,
+        "match_color": params.match_color,
+        "tolerance": params.tolerance,
         "display": {
             k: v
             for k, v in {
@@ -298,6 +334,7 @@ def save(asset_id: str, params: TitleParams) -> SaveResponse:
                 "x": params.display_x,
                 "y": params.display_y,
                 "w": params.display_w,
+                "rot": params.display_rot,
             }.items()
             if v is not None
         },
@@ -318,7 +355,7 @@ def save(asset_id: str, params: TitleParams) -> SaveResponse:
     )
 
 
-def _sync_treatment_to_convex_if_ready(asset_id: str, treatment_url: str) -> None:
+def _sync_treatment_to_convex_if_ready(asset_id: str, treatment_url: str | None = None) -> None:
     try:
         with SessionLocal() as session:
             asset = session.get(Asset, asset_id)
@@ -372,13 +409,19 @@ def _sync_treatment_to_convex_if_ready(asset_id: str, treatment_url: str) -> Non
                 else None
             )
             badges = json.loads(asset.quality_badges_json or "{}")
+            try:
+                genres = json.loads(asset.genres_json or "[]")
+            except (ValueError, TypeError):
+                genres = []
+            from app.api.library import _treatment_display
+            disp = _treatment_display(asset_dir)
             sync_payload = build_sync_payload(
                 asset_id=asset.id,
                 title=asset.title,
                 synopsis=asset.synopsis,
                 release_year=asset.release_year,
                 runtime_min=asset.runtime_min if hasattr(asset, "runtime_min") else None,
-                genres=[],
+                genres=genres,
                 poster_url=asset.poster_url,
                 backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
                 duration_seconds=asset.duration_seconds or 0.0,
@@ -386,8 +429,9 @@ def _sync_treatment_to_convex_if_ready(asset_id: str, treatment_url: str) -> Non
                 tint_color=poster_tint,
                 poster_tint=poster_tint,
                 backdrop_tint=backdrop_tint,
-                title_treatment_url=treatment_url,
+                title_treatment_url=treatment_url if treatment_url else None,
                 title_treatment_source_url=source_url,
+                title_treatment_display=disp.model_dump() if disp else None,
             )
             sync_movie_to_convex(sync_payload)
     except Exception:
@@ -402,12 +446,23 @@ def save_png(
     display_x: float | None = Form(default=None, ge=-25.0, le=100.0),
     display_y: float | None = Form(default=None, ge=-25.0, le=100.0),
     display_w: float | None = Form(default=None, ge=10.0, le=100.0),
+    display_rot: float | None = Form(default=None, ge=-180.0, le=180.0),
+    x: float | None = Form(default=None, ge=0.0, le=1.0),
+    y: float | None = Form(default=None, ge=0.0, le=1.0),
+    w: float | None = Form(default=None, ge=0.0, le=1.0),
+    h: float | None = Form(default=None, ge=0.0, le=1.0),
+    feather: int | None = Form(default=None, ge=0, le=8),
+    threshold: int | None = Form(default=None, ge=0, le=1000),
+    match_color: str | None = Form(default=None),
+    tolerance: int | None = Form(default=None, ge=1, le=150),
+    declutter: int | None = Form(default=None, ge=0, le=3),
+    mode: str | None = Form(default=None),
+    token: str | None = Form(default=None),
 ) -> SaveResponse:
-    """Persist a manually refined overlay PNG (eraser-canvas output).
+    """Persist a manually refined or direct overlay PNG.
 
     The pixels are admin-approved, so no keying runs here — validate,
-    cap, optimize, and store with manual mode + display geometry. Re-edit
-    loads this file back as the refine base.
+    cap, optimize, and store with manual/direct mode + display geometry.
     """
     with SessionLocal() as session:
         asset = _asset_or_404(session, asset_id)
@@ -421,43 +476,102 @@ def save_png(
     finally:
         image.file.close()
     if not raw or len(raw) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=422, detail="image must be a non-empty PNG under 20 MB")
+        raise HTTPException(status_code=422, detail="image must be a non-empty image under 20 MB")
     try:
         parsed = PilImage.open(io.BytesIO(raw))
         parsed.load()
     except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail="image must be a valid PNG") from exc
+        raise HTTPException(status_code=422, detail="image must be a valid image file") from exc
     overlay = parsed.convert("RGBA")
     if overlay.width > 1200:
         ratio = 1200 / overlay.width
         overlay = overlay.resize(
             (1200, max(1, round(overlay.height * ratio))), PilImage.LANCZOS
         )
+    if overlay.height > 800:
+        ratio = 800 / overlay.height
+        overlay = overlay.resize(
+            (max(1, round(overlay.width * ratio)), 800), PilImage.LANCZOS
+        )
     asset_dir = Path(settings.library_root) / "assets" / asset_id_val
     asset_dir.mkdir(parents=True, exist_ok=True)
     target = asset_dir / TITLE_FILENAME
-    overlay.save(target, optimize=True)
+    overlay.save(target, format="PNG", optimize=True, compress_level=9)
     try:
         target.chmod(0o644)
     except OSError:
         pass
-    meta = {
-        "mode": "manual",
-        "declutter": None,
-        "display": {
-            k: v
-            for k, v in {
-                "scale": display_scale,
-                "x": display_x,
-                "y": display_y,
-                "w": display_w,
-            }.items()
-            if v is not None
-        },
+    for stray in asset_dir.glob("title-treatment*.tmp*"):
+        with suppress(OSError):
+            stray.unlink()
+    if token:
+        with suppress(Exception):
+            shutil.rmtree(_token_dir(token), ignore_errors=True)
+
+    def _num(val: object) -> float | None:
+        if hasattr(val, "default"):
+            val = getattr(val, "default")
+        if isinstance(val, (int, float)):
+            return float(val)
+        return None
+
+    disp_meta: dict[str, float] = {}
+    scale_val = _num(display_scale) or 1.0
+    disp_meta["scale"] = scale_val
+    for k, raw_v in [("x", display_x), ("y", display_y), ("w", display_w), ("rot", display_rot)]:
+        v_num = _num(raw_v)
+        if v_num is not None:
+            disp_meta[k] = v_num
+
+    meta_path = asset_dir / TITLE_META_FILENAME
+    existing_meta: dict[str, object] = {}
+    if meta_path.is_file():
+        try:
+            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing_meta = loaded
+        except (OSError, ValueError):
+            pass
+
+    dec_val = _num(declutter)
+    target_mode = (
+        getattr(mode, "default", mode) if hasattr(mode, "default") else mode
+    ) or "manual"
+    meta: dict[str, object] = {
+        "mode": target_mode,
+        "declutter": int(dec_val) if dec_val is not None else (existing_meta.get("declutter") if target_mode != "direct" else None),
+        "display": disp_meta,
         "width": overlay.width,
         "height": overlay.height,
     }
-    (asset_dir / TITLE_META_FILENAME).write_text(
+    # Preserve or update cut box & keying dials if present (skip inheriting old extraction for direct uploads)
+    if target_mode != "direct":
+        for k, val in [
+            ("x", x),
+            ("y", y),
+            ("w", w),
+            ("h", h),
+            ("feather", feather),
+            ("threshold", threshold),
+            ("tolerance", tolerance),
+        ]:
+            val_num = _num(val)
+            if val_num is not None:
+                meta[k] = int(val_num) if k in ("feather", "threshold", "tolerance") else val_num
+            elif k in existing_meta and existing_meta[k] is not None:
+                meta[k] = existing_meta[k]
+
+        match_color_val = (
+            getattr(match_color, "default", match_color)
+            if hasattr(match_color, "default")
+            else match_color
+        )
+        if match_color_val:
+            meta["match_color"] = match_color_val
+        elif "match_color" in existing_meta and existing_meta["match_color"]:
+            meta["match_color"] = existing_meta["match_color"]
+
+    meta_path.write_text(
         json.dumps(meta, indent=2), encoding="utf-8"
     )
     treatment_url = media_file_url(asset_id, TITLE_FILENAME, target)
@@ -485,10 +599,11 @@ def replace_source(
     ``title-treatment.png`` and its meta (band box, mode, display geometry)
     exactly as they are.
 
-    With ``set_as_poster`` the same upload also becomes ``poster_custom``:
-    every poster-driven surface (Processing modal, Watchlist, History,
-    Published hero, Convex ``posterUrl``) renders ``posterUrl`` first, so a
-    source-only swap would otherwise stay invisible there.
+    With ``set_as_poster`` (defaults to False) the same upload also becomes
+    ``poster_custom``: every poster-driven surface (Processing modal,
+    Watchlist, History, Published hero, Convex ``posterUrl``) renders
+    ``posterUrl`` first. Leaving it False updates only the extractor's source
+    poster without altering the movie's main cover across the app.
     """
     with SessionLocal() as session:
         asset = _asset_or_404(session, asset_id)
@@ -512,8 +627,21 @@ def replace_source(
         parsed = PilImage.open(io.BytesIO(raw))
         parsed.load()
     except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail="image must be a valid PNG, JPEG, or WebP") from exc
+        raise HTTPException(status_code=422, detail="image must be a valid image file") from exc
     width, height = parsed.size
+    if width > 2000 or height > 3000:
+        ratio = min(2000 / width, 3000 / height)
+        opt_w, opt_h = max(1, round(width * ratio)), max(1, round(height * ratio))
+        parsed = parsed.resize((opt_w, opt_h), PilImage.LANCZOS)
+        width, height = opt_w, opt_h
+        opt_buf = io.BytesIO()
+        if suffix in (".jpg", ".jpeg"):
+            parsed.convert("RGB").save(opt_buf, format="JPEG", quality=92, optimize=True)
+        elif suffix == ".webp":
+            parsed.save(opt_buf, format="WEBP", quality=92, method=6)
+        else:
+            parsed.save(opt_buf, format="PNG", optimize=True)
+        raw = opt_buf.getvalue()
 
     asset_dir = Path(settings.library_root) / "assets" / asset_id_val
     if not (asset_dir / TITLE_FILENAME).is_file() and _stored_source(asset_dir) is None:
@@ -532,10 +660,12 @@ def replace_source(
         target.chmod(0o644)
     except OSError as exc:
         raise HTTPException(status_code=500, detail="unable to store source poster") from exc
-    # NOTE: `Form(default=False)` is only resolved by FastAPI's request
-    # parsing — direct calls (tests, internal callers) see the truthy
-    # FormInfo marker, so only an explicit True opts in.
-    as_poster = set_as_poster is True
+
+    if hasattr(set_as_poster, "default"):
+        as_poster = bool(getattr(set_as_poster, "default"))
+    else:
+        as_poster = bool(set_as_poster)
+
     if as_poster:
         from app.storage.filesystem import LibraryStorage
 
@@ -597,11 +727,21 @@ def edit_token(asset_id: str) -> DetectResponse:
 
     with PilImage.open(workspace_source) as handle:
         width, height = handle.size
+    source_url = media_file_url(asset_id, stored.name, stored)
+    meta_path = asset_dir / TITLE_META_FILENAME
+    params: dict[str, object] | None = None
+    if meta_path.is_file():
+        try:
+            params = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            params = None
     return DetectResponse(
         token=token,
         width=width,
         height=height,
         bands=[_band_payload(band) for band in bands],
+        source_url=source_url,
+        params=params,
     )
 
 
@@ -663,9 +803,13 @@ def update_display(asset_id: str, body: DisplayUpdate) -> CurrentResponse:
     display["x"] = body.x
     display["y"] = body.y
     display["w"] = body.w
+    display["rot"] = body.rot
     meta["display"] = {k: v for k, v in display.items() if v is not None or k == "scale"}
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     _touch_asset(asset_id_val)
+    _sync_treatment_to_convex_if_ready(
+        asset_id, media_file_url(asset_id, TITLE_FILENAME, asset_dir / TITLE_FILENAME)
+    )
     return CurrentResponse(
         url=media_file_url(asset_id, TITLE_FILENAME, asset_dir / TITLE_FILENAME),
         params=meta,
@@ -689,4 +833,5 @@ def remove(asset_id: str) -> None:
         with suppress(OSError):
             stale.unlink(missing_ok=True)
     _touch_asset(asset_id_val)
+    _sync_treatment_to_convex_if_ready(asset_id_val, None)
     return None

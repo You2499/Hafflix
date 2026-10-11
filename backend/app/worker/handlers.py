@@ -23,6 +23,7 @@ from app.db import (
     Asset,
     AssetVersion,
     AudioRendition,
+    CastMember,
     IFrameSet,
     PlaybackQualification,
     ProcessingJob,
@@ -678,6 +679,10 @@ class ProductionHandlers:
         context.log(f"[THUMBNAILS] Generating WebP scrubber sprite sheets for {len(choices)} frames...", "INFO")
         context.update_progress(0.0, {"step": f"0/{len(choices)} thumbnails"})
 
+        try:
+            probe_duration = self._probe(context).duration_seconds
+        except Exception:
+            probe_duration = None
         atlas_path, index_path = build_thumbnail_atlas(
             self._source(context),
             choices,
@@ -685,6 +690,7 @@ class ProductionHandlers:
             heartbeat=safe_heartbeat,
             on_log=lambda msg, lvl="INFO": context.log(msg, lvl),
             on_progress=context.update_progress,
+            duration_seconds=probe_duration,
         )
         old_sets = tuple(
             context.session.scalars(
@@ -2358,13 +2364,137 @@ class ProductionHandlers:
             )
 
             badges = _json.loads(asset.quality_badges_json or "{}")
+            genres_list = _json.loads(asset.genres_json or "[]") if getattr(asset, "genres_json", None) else []
+            cast_rows = list(
+                context.session.scalars(
+                    select(CastMember.name)
+                    .where(CastMember.asset_id == asset.id)
+                    .order_by(CastMember.cast_order)
+                    .limit(6)
+                )
+            )
+
+            emb_vec = None
+            thematic_rails = []
+            try:
+                from app.analysis.embedding import embedding_engine
+                from app.analysis.screenplay import parse_vtt_dialogue, distill_screenplay
+                from app.analysis.vision import sample_keyframe_scenes
+
+                # Extract dialogue from screenplay VTT
+                vtt_candidates = list(asset_dir.glob("**/subtitles/*.vtt"))
+                dialogue_text = None
+                dialogue_keywords = []
+                if vtt_candidates:
+                    vtt_file = vtt_candidates[0]
+                    for cand in vtt_candidates:
+                        if "subtitle-1" in cand.name or "en" in cand.name.lower():
+                            vtt_file = cand
+                            break
+                    dialogue_lines = parse_vtt_dialogue(vtt_file)
+                    dialogue_text, dialogue_keywords = distill_screenplay(dialogue_lines)
+
+                # Sample timeline keyframe scenes from trickplay atlas
+                keyframe_images = sample_keyframe_scenes(asset_dir)
+
+                emb_vec, thematic_rails = embedding_engine.embed_movie_multimodal(
+                    title=asset.title,
+                    synopsis=asset.synopsis,
+                    tagline=getattr(asset, "tagline", None),
+                    genres=genres_list,
+                    cast_names=cast_rows,
+                    dialogue_text=dialogue_text,
+                    dialogue_keywords=dialogue_keywords,
+                    keyframe_images=keyframe_images,
+                )
+                asset.embedding_json = _json.dumps(emb_vec)
+                asset.thematic_rails_json = _json.dumps(thematic_rails)
+                context.session.commit()
+                context.log(
+                    f"[PUBLISH] Hafflix Intelligence: generated 256d multimodal vector ({len(keyframe_images)} scenes) & rails {thematic_rails}",
+                    "SUCCESS",
+                )
+            except Exception as emb_exc:
+                context.log(f"[PUBLISH] Multimodal embedding skipped (non-blocking): {emb_exc}", "WARNING")
+            finally:
+                try:
+                    embedding_engine.unload()
+                except Exception:
+                    pass
+
+            spotlight_chips = []
+            try:
+                from app.analysis.cluster_naming import generate_editorial_chips
+                from app.tmdb.client import TmdbClient
+
+                directors = []
+                tagline = getattr(asset, "tagline", None)
+                talent_dossier = None
+                if getattr(asset, "tmdb_id", None) and settings.tmdb_read_token:
+                    try:
+                        tmdb_client = TmdbClient(settings.tmdb_read_token)
+                        details = tmdb_client.movie_details(asset.tmdb_id)
+                        directors = [m.name for m in details.crew if m.job == "Director"]
+                        if not tagline and details.tagline:
+                            tagline = details.tagline
+                        talent_dossier = tmdb_client.get_talent_dossier(
+                            asset.tmdb_id,
+                            dialogue_keywords=dialogue_keywords if "dialogue_keywords" in locals() else None,
+                        )
+                    except Exception:
+                        pass
+
+                audio_ch = badges.get("audio_channels") or 2
+                audio_layout = "5.1 Cinema Surround" if audio_ch >= 6 else ("7.1 Studio Surround" if audio_ch >= 8 else "Stereo")
+                audio_info = {
+                    "channels": audio_ch,
+                    "audio_label": badges.get("audio_label", "Cinema Audio"),
+                    "layout": audio_layout,
+                }
+                v_w = badges.get("primary_width", 1920)
+                v_h = badges.get("primary_height", 1080)
+                v_ratio = round(v_w / v_h, 2) if v_h > 0 else 1.78
+                aspect_ratio_str = "2.40:1 Anamorphic Scope" if v_ratio >= 2.30 else ("2.00:1 Univisium" if v_ratio >= 1.95 else ("1.85:1 Flat" if v_ratio >= 1.80 else "16:9 Widescreen"))
+                video_info = {
+                    "width": v_w,
+                    "height": v_h,
+                    "aspect_ratio": aspect_ratio_str,
+                    "pacing": "Kinetic High-Paced Cuts" if v_ratio >= 2.30 else "Atmospheric Vistas",
+                    "scene_count": len(keyframe_images) * 10 if "keyframe_images" in locals() and keyframe_images else 50,
+                }
+
+                spotlight_chips = generate_editorial_chips(
+                    title=asset.title,
+                    synopsis=asset.synopsis,
+                    genres=genres_list,
+                    primary_shelf=thematic_rails[0] if thematic_rails else None,
+                    directors=directors,
+                    cast=cast_rows,
+                    tagline=tagline,
+                    talent_dossier=talent_dossier,
+                    dialogue_text=dialogue_text if "dialogue_text" in locals() else None,
+                    dialogue_keywords=dialogue_keywords if "dialogue_keywords" in locals() else None,
+                    audio_info=audio_info,
+                    video_info=video_info,
+                )
+                asset.spotlight_chips_json = _json.dumps(spotlight_chips)
+                context.session.commit()
+                context.log(
+                    f"[PUBLISH] Hafflix Intelligence: generated editorial spotlight chips {spotlight_chips}",
+                    "SUCCESS",
+                )
+            except Exception as chip_exc:
+                context.log(f"[PUBLISH] Editorial chips generation skipped: {chip_exc}", "WARNING")
+
+            from app.api.library import _treatment_display
+            disp = _treatment_display(asset_dir)
             payload = build_sync_payload(
                 asset_id=asset.id,
                 title=asset.title,
                 synopsis=asset.synopsis,
                 release_year=asset.release_year,
                 runtime_min=asset.runtime_min if hasattr(asset, "runtime_min") else None,
-                genres=[],
+                genres=genres_list,
                 poster_url=asset.poster_url,
                 backdrop_url=asset.backdrop_url if hasattr(asset, "backdrop_url") else None,
                 duration_seconds=asset.duration_seconds or 0.0,
@@ -2374,14 +2504,19 @@ class ProductionHandlers:
                 backdrop_tint=backdrop_tint,
                 title_treatment_url=treatment_url,
                 title_treatment_source_url=treatment_source_url,
+                title_treatment_display=disp.model_dump() if disp else None,
+                embedding=emb_vec,
+                thematic_rails=thematic_rails,
+                spotlight_chips=spotlight_chips,
             )
-            sync_movie_to_convex(payload)
+            sync_movie_to_convex(payload, blocking=True)
             context.log(
-                f"[PUBLISH] Convex movie sync dispatched (poster_tint: {poster_tint}, backdrop_tint: {backdrop_tint})",
+                f"[PUBLISH] Convex movie sync completed (poster_tint: {poster_tint}, backdrop_tint: {backdrop_tint}, rails: {len(thematic_rails)})",
                 "INFO",
             )
-        except Exception:
-            context.log("[PUBLISH] Convex sync dispatch failed (non-blocking)", "WARNING")
+        except Exception as exc:
+            import traceback
+            context.log(f"[PUBLISH] Convex sync dispatch failed: {exc}\n{traceback.format_exc()}", "WARNING")
 
         return ("PUBLISHED",)
 

@@ -1,17 +1,80 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
+import type { LibraryAsset, ProcessingJobCard, SpotlightChip } from "@/types/v3";
 import { etaLabel, viewerDuration } from "@/lib/catalog-selectors";
 import { optimizedTreatment } from "@/lib/treatment";
 import { TitleArtwork } from "./TitleArtwork";
 import { hrefForWatch, prewarmTitle } from "@/lib/watch-handoff";
 import { ActionButton } from "./primitives/ActionButton";
 import { ProgressRule } from "./primitives/ProgressRule";
+import {
+  Clapperboard,
+  Video,
+  User,
+  Flame,
+  Sparkles,
+  Zap,
+  Shield,
+  Sword,
+  Popcorn,
+  Car,
+  Film,
+  Star,
+  Heart,
+  Compass,
+  Mountain,
+  Trophy,
+} from "lucide-react";
+
+function ChipIcon({ name, className = "size-3.5 sm:size-[18px] shrink-0" }: { name: string; className?: string }) {
+  const icon = name.toLowerCase().trim();
+  switch (icon) {
+    case "clapperboard":
+      return <Clapperboard className={`${className} text-amber-400`} aria-hidden="true" />;
+    case "video":
+      return <Video className={`${className} text-sky-400`} aria-hidden="true" />;
+    case "user":
+    case "users":
+      return <User className={`${className} text-zinc-300`} aria-hidden="true" />;
+    case "flame":
+    case "fire":
+      return <Flame className={`${className} text-orange-400`} aria-hidden="true" />;
+    case "zap":
+    case "lightning":
+      return <Zap className={`${className} text-yellow-400`} aria-hidden="true" />;
+    case "shield":
+      return <Shield className={`${className} text-emerald-400`} aria-hidden="true" />;
+    case "sword":
+    case "swords":
+      return <Sword className={`${className} text-rose-400`} aria-hidden="true" />;
+    case "popcorn":
+      return <Popcorn className={`${className} text-amber-300`} aria-hidden="true" />;
+    case "car":
+      return <Car className={`${className} text-cyan-400`} aria-hidden="true" />;
+    case "star":
+      return <Star className={`${className} text-yellow-300`} aria-hidden="true" />;
+    case "heart":
+      return <Heart className={`${className} text-rose-400`} aria-hidden="true" />;
+    case "compass":
+      return <Compass className={`${className} text-teal-400`} aria-hidden="true" />;
+    case "mountain":
+      return <Mountain className={`${className} text-teal-300`} aria-hidden="true" />;
+    case "trophy":
+      return <Trophy className={`${className} text-amber-400`} aria-hidden="true" />;
+    case "film":
+      return <Film className={`${className} text-zinc-300`} aria-hidden="true" />;
+    case "sparkles":
+    case "sparkle":
+    default:
+      return <Sparkles className={`${className} text-amber-300`} aria-hidden="true" />;
+  }
+}
 
 interface SpotlightProps {
   asset?: LibraryAsset | null;
   job?: ProcessingJobCard | null;
+  chips?: SpotlightChip[] | null;
   onOpenDetails?: (asset: LibraryAsset) => void;
   onOpenJob?: (job: ProcessingJobCard) => void;
   /** Fires once when the card is fully revealed (photo + text together). */
@@ -28,12 +91,14 @@ interface SpotlightProps {
  * - Action cluster (Play + More info OR preparing pill + ETA + progress).
  * - Zero AI Slop: No pulsing, no fake spinners, no weird gradients.
  */
-export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: SpotlightProps) {
+export function Spotlight({ asset, job, chips: propChips, onOpenDetails, onOpenJob, onReady }: SpotlightProps) {
   const [treatmentFailed, setTreatmentFailed] = useState(false);
   const [treatmentLoaded, setTreatmentLoaded] = useState(false);
   const [treatmentTimedOut, setTreatmentTimedOut] = useState(false);
   const [heroSettled, setHeroSettled] = useState(false);
   const treatmentImgRef = useRef<HTMLImageElement | null>(null);
+
+  const chips = propChips ?? asset?.spotlightChips ?? asset?.spotlight_chips ?? null;
 
   const isProcessing = !asset && Boolean(job);
   const title = asset?.title ?? job?.title ?? "";
@@ -139,6 +204,12 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
           showAll ? "opacity-0" : "opacity-100"
         }`}
       >
+        {/* Top-Right Skeleton Chips: Vertically stacked matching live geometry */}
+        <div className="absolute top-4 right-4 sm:top-6 sm:right-6 md:top-8 md:right-8 lg:top-8 lg:right-10 z-20 flex flex-col items-end gap-2 sm:gap-2.5 pointer-events-none">
+          <div className="h-[30px] sm:h-11 w-44 sm:w-56 rounded-[8px] bg-[#1C1C1C] animate-pulse" />
+          <div className="h-[30px] sm:h-11 w-56 sm:w-72 rounded-[8px] bg-[#1C1C1C] animate-pulse" />
+        </div>
+
         <div className="flex min-h-[440px] w-full flex-col justify-end px-5 pb-6 pt-16 sm:min-h-[560px] sm:px-8 sm:pb-8 md:px-10 lg:min-h-[75vh] lg:px-12 lg:pb-10 xl:px-14">
           <div className="w-full max-w-[620px] lg:max-w-[700px] space-y-4">
             <div className="h-[56px] sm:h-[96px] md:h-[128px] lg:h-[160px] w-3/4 max-w-[420px] rounded-md bg-[#1C1C1C] animate-pulse" />
@@ -149,8 +220,8 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
               <div className="h-4 w-[65%] rounded bg-[#181818] animate-pulse" />
             </div>
             <div className="flex items-center gap-3 pt-3">
-              <div className="h-11 sm:h-12 w-32 rounded-[16px] bg-[#222222] animate-pulse" />
-              <div className="h-11 sm:h-12 w-28 rounded-[16px] bg-[#181818] animate-pulse" />
+              <div className="h-11 sm:h-12 w-32 rounded-[8px] bg-[#222222] animate-pulse" />
+              <div className="h-11 sm:h-12 w-28 rounded-[8px] bg-[#181818] animate-pulse" />
             </div>
           </div>
         </div>
@@ -202,6 +273,24 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
           {/* Film grain above artwork, diffusion and scrims — kills banding lines */}
           <div aria-hidden="true" className="hx-grain pointer-events-none absolute inset-0" />
         </div>
+
+        {/* Top-Right Editorial Spotlight Chips: Vertically stacked for 100% layout consistency across all titles */}
+        {chips && chips.length > 0 && (
+          <div
+            aria-label="Spotlight Highlights"
+            className="absolute top-4 right-4 sm:top-6 sm:right-6 md:top-8 md:right-8 lg:top-8 lg:right-10 z-20 flex flex-col items-end gap-2 sm:gap-2.5 max-w-[calc(100%-32px)] sm:max-w-[480px] lg:max-w-[560px] pointer-events-none"
+          >
+            {chips.map((chip, idx) => (
+              <div
+                key={`${chip.text}-${idx}`}
+                className="inline-flex items-center gap-2 sm:gap-2.5 rounded-[8px] border border-white/15 bg-black/60 px-3.5 py-1.5 sm:h-11 sm:px-4.5 sm:py-0 text-xs sm:text-sm font-medium text-white/95 backdrop-blur-md shadow-[0_4px_24px_rgba(0,0,0,0.6)] select-none max-w-full"
+              >
+                <ChipIcon name={chip.icon} />
+                <span className="truncate">{chip.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Layer 2: Bottom-anchored content — gutters match rails/masthead */}
         <div className="relative z-10 flex min-h-[440px] w-full flex-col justify-end px-5 pb-6 pt-16 sm:min-h-[560px] sm:px-8 sm:pb-8 md:px-10 lg:min-h-[75vh] lg:px-12 lg:pb-10 xl:px-14">
@@ -322,6 +411,7 @@ export function Spotlight({ asset, job, onOpenDetails, onOpenJob, onReady }: Spo
             </div>
           </div>
         </div>
+
       </div>
     </section>
   );

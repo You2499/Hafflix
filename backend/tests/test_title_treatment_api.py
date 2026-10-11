@@ -169,12 +169,12 @@ def test_replace_source_set_as_poster_updates_poster_url(monkeypatch, tmp_path) 
     buf = io.BytesIO()
     Image.new("RGB", (200, 300), (10, 20, 30)).save(buf, format="JPEG")
 
-    # Default: poster untouched.
+    # Default: set_as_poster defaults to False, so poster across the app is untouched.
     treatment_api.replace_source("asset-1", _FakeUpload("wanted.jpg", buf.getvalue()))
     assert asset.poster_url is None
     assert not list(asset_dir.glob("poster_custom.*"))
 
-    # Opt-in: same upload becomes the display poster everywhere.
+    # Opt-in: set_as_poster=True updates poster_custom and asset.poster_url across the app.
     response = treatment_api.replace_source(
         "asset-1", _FakeUpload("wanted.jpg", buf.getvalue()), set_as_poster=True
     )
@@ -309,10 +309,10 @@ def test_save_records_declutter_level(monkeypatch, tmp_path) -> None:
     assert treatment_api.current("asset-1").params["declutter"] == 2
 
 
-def _upload_file(png_bytes: bytes):
+def _upload_file(png_bytes: bytes, filename: str | None = None):
     import io
 
-    return SimpleNamespace(file=io.BytesIO(png_bytes))
+    return SimpleNamespace(file=io.BytesIO(png_bytes), filename=filename)
 
 
 def test_save_png_roundtrip(monkeypatch, tmp_path) -> None:
@@ -352,3 +352,315 @@ def test_save_png_rejects_non_image(monkeypatch, tmp_path) -> None:
     with pytest.raises(HTTPException) as exc2:
         treatment_api.save_png("asset-1", _upload_file(b""))
     assert exc2.value.status_code == 422
+
+
+def test_save_webp_roundtrip(monkeypatch, tmp_path) -> None:
+    import io
+    import json
+
+    asset = SimpleNamespace(id="asset-1")
+    _install(monkeypatch, tmp_path, asset)
+    overlay = Image.new("RGBA", (320, 100), (200, 100, 50, 255))
+    buffer = io.BytesIO()
+    overlay.save(buffer, format="WEBP")
+
+    response = treatment_api.save_png(
+        "asset-1",
+        _upload_file(buffer.getvalue()),
+        display_scale=0.9,
+    )
+    asset_dir = tmp_path / "library" / "assets" / "asset-1"
+    assert response.url.startswith("/media/asset-1/title-treatment.png?v=")
+    assert response.width == 320
+    saved = Image.open(asset_dir / "title-treatment.png")
+    assert saved.mode == "RGBA" and saved.size == (320, 100)
+    meta = json.loads((asset_dir / "title-treatment.json").read_text())
+    assert meta["mode"] == "manual"
+    assert meta["display"] == {"scale": 0.9}
+
+
+def test_edit_token_returns_source_url_and_params(monkeypatch, tmp_path) -> None:
+    import json
+
+    asset = SimpleNamespace(id="asset-1", state="DRAFT")
+    _install(monkeypatch, tmp_path, asset)
+    asset_dir = tmp_path / "library" / "assets" / "asset-1"
+    asset_dir.mkdir(parents=True)
+    _synthetic_poster(asset_dir / "title-treatment-source.webp")
+    meta = {
+        "x": 0.12,
+        "y": 0.65,
+        "w": 0.76,
+        "h": 0.22,
+        "mode": "keyed",
+        "feather": 2,
+        "threshold": 120,
+    }
+    (asset_dir / "title-treatment.json").write_text(json.dumps(meta))
+
+    resp = treatment_api.edit_token("asset-1")
+    assert resp.source_url is not None
+    assert resp.source_url.startswith("/media/asset-1/title-treatment-source.webp?v=")
+    assert resp.params is not None
+    assert resp.params["x"] == 0.12
+    assert resp.params["feather"] == 2
+
+
+def test_save_png_preserves_prior_extraction_dials(monkeypatch, tmp_path) -> None:
+    import io
+    import json
+
+    asset = SimpleNamespace(id="asset-1", state="DRAFT")
+    _install(monkeypatch, tmp_path, asset)
+    asset_dir = tmp_path / "library" / "assets" / "asset-1"
+    asset_dir.mkdir(parents=True)
+    initial_meta = {
+        "x": 0.15,
+        "y": 0.70,
+        "w": 0.80,
+        "h": 0.25,
+        "feather": 3,
+        "threshold": 80,
+    }
+    (asset_dir / "title-treatment.json").write_text(json.dumps(initial_meta))
+
+    overlay = Image.new("RGBA", (200, 60), (255, 255, 255, 255))
+    buf = io.BytesIO()
+    overlay.save(buf, format="PNG")
+
+    # Call save_png without passing dials - it should preserve existing ones
+    treatment_api.save_png(
+        "asset-1",
+        _upload_file(buf.getvalue()),
+        display_scale=0.85,
+    )
+
+    saved_meta = json.loads((asset_dir / "title-treatment.json").read_text())
+    assert saved_meta["mode"] == "manual"
+    assert saved_meta["display"]["scale"] == 0.85
+    assert saved_meta["x"] == 0.15
+    assert saved_meta["y"] == 0.70
+    assert saved_meta["w"] == 0.80
+    assert saved_meta["h"] == 0.25
+    assert saved_meta["feather"] == 3
+    assert saved_meta["threshold"] == 80
+
+
+def test_save_png_direct_mode_does_not_inherit_extraction_dials(monkeypatch, tmp_path) -> None:
+    import io
+    import json
+
+    asset = SimpleNamespace(id="asset-1", state="DRAFT")
+    _install(monkeypatch, tmp_path, asset)
+    asset_dir = tmp_path / "library" / "assets" / "asset-1"
+    asset_dir.mkdir(parents=True)
+    initial_meta = {
+        "x": 0.15,
+        "y": 0.70,
+        "w": 0.80,
+        "h": 0.25,
+        "feather": 3,
+        "threshold": 80,
+    }
+    (asset_dir / "title-treatment.json").write_text(json.dumps(initial_meta))
+
+    overlay = Image.new("RGBA", (200, 60), (255, 255, 255, 255))
+    buf = io.BytesIO()
+    overlay.save(buf, format="PNG")
+
+    treatment_api.save_png(
+        "asset-1",
+        _upload_file(buf.getvalue()),
+        display_scale=0.9,
+        mode="direct",
+    )
+
+    saved_meta = json.loads((asset_dir / "title-treatment.json").read_text())
+    assert saved_meta["mode"] == "direct"
+    assert saved_meta["display"]["scale"] == 0.9
+    assert "x" not in saved_meta
+    assert "feather" not in saved_meta
+
+
+def test_detect_accepts_jpeg_and_save_png_cleans_token(monkeypatch, tmp_path) -> None:
+    import io
+
+    asset = SimpleNamespace(id="asset-1", state="DRAFT")
+    _install(monkeypatch, tmp_path, asset)
+    asset_dir = tmp_path / "library" / "assets" / "asset-1"
+    asset_dir.mkdir(parents=True)
+
+    img = Image.new("RGB", (300, 100), (255, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+
+    resp = treatment_api.detect("asset-1", _upload_file(buf.getvalue(), filename="title.jpg"))
+    assert resp.token is not None
+    assert resp.width == 300
+    assert resp.height == 100
+
+    token_dir = tmp_path / "library" / "tmp" / "title-treatment" / resp.token
+    assert token_dir.is_dir()
+
+    # save_png passing token cleans up token directory
+    overlay = Image.new("RGBA", (300, 100), (0, 0, 0, 0))
+    obuf = io.BytesIO()
+    overlay.save(obuf, format="PNG")
+
+    treatment_api.save_png(
+        "asset-1",
+        _upload_file(obuf.getvalue()),
+        mode="direct",
+        token=resp.token,
+    )
+    assert not token_dir.exists()
+
+
+def test_display_rotation_persists_and_parses(monkeypatch, tmp_path) -> None:
+    from app.api.library import _treatment_display
+
+    asset = SimpleNamespace(id="asset-rot", state="DRAFT")
+    _install(monkeypatch, tmp_path, asset)
+    asset_dir = tmp_path / "library" / "assets" / "asset-rot"
+    asset_dir.mkdir(parents=True)
+
+    token = _make_token(tmp_path / "library")
+    treatment_api.save(
+        "asset-rot",
+        treatment_api.TitleParams(
+            token=token,
+            x=0.1,
+            y=0.7,
+            w=0.8,
+            h=0.2,
+            display_scale=0.9,
+            display_x=12.0,
+            display_y=8.0,
+            display_w=75.0,
+            display_rot=-15.0,
+        ),
+    )
+
+    cur = treatment_api.current("asset-rot")
+    assert cur.params["display"]["rot"] == -15.0
+
+    disp = _treatment_display(asset_dir)
+    assert disp is not None
+    assert disp.rot == -15.0
+
+    # update_display PATCH
+    treatment_api.update_display(
+        "asset-rot",
+        treatment_api.DisplayUpdate(scale=0.95, x=10.0, y=5.0, w=80.0, rot=22.5),
+    )
+    cur2 = treatment_api.current("asset-rot")
+    assert cur2.params["display"]["rot"] == 22.5
+    disp2 = _treatment_display(asset_dir)
+    assert disp2 is not None
+    assert disp2.rot == 22.5
+
+
+def test_ai_mode_preview_and_save(monkeypatch, tmp_path) -> None:
+    asset = SimpleNamespace(id="asset-ai", state="DRAFT")
+    _install(monkeypatch, tmp_path, asset)
+    token = _make_token(tmp_path / "library")
+
+    # Preview with AI mode
+    resp = treatment_api.preview(
+        "asset-ai",
+        treatment_api.TitleParams(
+            token=token,
+            x=0.05,
+            y=0.6,
+            w=0.9,
+            h=0.3,
+            mode="ai",
+            declutter=1,
+            feather=1,
+        ),
+    )
+    assert resp.media_type == "image/png"
+    assert len(resp.body) > 100
+
+    # Save with AI mode
+    saved = treatment_api.save(
+        "asset-ai",
+        treatment_api.TitleParams(
+            token=token,
+            x=0.05,
+            y=0.6,
+            w=0.9,
+            h=0.3,
+            mode="ai",
+            declutter=2,
+            feather=2,
+        ),
+    )
+    assert saved.url.startswith("/media/asset-ai/title-treatment.png?v=")
+    cur = treatment_api.current("asset-ai")
+    assert cur.params["mode"] == "ai"
+    assert cur.params["declutter"] == 2
+    assert cur.params["feather"] == 2
+
+def test_color_match_preview_and_save(monkeypatch, tmp_path) -> None:
+    asset = SimpleNamespace(id="asset-cm", state="DRAFT")
+    _install(monkeypatch, tmp_path, asset)
+    token = _make_token(tmp_path / "library")
+
+    # Preview with auto color match
+    resp = treatment_api.preview(
+        "asset-cm",
+        treatment_api.TitleParams(
+            token=token,
+            x=0.05,
+            y=0.6,
+            w=0.9,
+            h=0.3,
+            mode="color_match",
+            declutter=1,
+            feather=1,
+            tolerance=18,
+        ),
+    )
+    assert resp.media_type == "image/png"
+    assert len(resp.body) > 100
+
+    # Save with custom match_color and tolerance
+    saved = treatment_api.save(
+        "asset-cm",
+        treatment_api.TitleParams(
+            token=token,
+            x=0.05,
+            y=0.6,
+            w=0.9,
+            h=0.3,
+            mode="color_match",
+            declutter=1,
+            feather=1,
+            match_color="#18120c",
+            tolerance=22,
+        ),
+    )
+    assert saved.url.startswith("/media/asset-cm/title-treatment.png?v=")
+    cur = treatment_api.current("asset-cm")
+    assert cur.params["mode"] == "color_match"
+    assert cur.params["match_color"] == "#18120c"
+    assert cur.params["tolerance"] == 22
+
+    # Also test save_png preserves match_color and tolerance
+    png_buf = io.BytesIO()
+    Image.new("RGBA", (100, 50), (200, 100, 50, 255)).save(png_buf, format="PNG")
+    upload = _FakeUpload("overlay.png", png_buf.getvalue())
+    saved_png = treatment_api.save_png(
+        "asset-cm",
+        image=upload,
+        mode="color_match",
+        tolerance=26,
+        match_color="#223344",
+    )
+    assert saved_png.width == 100
+    cur_png = treatment_api.current("asset-cm")
+    assert cur_png.params["mode"] == "color_match"
+    assert cur_png.params["match_color"] == "#223344"
+    assert cur_png.params["tolerance"] == 26
+

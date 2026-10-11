@@ -29,10 +29,11 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({ columns }) => {
       <Box marginTop={1}>
         <Text color="#A3A3A3">
           This will terminate backend (:8000), worker, dev frontend (:3000),
-          and production frontend (:3001). Funnel keeps serving (24/7 rule).
+          production frontend (:3001), and Cloudflare Tunnel.
           Any active transcode will checkpoint safely.
         </Text>
       </Box>
+
 
       <Box marginTop={1} gap={2}>
         <Box borderStyle="single" borderColor="redBright" paddingX={1}>

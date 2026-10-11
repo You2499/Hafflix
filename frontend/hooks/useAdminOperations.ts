@@ -85,7 +85,14 @@ export function useAdminOperations() {
         setLibrary((prev) => {
           if (
             prev.length === nextLib.length &&
-            prev.every((item, i) => item.id === nextLib[i].id && item.masterManifestUrl === nextLib[i].masterManifestUrl && item.isSpotlight === nextLib[i].isSpotlight)
+            prev.every(
+              (item, i) =>
+                item.id === nextLib[i].id &&
+                item.masterManifestUrl === nextLib[i].masterManifestUrl &&
+                item.isSpotlight === nextLib[i].isSpotlight &&
+                JSON.stringify(item.spotlightChips ?? item.spotlight_chips) ===
+                  JSON.stringify(nextLib[i].spotlightChips ?? nextLib[i].spotlight_chips)
+            )
           ) {
             return prev;
           }

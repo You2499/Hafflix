@@ -50,6 +50,7 @@ export function PlayerShell({
   source,
   preview,
   initialPositionSeconds,
+  seekToSeconds,
   onPreviewClose,
   previewMarkers,
   onPreviewCapture,
@@ -67,6 +68,8 @@ export function PlayerShell({
    */
   preview?: boolean;
   initialPositionSeconds?: number | null;
+  /** Imperative seek target from parent (e.g. clicking Suggested button). */
+  seekToSeconds?: number | null;
   onPreviewClose?: () => void;
   /** Seek-bar ticks + in-player capture (admin credit marking only). */
   previewMarkers?: TimelineMarker[];
@@ -322,6 +325,25 @@ export function PlayerShell({
       document.documentElement.style.overscrollBehavior = prevOverscroll;
     };
   }, [preview]);
+
+  // Imperative seek target from parent (e.g. clicking Suggested button)
+  useEffect(() => {
+    if (seekToSeconds == null || !Number.isFinite(seekToSeconds) || seekToSeconds < 0) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const applySeek = () => {
+      try {
+        video.currentTime = seekToSeconds;
+      } catch {
+        // ignore
+      }
+    };
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      applySeek();
+    } else {
+      video.addEventListener("loadedmetadata", applySeek, { once: true });
+    }
+  }, [seekToSeconds]);
 
   useEffect(() => {
     let disposed = false;
@@ -652,6 +674,17 @@ export function PlayerShell({
       void demoteAndReattach();
     };
     video.addEventListener("playback-fatal", onPlaybackFatal);
+
+    const onPlaybackAuthExpired = () => {
+      disposed = true;
+      try {
+        video.pause();
+      } catch {
+        // ignore
+      }
+      manager.detach(video);
+    };
+    video.addEventListener("playback-auth-expired", onPlaybackAuthExpired);
 
     // Auto-demotion ladder: families below the current one in preference
     // order, restricted to manifests this title actually published. Bounded
@@ -1172,6 +1205,7 @@ export function PlayerShell({
       video.removeEventListener("hls-levels", onHlsLevels);
       video.removeEventListener("hls-level-switched", onHlsLevelSwitched);
       video.removeEventListener("playback-fatal", onPlaybackFatal);
+      video.removeEventListener("playback-auth-expired", onPlaybackAuthExpired);
     };
   }, [source]);
 
@@ -1470,6 +1504,7 @@ export function PlayerShell({
         {isCompleted && !preview && (
           <PostPlaybackOutro
             movie={{
+              assetId: source.assetId,
               title: movieDoc?.title || source.title,
               backdropUrl: movieDoc?.backdropUrl || source.backdropUrl,
               posterUrl: movieDoc?.posterUrl || source.posterUrl,
@@ -1583,6 +1618,7 @@ export function PlayerShell({
 
         {/* Player controls */}
         <PlayerOSD
+          assetId={source.assetId}
           title={source.title}
           video={videoEl}
           isPlaying={isPlaying}

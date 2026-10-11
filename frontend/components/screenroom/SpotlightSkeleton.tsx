@@ -23,6 +23,12 @@ export function SpotlightSkeleton() {
           Loading reads as wireframe on page black, never a gray slab. */}
 
       {/* Geometry matches the raised card exactly; gutters match rails */}
+      {/* Top-Right Skeleton Chips: Vertically stacked matching live geometry */}
+      <div className="absolute top-4 right-4 sm:top-6 sm:right-6 md:top-8 md:right-8 lg:top-8 lg:right-10 z-20 flex flex-col items-end gap-2 sm:gap-2.5 pointer-events-none">
+        <Skel className="h-[30px] sm:h-11 w-44 sm:w-56 rounded-[8px] bg-[#1C1C1C]" />
+        <Skel className="h-[30px] sm:h-11 w-56 sm:w-72 rounded-[8px] bg-[#1C1C1C]" />
+      </div>
+
       <div
         aria-hidden="true"
         className="relative z-10 flex min-h-[440px] w-full flex-col justify-end px-5 pb-6 pt-16 sm:min-h-[560px] sm:px-8 sm:pb-8 md:px-10 lg:min-h-[75vh] lg:px-12 lg:pb-10 xl:px-14"
@@ -45,8 +51,8 @@ export function SpotlightSkeleton() {
 
           {/* Action buttons cluster placeholder */}
           <div className="flex items-center gap-3 pt-3">
-            <Skel className="h-11 sm:h-12 w-32 rounded-[16px] bg-[#222222]" />
-            <Skel className="h-11 sm:h-12 w-28 rounded-[16px] bg-[#181818]" />
+            <Skel className="h-11 sm:h-12 w-32 rounded-[8px] bg-[#222222]" />
+            <Skel className="h-11 sm:h-12 w-28 rounded-[8px] bg-[#181818]" />
           </div>
         </div>
       </div>

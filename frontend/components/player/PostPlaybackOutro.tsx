@@ -8,9 +8,11 @@ import { ArrowLeft, RotateCcw } from "lucide-react";
 import { motion } from "framer-motion";
 import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
 import { optimizedTreatment } from "@/lib/treatment";
+import { recordPlayerExit } from "@/lib/spotlight-session";
 
 export interface PostPlaybackOutroProps {
   movie: {
+    assetId?: string;
     title: string;
     backdropUrl?: string | null;
     posterUrl?: string | null;
@@ -63,12 +65,15 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
   const handleBackToHome = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
+      if (movie.assetId) {
+        recordPlayerExit(movie.assetId);
+      }
       if (typeof document !== "undefined" && document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
       }
       router.push("/");
     },
-    [router],
+    [router, movie.assetId],
   );
 
   return (

@@ -57,16 +57,18 @@ export function openInBrowser(url: string): boolean {
 let cachedWorker: { at: number; up: boolean } | null = null;
 const WORKER_TTL_MS = 5000;
 
-export function restartFunnel(): boolean {
-  // SIGTERM the funnel daemon; start.sh's supervisor re-attaches within
-  // seconds (or the next boot does). Never touches tailscaled itself.
+export function restartTunnel(): boolean {
+  // SIGTERM cloudflared; start.sh's supervisor re-attaches within seconds.
   try {
-    execSync('pkill -f "tailscale funnel" 2>/dev/null || true');
+    execSync('pkill -f "cloudflared" 2>/dev/null || true');
     return true;
   } catch {
     return false;
   }
 }
+
+export const restartFunnel = restartTunnel;
+
 
 export function checkWorkerRunning(): boolean {
   // A process spawn every 1.5s tick jitters the render loop; worker

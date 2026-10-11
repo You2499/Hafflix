@@ -63,6 +63,12 @@ export async function apiFetch<T>(
         return (await res.json()) as T;
       }
 
+      if (res.status === 401) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
+        }
+      }
+
       // Retry on 500/502/503/504 errors which can occur during backend reloads.
       // 4xx responses are client errors — retrying them is a self-inflicted
       // thundering herd, so they fail fast with the response body attached.

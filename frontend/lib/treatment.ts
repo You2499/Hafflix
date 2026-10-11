@@ -13,6 +13,7 @@ export interface TreatmentPlacement {
   x?: number | null;
   y?: number | null;
   w?: number | null;
+  rot?: number | null;
   scale?: number | null;
 }
 
@@ -42,11 +43,18 @@ export function treatmentOverlayStyle(
   const x = clampNum(display?.x, -25, 100, (100 - w) / 2);
   const y = clampNum(display?.y, -25, 100, defaults.y);
   const s = treatmentScale({ titleTreatmentDisplay: display as { scale: number } | null });
+  const rot =
+    typeof display?.rot === "number" && Number.isFinite(display.rot)
+      ? Math.min(180, Math.max(-180, display.rot))
+      : 0;
+  const transforms: string[] = [];
+  if (s !== 1) transforms.push(`scale(${s})`);
+  if (rot !== 0) transforms.push(`rotate(${rot}deg)`);
   return {
     left: `${x}%`,
     bottom: `${y}%`,
     width: `${w}%`,
-    transform: s !== 1 ? `scale(${s})` : undefined,
+    transform: transforms.length > 0 ? transforms.join(" ") : undefined,
     transformOrigin: "bottom center",
   };
 }

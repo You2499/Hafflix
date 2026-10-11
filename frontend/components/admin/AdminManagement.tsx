@@ -67,7 +67,7 @@ export function AdminManagement() {
           never slide beneath the tabs — the two move as one solid unit and
           everything below disappears behind opaque canvas. */}
       <div
-        className="sticky top-[96px] z-30 bg-[#0F0F0F] py-4 md:top-16"
+        className="sticky top-[96px] z-40 bg-[#0F0F0F] py-4 md:top-16"
         style={{ backgroundColor: "#0F0F0F", isolation: "isolate" }}
       >
         <h1 className="font-sans text-[20px] font-semibold tracking-[-0.02em] text-white">
@@ -130,6 +130,7 @@ export function AdminManagement() {
             library={ops.library}
             isLoading={ops.isLoading}
             onSetSpotlight={ops.setSpotlight}
+            onRefresh={ops.refreshData}
           />
           <MetadataManager selectedAssetId={selectedTitleId} onSelectAssetId={setSelectedTitleId} />
           <CreditRollSection library={ops.library} selectedId={selectedTitleId} />

@@ -399,20 +399,17 @@ def post_retry(backend_url: str, job_id: str, timeout_seconds: float = 10.0) -> 
 
 
 def detect_public_links(log_dir: Path | None = None, public_port: int = 3001) -> dict:
-    """Detect live Tailscale Funnel URL and node status (cached 5s).
-
-    Signature kept for dashboard callers; log_dir is now unused (funnel
-    state comes from the tailscale CLI, not log scraping).
-    """
-    return detect_serve_access()
+    """Detect live Cloudflare Tunnel URL, Convex Gateway, and edge status (cached 5s)."""
+    return detect_serve_access(log_dir)
 
 
 _serve_cache: dict[str, object] = {}
 _SERVE_TTL_SECONDS = 5.0
+CONVEX_GATEWAY_URL = "https://sensible-lark-802.convex.site"
 
 
-def detect_serve_access() -> dict:
-    """Funnel/node status via local tailscale CLI (fast, no log scraping)."""
+def detect_serve_access(log_dir: Path | None = None) -> dict:
+    """Cloudflare Tunnel & Convex Gateway status."""
     import time as _time
 
     now = _time.monotonic()
@@ -421,51 +418,64 @@ def detect_serve_access() -> dict:
         cached_info = _serve_cache["info"]
         if isinstance(cached_info, dict):
             return cached_info
+
     info: dict = {
-        "funnel_url": None,
-        "funnel_status": "UNKNOWN",
+        "tunnel_url": None,
+        "tunnel_status": "DOWN",
+        "gateway_url": CONVEX_GATEWAY_URL,
+        "edge_provider": "Cloudflare Anycast (BOM)",
+        # Aliases for backward compatibility:
+        "funnel_url": CONVEX_GATEWAY_URL,
+        "funnel_status": "DOWN",
         "tailnet": None,
         "node_name": None,
         "node_online": False,
     }
+
+    # 1. Check if cloudflared is running
+    is_running = False
     try:
         res = subprocess.run(
-            ["tailscale", "funnel", "status"],
+            ["pgrep", "-f", "cloudflared"],
             capture_output=True,
             text=True,
-            timeout=4.0,
+            timeout=2.0,
         )
-        if res.returncode == 0:
-            urls = re.findall(r"https://[A-Za-z0-9.-]+\.ts\.net", res.stdout)
-            if urls:
-                info["funnel_url"] = urls[0]
-                info["funnel_status"] = "SERVING"
-            elif "no serve config" in res.stdout.lower():
-                info["funnel_status"] = "DOWN"
+        is_running = res.returncode == 0 and bool(res.stdout.strip())
     except Exception:
         pass
-    try:
-        res = subprocess.run(
-            ["tailscale", "status", "--json"],
-            capture_output=True,
-            text=True,
-            timeout=4.0,
-        )
-        if res.returncode == 0:
-            payload = json.loads(res.stdout)
-            if isinstance(payload, dict):
-                if payload.get("MagicDNSSuffix"):
-                    info["tailnet"] = str(payload["MagicDNSSuffix"])
-                self_info = payload.get("Self") or {}
-                if isinstance(self_info, dict):
-                    if self_info.get("DNSName"):
-                        info["node_name"] = str(self_info["DNSName"]).split(".")[0]
-                    info["node_online"] = bool(self_info.get("Online"))
-    except Exception:
-        pass
+
+    # 2. Extract active URL from cloudflare.log
+    cf_url = None
+    if log_dir is not None:
+        cf_log = log_dir / "cloudflare.log"
+        if cf_log.is_file():
+            try:
+                content = cf_log.read_text(errors="ignore")
+                matches = re.findall(r"https://[A-Za-z0-9-]+\.trycloudflare\.com", content)
+                if matches:
+                    cf_url = matches[-1]
+            except Exception:
+                pass
+
+    if cf_url:
+        info["tunnel_url"] = cf_url
+        info["tunnel_status"] = "SERVING" if is_running else "CHECKING"
+        info["funnel_status"] = "SERVING" if is_running else "CHECKING"
+        info["node_online"] = True
+    elif is_running:
+        info["tunnel_status"] = "CHECKING"
+        info["funnel_status"] = "CHECKING"
+        info["node_online"] = True
+    else:
+        info["tunnel_status"] = "DOWN"
+        info["funnel_status"] = "DOWN"
+        info["node_online"] = False
+
     _serve_cache["at"] = now
     _serve_cache["info"] = info
     return info
+
 
 
 def fetch_playback_telemetry(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
@@ -561,34 +571,35 @@ def tail_network_and_stream_logs(
         except Exception:
             pass
 
-    # 2. Read funnel.log (tailscale funnel daemon output, supervised by start.sh)
-    funnel_log = log_dir / "funnel.log"
-    if funnel_log.is_file():
+    # 2. Read cloudflare.log (Cloudflare tunnel daemon output, supervised by start.sh)
+    cf_log = log_dir / "cloudflare.log"
+    if cf_log.is_file():
         try:
-            curr_size = funnel_log.stat().st_size
-            last_pos = offsets.get("funnel.log", max(0, curr_size - 15000))
+            curr_size = cf_log.stat().st_size
+            last_pos = offsets.get("cloudflare.log", max(0, curr_size - 15000))
             if curr_size < last_pos:
                 last_pos = 0
 
-            with open(funnel_log, "r", errors="ignore") as f:
+            with open(cf_log, "r", errors="ignore") as f:
                 f.seek(last_pos)
-                funnel_lines = f.readlines()
-                new_offsets["funnel.log"] = f.tell()
+                cf_lines = f.readlines()
+                new_offsets["cloudflare.log"] = f.tell()
 
-            for line in funnel_lines:
+            for line in cf_lines:
                 line_str = line.strip()
                 if not line_str:
                     continue
                 clock = time.strftime("%H:%M:%S")
                 entries.append({
                     "timestamp": clock,
-                    "source": "FUNNEL",
+                    "source": "TUNNEL",
                     "level": "ERROR" if ("ERR" in line_str or "error" in line_str.lower()) else "INFO",
                     "message": line_str[:200],
-                    "raw": f"[FUNNEL      ] {line_str[:200]}",
+                    "raw": f"[TUNNEL      ] {line_str[:200]}",
                 })
         except Exception:
             pass
 
     return entries, new_offsets
+
 

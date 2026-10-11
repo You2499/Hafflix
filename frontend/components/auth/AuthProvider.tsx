@@ -15,6 +15,7 @@ import Image from "next/image";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { ProfileSelector } from "./ProfileSelector";
+import { ProcessingWarningBanner } from "@/components/resilience/ProcessingWarningBanner";
 
 /**
  * Persistent home brand mark. The login portal and the app masthead both
@@ -256,6 +257,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.removeItem(SESSION_KEY);
       sessionStorage.removeItem(SESSION_KEY);
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const key = sessionStorage.key(i);
+        if (key && key.startsWith("hafflix_ticket_")) {
+          sessionStorage.removeItem(key);
+        }
+      }
     } catch {
       // Ignore
     }
@@ -267,6 +274,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Ignore
     }
   }, [logoutMutation]);
+
+  // Netflix-style session eviction: if playback or an API call encounters a 401,
+  // immediately log out and return to the profile selector.
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      console.warn("[Auth] Received hafflix-auth-expired event. Evicting session (Netflix-style logout).");
+      logout();
+    };
+    window.addEventListener("hafflix-auth-expired", handleAuthExpired);
+    return () => window.removeEventListener("hafflix-auth-expired", handleAuthExpired);
+  }, [logout]);
 
   const updateSession = useCallback((patch: { username?: string }) => {
     setSession((prev) => {
@@ -353,6 +371,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }}
     >
       <PersistentBrand />
+      <ProcessingWarningBanner />
       {/* Standard auth crossfade: 500ms ease-out enter, 300ms exit —
           the same dissolve the hero billboard uses, so login, logout and
           refresh all feel like one system. Mounts animate too (no

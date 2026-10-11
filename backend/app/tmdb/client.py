@@ -5,6 +5,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 TMDB_API_BASE = "https://api.themoviedb.org/3"
@@ -86,15 +87,21 @@ class TmdbClient:
             f"{TMDB_API_BASE}{path}?{query}",
             headers={"Authorization": f"Bearer {self._token}", "Accept": "application/json"},
         )
-        try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
-                import json
+        payload = None
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(request, timeout=self._timeout) as response:
+                    import json
 
-                payload = json.loads(response.read().decode("utf-8"))
-        except Exception as exc:
-            raise TmdbError(f"TMDB request failed: {exc}") from exc
-        finally:
-            self._last_call = time.monotonic()
+                    payload = json.loads(response.read().decode("utf-8"))
+                    break
+            except Exception as exc:
+                if attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                raise TmdbError(f"TMDB request failed: {exc}") from exc
+            finally:
+                self._last_call = time.monotonic()
         if not isinstance(payload, dict):
             raise TmdbError("TMDB returned an unexpected response")
         return payload
@@ -186,6 +193,145 @@ class TmdbClient:
             raise TmdbError("image download returned an empty file")
         target.write_bytes(data)
         return target
+
+    def person_movie_credits(self, person_id: int) -> dict[str, Any]:
+        """Fetch movie credits for a person from TMDB with in-memory caching."""
+        if not hasattr(self, "_person_credits_cache"):
+            self._person_credits_cache: dict[int, dict[str, Any]] = {}
+        if person_id in self._person_credits_cache:
+            return self._person_credits_cache[person_id]
+        try:
+            payload = self._get(f"/person/{person_id}/movie_credits")
+            self._person_credits_cache[person_id] = payload
+            return payload
+        except Exception:
+            return {}
+
+    def get_talent_dossier(
+        self,
+        tmdb_id: int,
+        dialogue_keywords: list[str] | None = None,
+        cast_limit: int = 8,
+    ) -> dict[str, Any]:
+        """Build an enriched talent and pedigree dossier for a title from TMDB.
+
+        Fetches the director's and top cast members' historic career highlights
+        (sorted by worldwide audience vote count and recognition) to empower
+        editorial spotlight chip generation with genuine cinematic pedigree.
+        """
+        try:
+            credits = self._get(f"/movie/{tmdb_id}/credits")
+        except Exception:
+            return {"directors": [], "cast": []}
+
+        import concurrent.futures
+
+        raw_cast = credits.get("cast", [])[:12]
+        # Pre-fetch person credits concurrently
+        person_ids: list[int] = []
+        for crew_member in credits.get("crew", []):
+            if isinstance(crew_member, dict) and crew_member.get("job") == "Director":
+                d_id = crew_member.get("id")
+                if d_id and d_id not in person_ids:
+                    person_ids.append(d_id)
+        for cast_member in raw_cast:
+            if isinstance(cast_member, dict):
+                c_id = cast_member.get("id")
+                if c_id and c_id not in person_ids:
+                    person_ids.append(c_id)
+
+        if person_ids:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(person_ids))) as executor:
+                list(executor.map(self.person_movie_credits, person_ids))
+
+        directors_data = []
+        for crew_member in credits.get("crew", []):
+            if isinstance(crew_member, dict) and crew_member.get("job") == "Director":
+                d_id = crew_member.get("id")
+                d_name = str(crew_member.get("name") or "").strip()
+                d_pop = float(crew_member.get("popularity") or 0.0)
+                known_for: list[str] = []
+                if d_id:
+                    d_credits = self.person_movie_credits(d_id)
+                    directed = [
+                        m
+                        for m in d_credits.get("crew", [])
+                        if isinstance(m, dict) and m.get("job") == "Director" and m.get("id") != tmdb_id
+                    ]
+                    directed_sorted = sorted(
+                        directed,
+                        key=lambda x: int(x.get("vote_count") or 0),
+                        reverse=True,
+                    )
+                    for m in directed_sorted[:3]:
+                        t = str(m.get("title") or "").strip()
+                        vc = int(m.get("vote_count") or 0)
+                        if t and vc >= 50:
+                            known_for.append(t)
+                directors_data.append({
+                    "name": d_name,
+                    "popularity": round(d_pop, 2),
+                    "known_for": known_for,
+                })
+
+        cast_data = []
+        dialogue_lower = [k.lower() for k in (dialogue_keywords or [])]
+        for cast_member in raw_cast:
+            if not isinstance(cast_member, dict):
+                continue
+            c_id = cast_member.get("id")
+            c_name = str(cast_member.get("name") or "").strip()
+            c_char = str(cast_member.get("character") or "").strip()
+            c_pop = float(cast_member.get("popularity") or 0.0)
+            c_order = int(cast_member.get("order") or 0)
+            known_for = []
+            if c_id:
+                p_credits = self.person_movie_credits(c_id)
+                starred = [
+                    m
+                    for m in p_credits.get("cast", [])
+                    if isinstance(m, dict) and m.get("id") != tmdb_id
+                ]
+                starred_sorted = sorted(
+                    starred,
+                    key=lambda x: int(x.get("vote_count") or 0),
+                    reverse=True,
+                )
+                for m in starred_sorted[:3]:
+                    t = str(m.get("title") or "").strip()
+                    vc = int(m.get("vote_count") or 0)
+                    if t and vc >= 100:
+                        known_for.append(t)
+
+            is_dialogue_prominent = any(
+                part.lower() in dialogue_lower
+                for part in c_name.split()
+                if len(part) > 3
+            )
+
+            cast_data.append({
+                "name": c_name,
+                "character": c_char,
+                "order": c_order,
+                "popularity": round(c_pop, 2),
+                "known_for": known_for,
+                "dialogue_prominent": is_dialogue_prominent,
+            })
+
+        def _cast_rank(c: dict[str, Any]) -> float:
+            score = max(0, 15 - c["order"]) * 2.0
+            score += min(c["popularity"], 20.0) * 1.5
+            if c["known_for"]:
+                score += 15.0
+            if c["dialogue_prominent"]:
+                score += 10.0
+            return score
+
+        cast_ranked = sorted(cast_data, key=_cast_rank, reverse=True)
+        return {
+            "directors": directors_data,
+            "cast": cast_ranked[:cast_limit],
+        }
 
 
 def image_url(image_path: str | None, size: str = "w500") -> str | None:

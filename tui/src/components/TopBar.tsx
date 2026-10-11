@@ -88,11 +88,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           {!isCompact && (
             <Box gap={1} alignItems="center" flexDirection="row" flexWrap="nowrap">
               <Radio />
-              <Text color={publicInfo.funnelStatus === 'SERVING' ? 'cyanBright' : 'yellow'} bold>
-                FUNNEL:{publicInfo.funnelStatus}
+              <Text color={publicInfo.tunnelStatus === 'SERVING' || publicInfo.funnelStatus === 'SERVING' ? 'cyanBright' : 'yellow'} bold>
+                TUNNEL:{publicInfo.tunnelStatus || publicInfo.funnelStatus}
               </Text>
             </Box>
           )}
+
 
           {!isUltraCompact && (
             <Box gap={1} alignItems="center" flexDirection="row" flexWrap="nowrap">

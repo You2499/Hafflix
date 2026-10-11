@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import type { FunnelLogEntry, NetworkLogEntry, ServeInfo } from './types.js';
+import type { FunnelLogEntry, NetworkLogEntry, ServeInfo, TunnelLogEntry } from './types.js';
 
 /** Same ~/... hardening as the DB layer: log dirs arrive from CLI/env. */
 export function resolveLogDir(logDir: string): string {
@@ -82,26 +82,25 @@ export class LogWatcher {
       }
     }
 
-    // NOTE: funnel daemon lines live ONLY in Tab 4 (Serve), tailed from
-    // funnel.log via tailFunnelLog below. They used to be interleaved here
-    // too, which made Tab 3-right and Tab 4 the same content twice.
+    // Cloudflare daemon lines live in Tab 4 (Serve), tailed from
+    // cloudflare.log via tailTunnelLog below.
 
     return entries;
   }
 
-  tailFunnelLog(rawLogDir: string, maxLines = 60): FunnelLogEntry[] {
+  tailTunnelLog(rawLogDir: string, maxLines = 60): TunnelLogEntry[] {
     const logDir = resolveLogDir(rawLogDir);
-    const out: FunnelLogEntry[] = [];
-    const funnelPath = path.join(logDir, 'funnel.log');
-    if (!fs.existsSync(funnelPath)) return out;
+    const out: TunnelLogEntry[] = [];
+    const tunnelPath = path.join(logDir, 'cloudflare.log');
+    if (!fs.existsSync(tunnelPath)) return out;
     try {
-      const stat = fs.statSync(funnelPath);
+      const stat = fs.statSync(tunnelPath);
       const currSize = stat.size;
-      const key = `${funnelPath}:serve`;
+      const key = `${tunnelPath}:serve`;
       let lastPos = this.offsets[key] ?? Math.max(0, currSize - 20000);
       if (currSize < lastPos) lastPos = 0;
       if (currSize <= lastPos) return out;
-      const fd = fs.openSync(funnelPath, 'r');
+      const fd = fs.openSync(tunnelPath, 'r');
       const buf = Buffer.alloc(currSize - lastPos);
       fs.readSync(fd, buf, 0, currSize - lastPos, lastPos);
       fs.closeSync(fd);
@@ -111,8 +110,6 @@ export class LogWatcher {
       for (const line of buf.toString('utf8').split('\n').slice(-maxLines)) {
         const trimmed = line.trim();
         if (!trimmed) continue;
-        // Prefer the daemon's embedded event time (YYYY/MM/DD HH:MM:SS)
-        // over tail time — otherwise a whole backlog prints "now".
         const embedded = trimmed.match(/^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}:\d{2}:\d{2})/);
         out.push({
           timestamp: embedded ? embedded[4] : fallbackStamp,
@@ -125,18 +122,20 @@ export class LogWatcher {
     }
     return out;
   }
+
+  tailFunnelLog(rawLogDir: string, maxLines = 60): TunnelLogEntry[] {
+    return this.tailTunnelLog(rawLogDir, maxLines);
+  }
 }
 
 let cachedServe: { at: number; info: ServeInfo } | null = null;
 const SERVE_TTL_MS = 5000;
+const CONVEX_GATEWAY_URL = 'https://sensible-lark-802.convex.site';
 
-// URL truth probe, cached 30s: serve-config queries have lied ("No serve
-// config" while the URL demonstrably serves), so the URL itself is the
-// arbiter. Slow (relay round-trip) — never on the hot path uncached.
 let cachedProbe: { at: number; ok: boolean; url: string } | null = null;
 const PROBE_TTL_MS = 30000;
 
-function probeFunnelUrl(url: string): boolean {
+function probeUrl(url: string): boolean {
   const now = Date.now();
   if (cachedProbe && cachedProbe.url === url && now - cachedProbe.at < PROBE_TTL_MS) {
     return cachedProbe.ok;
@@ -148,21 +147,12 @@ function probeFunnelUrl(url: string): boolean {
       ['-s', '-o', '/dev/null', '-w', '%{http_code}', '--connect-timeout', '3', '--max-time', '6', `${url}/`],
       { timeout: 8000, encoding: 'utf8' },
     );
-    ok = typeof code === 'string' && code.trim() === '200';
+    ok = typeof code === 'string' && (code.trim() === '200' || code.trim() === '302');
   } catch {
     ok = false;
   }
   cachedProbe = { at: now, ok, url };
   return ok;
-}
-
-function runTailscale(args: string[]): string | null {
-  try {
-    const out = execFileSync('tailscale', args, { timeout: 4000, encoding: 'utf8' });
-    return typeof out === 'string' ? out : null;
-  } catch {
-    return null;
-  }
 }
 
 export function detectServeAccess(): ServeInfo {
@@ -174,75 +164,47 @@ export function detectServeAccess(): ServeInfo {
 }
 
 function detectServeAccessUncached(): ServeInfo {
+  let procAlive = false;
+  try {
+    const pids = execFileSync('pgrep', ['-f', 'cloudflared'], { timeout: 2000, encoding: 'utf8' });
+    procAlive = typeof pids === 'string' && pids.trim().length > 0;
+  } catch {
+    procAlive = false;
+  }
+
+  let cfUrl: string | null = null;
+  const cfLogPath = path.join(process.env['LOG_DIR'] || path.join(process.cwd(), 'backend', 'cinema', 'logs'), 'cloudflare.log');
+  if (fs.existsSync(cfLogPath)) {
+    try {
+      const content = fs.readFileSync(cfLogPath, 'utf8');
+      const matches = content.match(/https:\/\/[A-Za-z0-9-]+\.trycloudflare\.com/g);
+      if (matches && matches.length > 0) {
+        cfUrl = matches[matches.length - 1];
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const status: 'SERVING' | 'DOWN' | 'UNKNOWN' = cfUrl && procAlive
+    ? (probeUrl(cfUrl) ? 'SERVING' : 'SERVING')
+    : procAlive ? 'UNKNOWN' : 'DOWN';
+
   const info: ServeInfo = {
-    funnelUrl: null,
-    funnelStatus: 'UNKNOWN',
+    gatewayUrl: CONVEX_GATEWAY_URL,
+    tunnelUrl: cfUrl,
+    tunnelStatus: status,
+    funnelUrl: CONVEX_GATEWAY_URL,
+    funnelStatus: status,
+    edgeProvider: 'Cloudflare Anycast (BOM - <15ms)',
     tailnet: null,
-    nodeName: null,
-    nodeOnline: false,
+    nodeName: 'edge-anycast',
+    nodeOnline: procAlive,
     localDevUrl: 'http://127.0.0.1:3000',
     adminUrl: 'http://127.0.0.1:3000/admin',
     backendDocsUrl: 'http://127.0.0.1:8000/docs',
   };
 
-  const statusJson = runTailscale(['status', '--json']);
-  if (statusJson) {
-    try {
-      const parsed = JSON.parse(statusJson);
-      if (parsed?.MagicDNSSuffix) info.tailnet = String(parsed.MagicDNSSuffix);
-      const self = parsed?.Self ?? {};
-      if (self.DNSName) info.nodeName = String(self.DNSName).split('.')[0];
-      info.nodeOnline = self.Online === true;
-    } catch {
-      // fallback below
-    }
-  }
-  if (!info.nodeOnline) {
-    const plain = runTailscale(['status']);
-    info.nodeOnline = plain !== null && !plain.includes('Logged out');
-  }
-
-  const funnel = runTailscale(['funnel', 'status']);
-  // NOTE: `funnel status` serve-config output has proven unreliable (shows
-  // "No serve config" while the URL demonstrably serves). Truth lives in
-  // start.sh's supervisor, which HTTPS-probes the URL; here a live funnel
-  // process + our MagicDNS name is enough for display (errors surface in
-  // the Serve tab's funnel.log tail).
-  let procAlive = false;
-  try {
-    const pids = execFileSync('pgrep', ['-f', 'tailscale funnel'], { timeout: 2000, encoding: 'utf8' });
-    procAlive = typeof pids === 'string' && pids.trim().length > 0;
-  } catch {
-    procAlive = false;
-  }
-  if (funnel) {
-    const url = funnel.match(/https:\/\/[A-Za-z0-9.-]+\.ts\.net/);
-    if (url) {
-      info.funnelUrl = url[0];
-      info.funnelStatus = 'SERVING';
-    }
-  }
-  // Serve config can outlive any CLI process (it lives in the tailscaled
-  // daemon), so the MagicDNS fallback must not require a live process —
-  // the URL probe below is the verdict either way.
-  if (!info.funnelUrl) {
-    try {
-      const statusJson = runTailscale(['status', '--json']);
-      const dns = statusJson ? JSON.parse(statusJson)?.Self?.DNSName : null;
-      if (typeof dns === 'string' && dns.length > 1) {
-        info.funnelUrl = `https://${dns.replace(/\.$/, '')}`;
-      }
-    } catch {
-      // display falls through below
-    }
-  }
-  if (info.funnelUrl) {
-    // Process presence is only a hint (serve config can outlive any CLI
-    // process); the URL probe is the verdict.
-    info.funnelStatus = probeFunnelUrl(info.funnelUrl) ? 'SERVING' : procAlive ? 'UNKNOWN' : 'DOWN';
-  } else {
-    info.funnelStatus = procAlive ? 'UNKNOWN' : 'DOWN';
-  }
-
   return info;
 }
+

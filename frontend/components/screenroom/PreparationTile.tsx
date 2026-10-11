@@ -76,17 +76,15 @@ export function PreparationTile({ job, posterUrl, onOpen }: PreparationTileProps
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 ref={treatmentRef}
-                src={optimizedTreatment(job.titleTreatmentUrl) ?? (job.titleTreatmentUrl as string)}
+                src={optimizedTreatment(job.titleTreatmentUrl, 640) ?? (job.titleTreatmentUrl as string)}
                 alt=""
-                width={600}
-                height={200}
                 draggable={false}
                 loading="lazy"
                 fetchPriority="low"
                 decoding="async"
                 onLoad={() => setTreatmentLoaded(true)}
                 onError={() => setTreatmentFailed(true)}
-                className={`w-full max-h-[44px] sm:max-h-[50px] object-contain object-bottom-left transition-opacity duration-150 ease-out ${
+                className={`block h-auto w-full select-none drop-shadow-xl transition-opacity duration-150 ease-out ${
                   artSettled && treatmentLoaded ? "opacity-100" : "opacity-0"
                 }`}
               />

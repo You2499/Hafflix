@@ -20,8 +20,10 @@ import { QualityMenu, type LockedQuality, type QualityLevel } from "./QualityMen
 import { KeyboardHelpHUD } from "./KeyboardHelpHUD";
 import { PostCreditStingerPill, type StingerSpan } from "./PostCreditStingerPill";
 import type { MediaFamily } from "@/types/v3";
+import { recordPlayerExit } from "@/lib/spotlight-session";
 
 interface PlayerOSDProps {
+  assetId?: string;
   creditsStart?: number | null;
   postCreditStingers?: StingerSpan[] | null;
   title: string;
@@ -77,6 +79,7 @@ function formatTime(seconds: number): string {
 }
 
 export function PlayerOSD({
+  assetId,
   title,
   video,
   isPlaying,
@@ -622,6 +625,9 @@ export function PlayerOSD({
           ) : (
             <Link
               href="/"
+              onClick={() => {
+                if (assetId) recordPlayerExit(assetId);
+              }}
               className="sr-focusable inline-flex items-center gap-1.5 rounded-[8px] bg-[#141414] border border-[#333333] px-3.5 py-1.5 font-sans text-xs font-medium text-white/90 transition-colors duration-150 ease-out hover:bg-[#242424] hover:text-white"
             >
               <ChevronLeft className="h-4 w-4" />

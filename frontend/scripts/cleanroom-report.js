@@ -16,7 +16,8 @@ console.log("          HAFFLIX ABR CLEANROOM BENCHMARK & SIMULATION REPORT      
 console.log("================================================================================");
 console.log(`Timestamp: ${new Date().toISOString()}`);
 console.log(`HLS.js Engine Version: ${Hls.version}`);
-console.log(`Network Profile: Tailscale Funnel Relay (100ms RTT, 250 Mbps Line Capacity)`);
+console.log(`Network Profile: Cloudflare Anycast Edge (<15ms RTT, Unmetered Line Capacity)`);
+
 console.log(`Asset Ladder: 1080p HEVC (2.12M peak) -> 4K HEVC (5.43M peak), 8.0s Segment Grid`);
 console.log("--------------------------------------------------------------------------------\n");
 

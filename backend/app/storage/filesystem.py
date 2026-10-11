@@ -171,9 +171,12 @@ class LibraryStorage:
         while the custom file survived.
         """
         matches = sorted(
-            path
-            for path in (self.library_root / "assets" / asset_id).glob("poster_custom.*")
-            if path.is_file()
+            (
+                path
+                for path in (self.library_root / "assets" / asset_id).glob("poster_custom.*")
+                if path.is_file()
+            ),
+            key=lambda p: (0 if p.suffix.lower() == ".webp" else 1, p.name),
         )
         if not matches:
             return None
@@ -197,13 +200,17 @@ class LibraryStorage:
     def custom_backdrop_url(self, asset_id: str) -> str | None:
         """Public URL of the user-uploaded backdrop, or None."""
         matches = sorted(
-            path
-            for path in (self.library_root / "assets" / asset_id).glob("backdrop_custom.*")
-            if path.is_file()
+            (
+                path
+                for path in (self.library_root / "assets" / asset_id).glob("backdrop_custom.*")
+                if path.is_file()
+            ),
+            key=lambda p: (0 if p.suffix.lower() == ".webp" else 1, p.name),
         )
         if not matches:
             return None
         return media_file_url(asset_id, matches[0].name, matches[0])
+
 
     def get_spotlight_asset_id(self) -> str | None:
         """Returns the asset ID pinned for the homepage billboard spotlight, or None."""

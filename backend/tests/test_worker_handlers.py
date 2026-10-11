@@ -153,3 +153,72 @@ def test_optional_subtitles_do_not_block_browser_qualification(tmp_path: Path) -
         )
 
         assert ProductionHandlers().browser_qualification(context) == ("BROWSER_PASS",)
+
+
+def test_publish_handler_queries_cast_and_dispatches_convex(tmp_path: Path, monkeypatch) -> None:
+    session_factory, storage = _session(tmp_path)
+    version_dir = storage.version_dir("a", 1)
+    (version_dir / "package").mkdir(parents=True, exist_ok=True)
+    master = version_dir / "master.m3u8"
+    master.write_text("#EXTM3U\n#EXT-X-VERSION:7\n", encoding="utf-8")
+
+    from app.db import (
+        AudioRendition,
+        CastMember,
+        IFrameSet,
+        PlaybackQualification,
+        QCReport,
+        VideoRendition,
+    )
+
+    with session_factory() as session:
+        asset = Asset(id="a", title="A Movie", state="PROCESSING", genres_json='["Action"]')
+        version = AssetVersion(
+            id="v",
+            asset_id="a",
+            version=1,
+            source_path=str(tmp_path / "source.mov"),
+            staging_path=str(master.parent),
+            source_sha256="abc",
+        )
+        job = ProcessingJob(
+            id="j",
+            asset_id="a",
+            asset_version_id="v",
+            status="RUNNING",
+            current_stage="PUBLISH",
+        )
+        session.add_all([
+            asset,
+            version,
+            job,
+            QCReport(id="qc-1", asset_version_id="v", passed=True),
+            PlaybackQualification(id="pq-1", asset_version_id="v", browser="chrome", platform="mac", capability_family="hevc-sdr", passed=True),
+            VideoRendition(id="vr-1", asset_version_id="v", codec="hevc", width=1920, height=1080, fps=24.0, bitrate_bps=2000000, path="v.mp4", ready=True),
+            AudioRendition(id="ar-1", asset_version_id="v", codec="aac", channels=2, sample_rate_hz=48000, bitrate_bps=160000, path="a.m4a", ready=True),
+            IFrameSet(id="ifs-1", asset_version_id="v", playlist_path="iframe.m3u8", interval_seconds=1.0, ready=True),
+            CastMember(id="cm-1", asset_id="a", name="Lead Actor", cast_order=0),
+        ])
+        session.commit()
+
+        synced_payloads = []
+        monkeypatch.setattr("app.storage.convex_sync.sync_movie_to_convex", lambda payload, **kwargs: synced_payloads.append(payload))
+        monkeypatch.setattr("app.analysis.cluster_naming.generate_editorial_chips", lambda **kwargs: [{"text": "Lead Actor", "icon": "user"}])
+        monkeypatch.setattr("app.worker.handlers.publish_asset", lambda *args, **kwargs: None)
+
+        context = StageContext(
+            asset_id="a",
+            job_id="j",
+            stage=ProcessingStage.PUBLISH,
+            session=session,
+            storage=storage,
+            is_cancel_requested=lambda: False,
+            heartbeat=lambda: None,
+            previous_outputs={},
+        )
+
+        assert ProductionHandlers().publish(context) == ("PUBLISHED",)
+        assert len(synced_payloads) == 1
+        assert synced_payloads[0]["title"] == "A Movie"
+        assert synced_payloads[0]["spotlightChips"] == [{"text": "Lead Actor", "icon": "user"}]
+

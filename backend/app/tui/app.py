@@ -69,6 +69,7 @@ LEVEL_STYLE = {
 }
 
 SOURCE_STYLE = {
+    "TUNNEL": "bold #00D1FF",
     "FUNNEL": "bold #00D1FF",
     "HLS VIDEO": "bold #33D17A",
     "HLS AUDIO": "bold #A78BFA",
@@ -248,7 +249,10 @@ class HafflixTop(App):
         self.use_videotoolbox = platform.system() == "Darwin"
         self.eta_samples: list[tuple[float, float]] = []
         self.public_info: dict = {
-            "funnel_url": None,
+            "tunnel_url": None,
+            "tunnel_status": "UNKNOWN",
+            "gateway_url": "https://sensible-lark-802.convex.site",
+            "funnel_url": "https://sensible-lark-802.convex.site",
             "funnel_status": "UNKNOWN",
             "ipv6_url": None,
             "ipv6_address": None,
@@ -283,7 +287,7 @@ class HafflixTop(App):
                 yield RichLog(id="worker-logs", highlight=False, markup=False, max_lines=2500)
             with Vertical(id="network-pane"):
                 yield Static(
-                    "🌐 NETWORK, FUNNEL & HLS TRAFFIC  [Live Stream]",
+                    "🌐 NETWORK, CLOUDFLARE EDGE & HLS TRAFFIC  [Live Stream]",
                     id="network-title",
                     classes="log-title-bar",
                 )
@@ -316,9 +320,9 @@ class HafflixTop(App):
             b_log = self.log_dir / "backend.log"
             if b_log.is_file():
                 self.file_offsets["backend.log"] = max(0, b_log.stat().st_size - 15000)
-            funnel_log = self.log_dir / "funnel.log"
-            if funnel_log.is_file():
-                self.file_offsets["funnel.log"] = max(0, funnel_log.stat().st_size - 10000)
+            cf_log = self.log_dir / "cloudflare.log"
+            if cf_log.is_file():
+                self.file_offsets["cloudflare.log"] = max(0, cf_log.stat().st_size - 10000)
 
         self.set_interval(self.poll_seconds, self.refresh_data)
         self.refresh_data()
@@ -350,7 +354,7 @@ class HafflixTop(App):
             self.hide_confirm()
 
     def action_copy_link(self) -> None:
-        url = self.public_info.get("funnel_url")
+        url = self.public_info.get("gateway_url") or self.public_info.get("tunnel_url") or self.public_info.get("funnel_url")
         if url:
             try:
                 proc = subprocess.Popen(["pbcopy"], stdin=subprocess.PIPE)
@@ -359,7 +363,7 @@ class HafflixTop(App):
             except Exception:
                 self.notify(f"Link: {url}", title="Public URL", severity="information")
         else:
-            self.notify("Funnel link not serving yet", severity="warning")
+            self.notify("Public gateway not serving yet", severity="warning")
 
     def action_toggle_pause(self) -> None:
         self.logs_paused = not self.logs_paused
@@ -372,12 +376,13 @@ class HafflixTop(App):
         n_title = self.query_one("#network-title", Static)
         if self.logs_paused:
             w_title.update("⚙ ENCODING PIPELINE (FFmpeg / Worker)  [PAUSED — press 'p' to resume]")
-            n_title.update("🌐 NETWORK, FUNNEL & HLS TRAFFIC  [PAUSED — press 'p' to resume]")
+            n_title.update("🌐 NETWORK, CLOUDFLARE EDGE & HLS TRAFFIC  [PAUSED — press 'p' to resume]")
             self.notify("Logs paused — press 'p' to resume or 'g' for latest")
         else:
             w_title.update("⚙ ENCODING PIPELINE (FFmpeg / Worker)  [Live]")
-            n_title.update("🌐 NETWORK, FUNNEL & HLS TRAFFIC  [Live Stream]")
+            n_title.update("🌐 NETWORK, CLOUDFLARE EDGE & HLS TRAFFIC  [Live Stream]")
             self.notify("Logs live")
+
 
     def action_jump_latest(self) -> None:
         if self.logs_paused:
@@ -496,32 +501,32 @@ class HafflixTop(App):
         line1.append("   ")
         line1.append(f"{titles} titles", style="#A8A8A8")
         line1.append("   ")
-        cf_status = self.public_info.get("funnel_status", "UNKNOWN")
+        cf_status = self.public_info.get("tunnel_status") or self.public_info.get("funnel_status", "UNKNOWN")
         cf_color = "#33D17A" if cf_status == "SERVING" else "#F59E0B" if cf_status == "CHECKING" else "#888888"
-        line1.append(f"● FUNNEL {cf_status}", style=f"bold {cf_color}")
+        line1.append(f"● TUNNEL {cf_status}", style=f"bold {cf_color}")
         line1.append("   ")
         line1.append(clock, style="#666666")
 
-        # Line 2: Prominent Funnel Link Banner
+        # Line 2: Prominent Permanent Gateway & Direct Edge Link Banner
         line2 = Text()
-        cf_url = self.public_info.get("funnel_url")
+        gw_url = self.public_info.get("gateway_url", "https://sensible-lark-802.convex.site")
+        cf_url = self.public_info.get("tunnel_url")
+        line2.append("⚡ PERMANENT GATEWAY: ", style="bold #A8A8A8")
+        line2.append(f" {gw_url} ", style="bold #00D1FF on #002233")
+        line2.append("  [Press 'c' to copy]", style="bold #F59E0B")
         if cf_url:
-            line2.append("🌐 PUBLIC FUNNEL LINK: ", style="bold #A8A8A8")
-            line2.append(f" {cf_url} ", style="bold #00D1FF on #002233")
-            line2.append("  [Press 'c' to copy]", style="bold #F59E0B")
-        else:
-            line2.append("🌐 PUBLIC FUNNEL LINK: ", style="bold #A8A8A8")
-            line2.append("Funnel down — start.sh attaches it on boot.", style="#888888")
+            line2.append("  ·  Direct Edge: ", style="#888888")
+            line2.append(cf_url, style="#33D17A")
 
-        # Line 3: Tailnet & Ports
+        # Line 3: Edge & Ports
         line3 = Text()
-        tailnet = self.public_info.get("tailnet")
-        if tailnet:
-            line3.append(f"TAILNET: {tailnet}", style="#00D1FF")
-            line3.append("  ·  ", style="#444444")
+        edge = self.public_info.get("edge_provider", "Cloudflare Anycast (BOM)")
+        line3.append(f"EDGE: {edge}", style="#00D1FF")
+        line3.append("  ·  ", style="#444444")
         line3.append("PORTS: Dev :3000 | Prod :3001 | API :8000 | Admin :3000/admin", style="#777777")
 
         self.query_one("#topbar", Static).update(Text.assemble(line1, "\n", line2, "\n", line3))
+
 
     def render_jobs(self, jobs: list[dict]) -> None:
         table = self.query_one("#jobs-table", DataTable)
@@ -874,7 +879,7 @@ class HafflixTop(App):
                 src_style = SOURCE_STYLE.get(source, "#888888")
                 line.append(f"[{source:12}] ", style=src_style)
 
-                if "raw" in entry and entry.get("source") == "FUNNEL":
+                if "raw" in entry and entry.get("source") in ("FUNNEL", "TUNNEL"):
                     line.append(entry.get("message", ""), style="white")
                 else:
                     status = entry.get("status", 200)

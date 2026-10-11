@@ -18,6 +18,15 @@ export default defineSchema({
     backdropTint: v.optional(v.string()),
     titleTreatmentUrl: v.optional(v.string()),
     titleTreatmentSourceUrl: v.optional(v.string()),
+    titleTreatmentDisplay: v.optional(
+      v.object({
+        scale: v.number(),
+        x: v.optional(v.number()),
+        y: v.optional(v.number()),
+        w: v.optional(v.number()),
+        rot: v.optional(v.number()),
+      })
+    ),
     qualityBadges: v.object({
       resolution: v.optional(v.string()),
       tierKey: v.optional(v.string()),
@@ -29,6 +38,16 @@ export default defineSchema({
       languages: v.array(v.string()),
     }),
     publishedAt: v.number(),
+    embedding: v.optional(v.array(v.float64())),
+    thematicRails: v.optional(v.array(v.string())),
+    spotlightChips: v.optional(
+      v.array(
+        v.object({
+          text: v.string(),
+          icon: v.string(),
+        })
+      )
+    ),
     // Credit-roll awareness (admin-marked, analysis-suggested): reaching
     // creditsStart counts as story-complete — unless hasPostCredits is set,
     // in which case only the true timeline end completes the title.
@@ -99,6 +118,7 @@ export default defineSchema({
     completed: v.boolean(),
     sessionCount: v.number(),
     qualityBadge: v.optional(v.string()),
+    embedding: v.optional(v.array(v.float64())),
     movie: v.object({
       title: v.string(),
       posterUrl: v.optional(v.string()),
@@ -174,4 +194,12 @@ export default defineSchema({
     createdAt: v.number(),
     expiresAt: v.number(),
   }).index("by_token", ["token"]),
+
+  // 10. Live Tunnel Gateway (Cloudflare Anycast edge URL synced by start.sh)
+  // Powers permanent zero-config redirect via https://sensible-lark-802.convex.site/
+  tunnel: defineTable({
+    url: v.string(),
+    updatedAt: v.number(),
+    status: v.string(),
+  }),
 });

@@ -123,13 +123,14 @@ export function MetadataManager({
         setPreviewImage(selectedAsset.posterUrl || null);
         setStatusMessage(null);
       } else {
-        // If the same asset was refreshed in the background, sync poster URL if not actively set
-        if (selectedAsset.posterUrl && !previewImage) {
+        // If the same asset was refreshed in the background, sync poster URL if changed
+        if (selectedAsset.posterUrl && selectedAsset.posterUrl !== formPosterUrl) {
+          setFormPosterUrl(selectedAsset.posterUrl);
           setPreviewImage(selectedAsset.posterUrl);
         }
       }
     }
-  }, [selectedAsset, previewImage, refreshTick]);
+  }, [selectedAsset, formPosterUrl, refreshTick]);
 
   // Title Treatment state for live preview overlay
   const [treatment, setTreatment] = useState<{
@@ -417,14 +418,14 @@ export function MetadataManager({
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute z-10 origin-bottom"
-                    style={treatmentOverlayStyle(treatment.display, { y: 6, w: 76 })}
+                    style={treatmentOverlayStyle(treatment.display, { y: 5, w: 76 })}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={treatment.url}
                       alt=""
                       draggable={false}
-                      className="w-full max-h-[48px] sm:max-h-[54px] object-contain object-bottom-left drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]"
+                      className="block h-auto w-full select-none drop-shadow-xl"
                     />
                   </div>
                 ) : (
@@ -550,6 +551,7 @@ export function MetadataManager({
                 posterUrl={previewImage}
                 onSaved={() => {
                   void loadTreatment(selectedAsset.id);
+                  void loadAssets();
                 }}
               />
             )}

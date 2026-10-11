@@ -51,8 +51,8 @@ export function useLibraryData(): LibraryData {
         // cache:"no-cache" lets the browser revalidate via ETag: idle ticks
         // collapse to header-only 304s served transparently from cache.
         const [libraryResult, processingResult] = await Promise.allSettled([
-          apiFetch<LibraryAsset[]>("/api/v3/library", { cache: "no-cache" }, 1, 200),
-          apiFetch<ProcessingJobCard[]>("/api/v3/processing?include_completed=false", { cache: "no-cache" }, 1, 200),
+          apiFetch<LibraryAsset[]>("/api/v3/library", { cache: "no-store" }, 2, 400, 15_000),
+          apiFetch<ProcessingJobCard[]>("/api/v3/processing?include_completed=false", { cache: "no-store" }, 2, 400, 15_000),
         ]);
         const failures: unknown[] = [];
         if (libraryResult.status === "fulfilled") {

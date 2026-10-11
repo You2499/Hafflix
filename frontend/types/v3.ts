@@ -23,6 +23,7 @@ export type TitleTreatmentDisplay = {
   x?: number | null;
   y?: number | null;
   w?: number | null;
+  rot?: number | null;
 };
 
 export type LibraryAsset = {
@@ -47,6 +48,16 @@ export type LibraryAsset = {
   creditsStartSeconds?: number | null;
   hasPostCredits?: boolean;
   postCreditStingers?: Array<{ startSeconds: number; endSeconds?: number | null }>;
+  embedding?: number[] | null;
+  thematic_rails?: string[];
+  thematicRails?: string[];
+  spotlight_chips?: SpotlightChip[];
+  spotlightChips?: SpotlightChip[];
+};
+
+export type SpotlightChip = {
+  text: string;
+  icon: string;
 };
 
 export type ProcessingStage =

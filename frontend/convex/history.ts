@@ -51,6 +51,13 @@ export const recordSession = mutation({
       )
       .first();
 
+    // Lookup movie doc to extract 256d EmbeddingGemma 2 taste vector
+    const movieDoc = await ctx.db
+      .query("movies")
+      .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+      .first();
+    const movieEmbedding = movieDoc?.embedding;
+
     if (existing) {
       await ctx.db.patch(existing._id, {
         watchedAt: Date.now(),
@@ -60,6 +67,7 @@ export const recordSession = mutation({
         sessionCount: existing.sessionCount + 1,
         qualityBadge: args.qualityBadge ?? existing.qualityBadge,
         movie: args.movie,
+        ...(movieEmbedding ? { embedding: movieEmbedding } : {}),
       });
     } else {
       await ctx.db.insert("viewing_history", {
@@ -72,6 +80,7 @@ export const recordSession = mutation({
         sessionCount: 1,
         qualityBadge: args.qualityBadge,
         movie: args.movie,
+        ...(movieEmbedding ? { embedding: movieEmbedding } : {}),
       });
     }
 

@@ -7,6 +7,7 @@ export interface DropdownOption {
   value: string;
   label: string;
   hint?: string;
+  icon?: React.ReactNode;
 }
 
 interface DropdownProps {
@@ -96,9 +97,12 @@ export function Dropdown({
         onClick={() => (open ? close(false) : setOpen(true))}
         className={`sr-focusable flex h-10 w-full items-center justify-between gap-2.5 rounded-[12px] border border-[#2A2A2A] bg-[#141414] px-3.5 text-left font-sans text-[13px] text-white transition-all duration-150 ease-out hover:border-[#3E3E3E] hover:bg-[#1A1A1A] disabled:opacity-40 shadow-sm ${className}`}
       >
-        <span className="min-w-0 flex-1 truncate font-medium">
+        <span className="flex min-w-0 flex-1 items-center gap-2 truncate font-medium">
           {selected ? (
-            selected.label
+            <>
+              {selected.icon && <span className="shrink-0">{selected.icon}</span>}
+              <span className="truncate">{selected.label}</span>
+            </>
           ) : (
             <span className="text-[#666666]">{placeholder}</span>
           )}
@@ -151,7 +155,10 @@ export function Dropdown({
                         : "text-[#A8A8A8] hover:bg-[#1C1C1C] hover:text-white"
                   }`}
                 >
-                  <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                  <span className="flex min-w-0 flex-1 items-center gap-2.5 truncate">
+                    {o.icon && <span className="shrink-0">{o.icon}</span>}
+                    <span className="truncate">{o.label}</span>
+                  </span>
                   {o.hint && (
                     <span className={`tnum shrink-0 text-[11px] ${sel ? "text-white/70" : "text-[#777777]"}`}>
                       {o.hint}

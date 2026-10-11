@@ -5,7 +5,7 @@ const backendOrigin = process.env.BACKEND_ORIGIN ?? "http://127.0.0.1:8000";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  compress: false,
+  compress: true,
   // Never ship browser source maps on the public site (:3001 via
   // Cloudflare): client chunks must not leak source code. Server-side
   // maps under .next*/server stay on disk only and 404 over HTTP.
@@ -18,14 +18,11 @@ const nextConfig: NextConfig = {
   // Allow Cloudflare tunnel hosts in development so `cloudflared tunnel
   // --url http://localhost:3000` serves the library instead of blocking
   // HMR/fonts/API rewrites with cross-origin errors.
-  allowedDevOrigins: ["*.devtunnels.ms", "*.inc1.devtunnels.ms"],
+  allowedDevOrigins: ["*.devtunnels.ms", "*.inc1.devtunnels.ms", "*.trycloudflare.com"],
   images: {
     // Artwork srcs are RELATIVE (/media/...), so the origin never enters
-    // the optimizer cache key — and the origin hostname is stable now
-    // (Tailscale Funnel), so browser caches stay warm across sessions.
-    // The optimizer fetches the original once through the /media rewrite,
-    // resizes to the requested width as WebP, and keeps the result on disk
-    // (<distDir>/cache/images). Content changes bust it via the `?v=<mtime>`
+    // the optimizer cache key — stable across tunnel restarts and browser
+    // sessions.
     localPatterns: [{ pathname: "/**" }],
     formats: ["image/webp"],
     // Versioned (?v=mtime) artwork is immutable: cache variants a full day.

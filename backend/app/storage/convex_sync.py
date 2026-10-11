@@ -38,12 +38,16 @@ _TIMEOUT_SECONDS = 10
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
-def sync_movie_to_convex(payload: dict[str, Any]) -> None:
-    """Fire-and-forget push of movie metadata to Convex.
+def sync_movie_to_convex(payload: dict[str, Any], blocking: bool = False) -> None:
+    """Push movie metadata to Convex.
 
-    Runs in a daemon thread so the caller is never blocked.
-    Failures are logged but never raised to the pipeline.
+    If blocking is True, executes synchronously (ideal for worker PUBLISH stage or scripts).
+    If blocking is False, runs in a daemon thread so interactive API callers are never blocked.
     """
+    if blocking:
+        _do_sync(payload)
+        return
+
     thread = threading.Thread(
         target=_do_sync,
         args=(payload,),
@@ -53,11 +57,12 @@ def sync_movie_to_convex(payload: dict[str, Any]) -> None:
     thread.start()
 
 
-def delete_movie_from_convex(asset_id: str) -> None:
-    """Fire-and-forget deletion of a movie from Convex when removed from the library.
+def delete_movie_from_convex(asset_id: str, blocking: bool = False) -> None:
+    """Delete a movie from Convex when removed from the library."""
+    if blocking:
+        _do_delete(asset_id)
+        return
 
-    Runs in a daemon thread so the caller is never blocked.
-    """
     thread = threading.Thread(
         target=_do_delete,
         args=(asset_id,),
@@ -132,11 +137,34 @@ def build_sync_payload(
     backdrop_tint: str | None = None,
     title_treatment_url: str | None = None,
     title_treatment_source_url: str | None = None,
+    title_treatment_display: dict[str, Any] | None = None,
+    embedding: list[float] | None = None,
+    thematic_rails: list[str] | None = None,
+    spotlight_chips: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Build a Convex-compatible upsertMovie payload from Asset fields."""
     badges = quality_badges or {}
     effective_poster_tint = poster_tint or tint_color
-    return {
+
+    # Fallback to disk if title treatment is present in asset directory
+    if title_treatment_url is None:
+        tt_file = settings.library_root / "assets" / asset_id / "title-treatment.png"
+        if tt_file.is_file():
+            title_treatment_url = f"/media/{asset_id}/title-treatment.png"
+    if title_treatment_source_url is None:
+        for cand in [
+            settings.library_root / "assets" / asset_id / "title-treatment-source.webp",
+            settings.library_root / "assets" / asset_id / "title-treatment-source.png",
+        ]:
+            if cand.is_file():
+                title_treatment_source_url = f"/media/{asset_id}/{cand.name}"
+                break
+    if title_treatment_display is None:
+        from app.api.library import _treatment_display
+        disp = _treatment_display(settings.library_root / "assets" / asset_id)
+        if disp:
+            title_treatment_display = disp.model_dump()
+    payload = {
         "assetId": asset_id,
         "title": title,
         "synopsis": synopsis,
@@ -162,6 +190,21 @@ def build_sync_payload(
             "languages": badges.get("languages", []),
         },
     }
+    if title_treatment_display is not None:
+        payload["titleTreatmentDisplay"] = {
+            "scale": float(title_treatment_display.get("scale", 1.0)),
+            "x": float(title_treatment_display["x"]) if title_treatment_display.get("x") is not None else None,
+            "y": float(title_treatment_display["y"]) if title_treatment_display.get("y") is not None else None,
+            "w": float(title_treatment_display["w"]) if title_treatment_display.get("w") is not None else None,
+            "rot": float(title_treatment_display["rot"]) if title_treatment_display.get("rot") is not None else None,
+        }
+    if embedding is not None:
+        payload["embedding"] = embedding
+    if thematic_rails is not None:
+        payload["thematicRails"] = thematic_rails
+    if spotlight_chips is not None:
+        payload["spotlightChips"] = spotlight_chips
+    return payload
 
 
 # ── Internal ─────────────────────────────────────────────────────────────────

@@ -301,27 +301,231 @@ def detect_title_bands(image_path: Path, limit: int = 3) -> tuple[TitleBand, ...
     return tuple(bands)
 
 
-def extract_title(
-    image_path: Path,
-    bbox: tuple[float, float, float, float],
-    mode: str = "keyed",
+_REMBG_SESSION = None
+
+
+def _get_rembg_session():
+    """Lazily load and cache the ONNX runtime session for neural matting."""
+    global _REMBG_SESSION
+    if _REMBG_SESSION is None:
+        try:
+            import rembg
+
+            _REMBG_SESSION = rembg.new_session("u2net")
+        except Exception:
+            _REMBG_SESSION = False
+    return _REMBG_SESSION if _REMBG_SESSION is not False else None
+
+
+def _extract_title_ai(
+    crop: np.ndarray,
     feather: int = 1,
     threshold: int | None = None,
     declutter: int = 0,
 ) -> Image.Image:
+    """Neural title matting using U2Net deep semantic segmentation.
+
+    Extracts letterforms and typographic emblems while cleanly suppressing complex,
+    textured, scenic, and gradient poster backgrounds. Post-processes the alpha mask
+    with intelligent connected-component decluttering and optional edge softening.
+    """
+    session = _get_rembg_session()
+    if session is None:
+        raise RuntimeError("Neural matting session unavailable")
+
+    h, w = crop.shape[:2]
+    pil_crop = Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
+
+    import rembg
+
+    cutout = rembg.remove(pil_crop, session=session)
+    arr = np.array(cutout)
+    alpha = arr[:, :, 3].astype(np.float32)
+
+    # 1. Background Cleanup / Alpha Threshold tuning
+    if threshold is not None:
+        t_val = min(
+            250.0,
+            max(5.0, float(threshold) if threshold <= 255 else float(threshold) * 255.0 / 400.0),
+        )
+        alpha = np.clip((alpha - t_val) / max(1.0, 255.0 - t_val), 0.0, 1.0) * 255.0
+    else:
+        alpha[alpha < 15.0] = 0.0
+
+    # 2. Intelligent Typographic Declutter (0-3)
+    if declutter > 0:
+        bin_mask = (alpha > 35.0).astype(np.uint8)
+        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(bin_mask, 8)
+        if num_labels > 1:
+            heights = [stats[i, cv2.CC_STAT_HEIGHT] for i in range(1, num_labels)]
+            areas = [stats[i, cv2.CC_STAT_AREA] for i in range(1, num_labels)]
+            max_h = max(heights) if heights else 1
+            max_a = max(areas) if areas else 1
+            crop_area = w * h
+
+            keep = np.zeros(num_labels, dtype=bool)
+            for i in range(1, num_labels):
+                a = stats[i, cv2.CC_STAT_AREA]
+                cw = stats[i, cv2.CC_STAT_WIDTH]
+                ch = stats[i, cv2.CC_STAT_HEIGHT]
+                fill = a / max(1, cw * ch)
+                aspect = max(cw, ch) / max(1, min(cw, ch))
+
+                if declutter == 1:
+                    # Light: Remove isolated noise speckles and thin wispy floaters
+                    if a < max(35, int(0.0004 * crop_area)):
+                        continue
+                    if fill < 0.2 and aspect > 8 and a < 0.02 * max_a:
+                        continue
+                    keep[i] = True
+                elif declutter == 2:
+                    # Medium: Isolate title treatment; suppress small billing lines, taglines, actor names
+                    if a < max(50, int(0.0008 * crop_area)):
+                        continue
+                    if ch < 0.22 * max_h and a < 0.03 * max_a:
+                        continue
+                    if fill < 0.25 and aspect > 6 and a < 0.03 * max_a:
+                        continue
+                    keep[i] = True
+                elif declutter >= 3:
+                    # Strict: Primary title lettering only
+                    if a < max(80, int(0.0015 * crop_area)):
+                        continue
+                    if ch < 0.38 * max_h and a < 0.07 * max_a:
+                        continue
+                    keep[i] = True
+
+            alpha_mask = keep[labels].astype(np.float32)
+            alpha = alpha * alpha_mask
+
+    # 3. Edge Softening / Feathering
+    if feather > 0:
+        k = feather * 2 + 1
+        alpha = cv2.GaussianBlur(alpha, (k, k), 0)
+
+    alpha_clamped = np.clip(alpha, 0, 255).astype(np.uint8)
+    rgba = np.dstack([cv2.cvtColor(crop, cv2.COLOR_BGR2RGB), alpha_clamped])
+    return Image.fromarray(rgba, mode="RGBA")
+
+
+def _extract_title_color_match(
+    crop: np.ndarray,
+    match_color: str | None = None,
+    tolerance: int | None = None,
+    feather: int = 1,
+    declutter: int = 0,
+) -> Image.Image:
+    """Color-match extraction: keys out a uniform or near-uniform backdrop color.
+
+    Calculates perceptual distance in CIELAB color space from the target color
+    (either explicitly specified hex, or auto-sampled from crop border/corners).
+    Ideal for titles with solid, studio-tinted, or flat colored backgrounds.
+    """
+    h, w = crop.shape[:2]
+    rgb_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+
+    bg_rgb = None
+    if match_color and match_color.startswith("#") and len(match_color) in (4, 7):
+        hex_clean = match_color.lstrip("#")
+        if len(hex_clean) == 3:
+            hex_clean = "".join(c * 2 for c in hex_clean)
+        try:
+            bg_rgb = np.array(
+                [int(hex_clean[i : i + 2], 16) for i in (0, 2, 4)], dtype=np.uint8
+            )
+        except ValueError:
+            bg_rgb = None
+
+    if bg_rgb is None:
+        # Auto-sample from perimeter border pixels (corners & edges)
+        border = np.concatenate(
+            [rgb_crop[0, :], rgb_crop[-1, :], rgb_crop[:, 0], rgb_crop[:, -1]]
+        )
+        bg_rgb = np.median(border, axis=0).astype(np.uint8)
+
+    # Convert to CIELAB for perceptual color distance
+    lab = cv2.cvtColor(rgb_crop, cv2.COLOR_RGB2LAB).astype(np.float32)
+    bg_lab = cv2.cvtColor(np.uint8([[bg_rgb]]), cv2.COLOR_RGB2LAB)[0, 0].astype(
+        np.float32
+    )
+    dist = np.linalg.norm(lab - bg_lab, axis=2)
+
+    # Tolerance and smooth transition zone
+    tol = float(tolerance if tolerance is not None else 18.0)
+    soft = max(2.0, tol * 0.35)
+    alpha = np.clip((dist - (tol - soft)) / (soft * 2.0), 0.0, 1.0)
+
+    # Intelligent typographic declutter
+    if declutter > 0:
+        bin_mask = (alpha > 0.25).astype(np.uint8)
+        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(bin_mask, 8)
+        if num_labels > 1:
+            crop_area = w * h
+            areas = [stats[i, cv2.CC_STAT_AREA] for i in range(1, num_labels)]
+            heights = [stats[i, cv2.CC_STAT_HEIGHT] for i in range(1, num_labels)]
+            max_a = max(areas) if areas else 1
+            max_h = max(heights) if heights else 1
+
+            keep = np.zeros(num_labels, dtype=bool)
+            for i in range(1, num_labels):
+                a = stats[i, cv2.CC_STAT_AREA]
+                ch = stats[i, cv2.CC_STAT_HEIGHT]
+                cw = stats[i, cv2.CC_STAT_WIDTH]
+                fill = a / max(1, cw * ch)
+                aspect = max(cw, ch) / max(1, min(cw, ch))
+
+                if declutter == 1:
+                    if a < max(25, int(0.0003 * crop_area)):
+                        continue
+                    if fill < 0.2 and aspect > 8 and a < 0.02 * max_a:
+                        continue
+                    keep[i] = True
+                elif declutter == 2:
+                    if a < max(40, int(0.0006 * crop_area)):
+                        continue
+                    if ch < 0.20 * max_h and a < 0.03 * max_a:
+                        continue
+                    keep[i] = True
+                elif declutter >= 3:
+                    if a < max(60, int(0.001 * crop_area)):
+                        continue
+                    if ch < 0.35 * max_h and a < 0.06 * max_a:
+                        continue
+                    keep[i] = True
+
+            alpha = alpha * keep[labels].astype(np.float32)
+
+    # Edge feathering
+    if feather > 0:
+        k = feather * 2 + 1
+        alpha = cv2.GaussianBlur(alpha, (k, k), 0)
+
+    rgba = np.dstack([rgb_crop, (np.clip(alpha, 0.0, 1.0) * 255.0).astype(np.uint8)])
+    return Image.fromarray(rgba, mode="RGBA")
+
+
+def extract_title(
+    image_path: Path,
+    bbox: tuple[float, float, float, float],
+    mode: str = "ai",
+    feather: int = 1,
+    threshold: int | None = None,
+    declutter: int = 0,
+    match_color: str | None = None,
+    tolerance: int | None = None,
+) -> Image.Image:
     """Cut a title treatment out of a poster region.
 
-    ``mode="keyed"`` builds alpha from distance to the region's border
-    colors (works for light-on-dark AND dark-on-light lettering), keyed
-    against up to three backdrop tones so gradients key out cleanly;
-    ``mode="flat"`` returns the plain crop. ``threshold`` optionally
-    overrides the automatic midpoint; ``feather`` softens edges in px.
-    ``declutter`` (0-3) is the manual-cleanup dial the component filter
-    always punted to: higher levels judge large remnants by letterform
-    shape instead of exempting giants, and raise the noise floor.
+    ``mode="ai"`` applies U2Net deep neural matting to isolate lettering
+    from complex, photographic, textured, or gradient backdrops, with
+    connected-component typography decluttering.
+    ``mode="color_match"`` keys out a solid or near-uniform backdrop color
+    using perceptual distance in CIELAB space.
+    ``mode="keyed"`` builds alpha from distance to border colors.
+    ``mode="flat"`` returns the plain crop.
     """
-    if mode not in {"keyed", "flat"}:
-        raise ValueError("mode must be 'keyed' or 'flat'")
+    if mode not in {"ai", "color_match", "keyed", "flat"}:
+        raise ValueError("mode must be 'ai', 'color_match', 'keyed', or 'flat'")
     declutter = int(max(0, min(3, declutter)))
     img = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
     if img is None:
@@ -338,6 +542,24 @@ def extract_title(
     crop = img[y : y + h, x : x + w]
     if mode == "flat":
         return Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
+
+    if mode == "color_match":
+        tol = tolerance if tolerance is not None else threshold
+        return _extract_title_color_match(
+            crop,
+            match_color=match_color,
+            tolerance=tol,
+            feather=feather,
+            declutter=declutter,
+        )
+
+    if mode == "ai":
+        try:
+            return _extract_title_ai(
+                crop, feather=feather, threshold=threshold, declutter=declutter
+            )
+        except Exception:
+            pass
 
     border = np.concatenate(
         [
@@ -453,4 +675,12 @@ def extract_title(
     rgba = np.dstack(
         [cv2.cvtColor(crop, cv2.COLOR_BGR2RGB), (alpha * 255).astype(np.uint8)]
     )
-    return Image.fromarray(rgba, mode="RGBA")
+    image = Image.fromarray(rgba, mode="RGBA")
+    alpha_channel = np.array(image)[:, :, 3]
+    ys, xs = np.where(alpha_channel > 24)
+    if len(xs) > 0 and len(ys) > 0:
+        x0, x1 = max(0, xs.min() - 2), min(image.width, xs.max() + 3)
+        y0, y1 = max(0, ys.min() - 2), min(image.height, ys.max() + 3)
+        if x1 > x0 and y1 > y0:
+            image = image.crop((x0, y0, x1, y1))
+    return image

@@ -59,6 +59,8 @@ export function CreditRollSection({
   const [status, setStatus] = useState<string | null>(null);
   const [source, setSource] = useState<PlaybackSource | null>(null);
   const [sourceLoading, setSourceLoading] = useState(false);
+  const [seekTarget, setSeekTarget] = useState<number | null>(null);
+  const [playbackTicket, setPlaybackTicket] = useState<string | null>(null);
 
   const savedTimer = useRef<number | null>(null);
   useEffect(() => {
@@ -71,6 +73,12 @@ export function CreditRollSection({
     setJustSaved(kind);
     if (savedTimer.current) window.clearTimeout(savedTimer.current);
     savedTimer.current = window.setTimeout(() => setJustSaved(null), 2200);
+  };
+
+  const handleSeekTo = (seconds: number) => {
+    const val = Math.round(seconds * 100) / 100;
+    setField(String(val));
+    setSeekTarget(val);
   };
 
   const load = useCallback(async (assetId: string) => {
@@ -99,6 +107,7 @@ export function CreditRollSection({
     async (assetId: string) => {
       setSourceLoading(true);
       setSource(null);
+      setPlaybackTicket(null);
       try {
         let authHeaders: Record<string, string> = {};
         let ticket: string | null = null;
@@ -117,6 +126,7 @@ export function CreditRollSection({
           }
         }
         if (ticket) {
+          setPlaybackTicket(ticket);
           authHeaders = {
             Authorization: `Bearer ${ticket}`,
             "x-playback-ticket": ticket,
@@ -146,6 +156,8 @@ export function CreditRollSection({
     } else {
       setState(null);
       setSource(null);
+      setPlaybackTicket(null);
+      setSeekTarget(null);
       setField("");
       setStingerRows([]);
       setPostCredits(false);
@@ -231,21 +243,39 @@ export function CreditRollSection({
     placed.push(time);
     markers.push({ time, color, label });
   };
-  if (fieldNum != null) place(fieldNum, "#34D399", `Credits ${formatClock(fieldNum)}`);
-  for (const s of stingerNums) place(s, "#F472B6", `Stinger ${formatClock(s)}`);
-  if (suggestion?.suggested_start_seconds != null) {
+
+  // 1. Marked credits: Green
+  if (fieldNum != null) {
+    const isNearSuggested =
+      suggestion?.suggested_start_seconds != null &&
+      Math.abs(fieldNum - suggestion.suggested_start_seconds) < 2;
     place(
-      suggestion.suggested_start_seconds,
-      "#FBBF24",
-      `Suggestion ${formatClock(suggestion.suggested_start_seconds)}`,
+      fieldNum,
+      "#10B981",
+      isNearSuggested
+        ? `Credits ${formatClock(fieldNum)} (Suggested)`
+        : `Credits ${formatClock(fieldNum)}`,
     );
   }
-  if (suggestion?.post_credit_candidate_seconds != null && !postCredits) {
-    place(
-      suggestion.post_credit_candidate_seconds,
-      "#A78BFB",
-      `Possible stinger ${formatClock(suggestion.post_credit_candidate_seconds)}`,
-    );
+
+  // 2. AI Suggested credits: Amber (placed if field is empty or differs by >= 2s)
+  if (suggestion?.suggested_start_seconds != null) {
+    const isCoveredByField =
+      fieldNum != null && Math.abs(fieldNum - suggestion.suggested_start_seconds) < 2;
+    if (!isCoveredByField) {
+      place(
+        suggestion.suggested_start_seconds,
+        "#F59E0B",
+        `Suggested ${formatClock(suggestion.suggested_start_seconds)}`,
+      );
+    }
+  }
+
+  // 3. Stingers: Pink (only when postCredits is enabled)
+  if (postCredits) {
+    for (const s of stingerNums) {
+      place(s, "#F472B6", `Stinger ${formatClock(s)}`);
+    }
   }
 
   const startAt =
@@ -289,7 +319,7 @@ export function CreditRollSection({
             </p>
           )}
 
-          <div className="preview-player-frame relative aspect-video w-full overflow-hidden rounded-[10px] border border-[#262626] bg-black">
+          <div className="preview-player-frame relative aspect-video w-full overflow-hidden rounded-[10px] border border-[#262626] bg-black isolate">
             {sourceLoading && (
               <p className="absolute inset-0 flex items-center justify-center font-sans text-xs text-[#8E8E8E]">
                 Loading player…
@@ -301,6 +331,8 @@ export function CreditRollSection({
                 source={source}
                 preview
                 initialPositionSeconds={startAt}
+                seekToSeconds={seekTarget}
+                playbackTicket={playbackTicket ?? undefined}
                 previewMarkers={markers}
                 onPreviewCapture={capture}
                 showStingerCapture={postCredits}
@@ -323,9 +355,11 @@ export function CreditRollSection({
             {suggestion?.suggested_start_seconds != null && (
               <button
                 type="button"
-                onClick={() => setField(String(suggestion.suggested_start_seconds))}
-                className="tnum rounded-[6px] border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 font-mono text-xs text-amber-300 hover:bg-amber-500/20"
+                onClick={() => handleSeekTo(suggestion.suggested_start_seconds!)}
+                title={`Seek and mark suggested credits at ${formatClock(suggestion.suggested_start_seconds)}`}
+                className="tnum inline-flex items-center gap-1.5 rounded-[6px] border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 font-mono text-xs text-amber-300 hover:bg-amber-500/20 active:scale-95 transition-transform"
               >
+                <span className="inline-block h-2 w-2 rounded-full bg-amber-400" />
                 Suggested {formatClock(suggestion.suggested_start_seconds)}
               </button>
             )}
@@ -373,6 +407,25 @@ export function CreditRollSection({
                 {saving ? "Saving…" : justSaved === "saved" ? "Saved ✓" : "Save"}
               </button>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-0.5 font-sans text-[11px] text-[#8E8E8E]">
+            <div className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#10B981]" />
+              <span>Marked credits</span>
+            </div>
+            {suggestion?.suggested_start_seconds != null && (
+              <div className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#F59E0B]" />
+                <span>AI Suggested credits</span>
+              </div>
+            )}
+            {postCredits && (
+              <div className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#F472B6]" />
+                <span>Stinger</span>
+              </div>
+            )}
           </div>
 
           {postCredits && (
@@ -435,13 +488,15 @@ export function CreditRollSection({
               {suggestion?.post_credit_candidate_seconds != null && (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const stingerSec = suggestion.post_credit_candidate_seconds!;
                     setStingerRows((prev) => [
                       ...prev,
-                      { start: String(suggestion.post_credit_candidate_seconds), end: "" },
-                    ])
-                  }
-                  className="tnum rounded-[6px] border border-violet-500/40 bg-violet-500/10 px-2.5 py-1.5 font-mono text-xs text-violet-300 hover:bg-violet-500/20"
+                      { start: String(stingerSec), end: "" },
+                    ]);
+                    setSeekTarget(stingerSec);
+                  }}
+                  className="tnum rounded-[6px] border border-violet-500/40 bg-violet-500/10 px-2.5 py-1.5 font-mono text-xs text-violet-300 hover:bg-violet-500/20 active:scale-95 transition-transform"
                 >
                   Possible stinger {formatClock(suggestion.post_credit_candidate_seconds)} — mark it
                 </button>

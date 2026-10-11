@@ -60,7 +60,26 @@ export const upsertMovie = mutation({
     backdropTint: v.optional(v.string()),
     titleTreatmentUrl: v.optional(v.string()),
     titleTreatmentSourceUrl: v.optional(v.string()),
+    titleTreatmentDisplay: v.optional(
+      v.object({
+        scale: v.number(),
+        x: v.optional(v.number()),
+        y: v.optional(v.number()),
+        w: v.optional(v.number()),
+        rot: v.optional(v.number()),
+      })
+    ),
     qualityBadges: qualityBadgesValidator,
+    embedding: v.optional(v.array(v.float64())),
+    thematicRails: v.optional(v.array(v.string())),
+    spotlightChips: v.optional(
+      v.array(
+        v.object({
+          text: v.string(),
+          icon: v.string(),
+        })
+      )
+    ),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -82,10 +101,14 @@ export const upsertMovie = mutation({
       tintColor: args.tintColor ?? effectivePosterTint,
       posterTint: effectivePosterTint,
       backdropTint: args.backdropTint,
-      titleTreatmentUrl: args.titleTreatmentUrl,
-      titleTreatmentSourceUrl: args.titleTreatmentSourceUrl,
+      titleTreatmentUrl: args.titleTreatmentUrl ?? existing?.titleTreatmentUrl,
+      titleTreatmentSourceUrl: args.titleTreatmentSourceUrl ?? existing?.titleTreatmentSourceUrl,
+      titleTreatmentDisplay: args.titleTreatmentDisplay ?? existing?.titleTreatmentDisplay,
       qualityBadges: args.qualityBadges,
       publishedAt: existing?.publishedAt ?? Date.now(),
+      embedding: args.embedding ?? existing?.embedding,
+      thematicRails: args.thematicRails ?? existing?.thematicRails,
+      spotlightChips: args.spotlightChips ?? existing?.spotlightChips,
     };
 
     if (existing) {
@@ -248,10 +271,11 @@ export const deleteByAssetId = mutation({
     }
 
     let removed = 0;
+    // viewing_history is explicitly preserved across title purges so the viewer's
+    // lifetime watch audit and 256d taste vectors survive high-churn library rotations.
     const tables = [
       "watchlist",
       "continue_watching",
-      "viewing_history",
       "spotlight_picks",
       "spotlight_state",
     ] as const;
@@ -273,6 +297,25 @@ export const deleteByAssetId = mutation({
       pinCleared = true;
     }
     return { deleted: Boolean(movie), removedRows: removed, pinCleared };
+  },
+});
+
+/**
+ * Update posterUrl for a movie in Convex.
+ */
+export const updateMoviePosterUrl = mutation({
+  args: {
+    assetId: v.string(),
+    posterUrl: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const movie = await ctx.db
+      .query("movies")
+      .withIndex("by_assetId", (q) => q.eq("assetId", args.assetId))
+      .first();
+    if (!movie) return { updated: false };
+    await ctx.db.patch(movie._id, { posterUrl: args.posterUrl });
+    return { id: movie._id, updated: true };
   },
 });
 

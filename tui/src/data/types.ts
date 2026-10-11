@@ -59,7 +59,7 @@ export interface JobLog {
 
 export interface NetworkLogEntry {
   timestamp: string;
-  source: 'HLS VIDEO' | 'HLS AUDIO' | 'HLS MANIFEST' | 'HLS THUMB' | 'SUBTITLE' | 'API' | 'HTTP' | 'FUNNEL';
+  source: 'HLS VIDEO' | 'HLS AUDIO' | 'HLS MANIFEST' | 'HLS THUMB' | 'SUBTITLE' | 'API' | 'HTTP' | 'FUNNEL' | 'TUNNEL';
   level: 'INFO' | 'WARN' | 'ERROR' | 'SUCCESS';
   method?: string;
   path?: string;
@@ -69,15 +69,21 @@ export interface NetworkLogEntry {
   raw: string;
 }
 
-export interface FunnelLogEntry {
+export interface TunnelLogEntry {
   timestamp: string;
   message: string;
   raw: string;
 }
 
+export type FunnelLogEntry = TunnelLogEntry;
+
 export interface ServeInfo {
+  gatewayUrl: string;
+  tunnelUrl: string | null;
+  tunnelStatus: 'SERVING' | 'DOWN' | 'UNKNOWN';
   funnelUrl: string | null;
   funnelStatus: 'SERVING' | 'DOWN' | 'UNKNOWN';
+  edgeProvider: string;
   tailnet: string | null;
   nodeName: string | null;
   nodeOnline: boolean;
@@ -85,6 +91,7 @@ export interface ServeInfo {
   adminUrl: string;
   backendDocsUrl: string;
 }
+
 
 export interface TelemetryMetrics {
   speed?: string;

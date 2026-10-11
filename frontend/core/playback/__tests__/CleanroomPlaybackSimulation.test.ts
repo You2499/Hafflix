@@ -11,16 +11,17 @@ import {
 } from "../HlsAdapter";
 
 /**
- * CLEANROOM SIMULATION TEST SUITE: Real Hls.js Runtime & Tailscale Tunnel Dynamics
+ * CLEANROOM SIMULATION TEST SUITE: Real Hls.js Runtime & Edge Tunnel Dynamics
  *
  * This cleanroom test bench verifies the exact network conditions, Hls.js internals,
- * and Tailscale Funnel characteristics that caused remote users to freeze on Rung 1 (1080p)
- * despite having 250 Mbps down connections.
+ * and high-latency relay characteristics that caused remote users to freeze on Rung 1 (1080p)
+ * despite having high download speeds.
  *
  * It uses the REAL Hls.js class instance and its actual controllers (AbrController,
  * LevelController, StreamController) rather than mock object stubs.
  */
 describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)", () => {
+
   // Real movie asset ladder from user's library (aec7cccd4d7347ec91f5dde61b203d36)
   const realLadder = [
     {
@@ -77,7 +78,7 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       // With maxMaxBufferLength: 36 on an 8s grid:
       // 4.6 segments = 36.75s forward buffer.
       // Hls.js ceases all fragment requests for 12.3s.
-      // TCP connection collapses to initcwnd over Tailscale Funnel.
+      // TCP connection collapses to initcwnd over slow-start relay.
       // Next fragment takes 450ms for 1MB -> ~2.2 Mbps burst.
       // Then goes back to sleep for 12 seconds.
       const throughputSamplesFromBuggySession = [
@@ -96,7 +97,8 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       // baseHeadroom = min(1.60, 1.30 + jitter) -> inflated to 1.60x!
       // Even with 4 segments buffer, 1.60 * 0.88 = 1.408x required headroom!
       // This required a 5.42 Mbps rung to have > 7.6 Mbps measured speed,
-      // which a cold slow-start 1MB chunk over Tailscale could never show!
+      // which a cold slow-start 1MB chunk over throttled relay could never show!
+
     });
   });
 

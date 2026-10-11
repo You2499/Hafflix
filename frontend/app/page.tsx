@@ -30,9 +30,14 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { getViewerId } from "@/core/playback/watchState";
 import { usePlayTitle } from "@/lib/watch-handoff";
 import { readTitleIdFromUrl, writeTitleIdToUrl } from "@/lib/title-dialog-url";
-import type { CatalogSort, SpotlightContext } from "@/lib/catalog-selectors";
-import { stingerJumpFor } from "@/lib/catalog-selectors";
+import { stingerJumpFor, type CatalogSort, type SpotlightContext } from "@/lib/catalog-selectors";
 import type { LibraryAsset, ProcessingJobCard } from "@/types/v3";
+import {
+  getActiveSessionHero,
+  setActiveSessionHero,
+  clearActiveSessionHero,
+  consumePlayerExit,
+} from "@/lib/spotlight-session";
 
 // App easing — matches the auth motion language (opacity-only entrances).
 const EASE: [number, number, number, number] = [0, 0, 0.2, 1];
@@ -74,6 +79,8 @@ export default function HafflixPage() {
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<GuideTab>(readTabFromUrl);
   const [sort, setSort] = useState<CatalogSort>("recent");
+  // Player return detection (both mid-movie "Back to browse" and outro exit)
+  const [returnedFromWatchId, setReturnedFromWatchId] = useState<string | null>(() => consumePlayerExit());
   const { capture: captureReturn } = useDialogReturn();
   const { play, measuringId } = usePlayTitle();
 
@@ -233,6 +240,36 @@ export default function HafflixPage() {
         .map((i) => i.asset_id),
     [continueItems],
   );
+  // Persistent viewer taste vector: centroid of completed titles' 256d
+  // EmbeddingGemma 2 embeddings from viewing history. Outlives library churn.
+  const viewerTasteVector = useMemo(() => {
+    if (!historyList || historyList.length === 0) return undefined;
+    const completedWithVectors = historyList.filter(
+      (h) => h.completed && Array.isArray((h as { embedding?: number[] }).embedding) && (h as { embedding?: number[] }).embedding!.length > 0,
+    );
+    if (completedWithVectors.length === 0) return undefined;
+
+    const dim = (completedWithVectors[0] as { embedding: number[] }).embedding.length;
+    const centroid = new Array<number>(dim).fill(0);
+    for (const h of completedWithVectors) {
+      const vec = (h as { embedding: number[] }).embedding;
+      for (let i = 0; i < dim; i++) {
+        centroid[i] += vec[i];
+      }
+    }
+    let normSq = 0;
+    for (let i = 0; i < dim; i++) {
+      centroid[i] /= completedWithVectors.length;
+      normSq += centroid[i] * centroid[i];
+    }
+    const norm = Math.sqrt(normSq);
+    if (norm > 0) {
+      for (let i = 0; i < dim; i++) {
+        centroid[i] /= norm;
+      }
+    }
+    return centroid;
+  }, [historyList]);
   const spotlightCtx: SpotlightContext = useMemo(
     () => ({
       watchlistIds: (watchlistRows ?? []).map((w) => w.assetId),
@@ -240,8 +277,11 @@ export default function HafflixPage() {
       publishedAt,
       urgentResumeIds,
       recentPicks: (recentPicks ?? []).map((p) => ({ assetId: p.assetId, pickedAt: p.pickedAt })),
+      viewerTasteVector,
+      tab,
+      recentlyWatchedId: returnedFromWatchId,
     }),
-    [watchlistRows, completedIds, publishedAt, urgentResumeIds, recentPicks],
+    [watchlistRows, completedIds, publishedAt, urgentResumeIds, recentPicks, viewerTasteVector, tab, returnedFromWatchId],
   );
   // A title with an active continue row is mid-screening no matter what
   // the history audit says — the audit flips on restart, but rows written
@@ -258,7 +298,41 @@ export default function HafflixPage() {
     },
     [historyList, continueItems],
   );
-  const assetsById = useMemo(() => new Map(library.map((a) => [a.id, a])), [library]);
+  // Resilient catalog hydration: use disk-verified library with Convex fallback
+  const effectiveLibrary = useMemo(() => {
+    if (library.length > 0) return library;
+    if (!publishedMovies || publishedMovies.length === 0) return [];
+    return publishedMovies.map((m) => ({
+      id: m.assetId,
+      title: m.title,
+      durationSeconds: m.durationSeconds,
+      posterUrl: m.posterUrl ?? null,
+      backdropUrl: m.backdropUrl ?? null,
+      titleTreatmentUrl: m.titleTreatmentUrl ?? null,
+      titleTreatmentSourceUrl: m.titleTreatmentSourceUrl ?? null,
+      titleTreatmentDisplay: (m as any).titleTreatmentDisplay ?? null,
+      masterManifestUrl: `/media/${m.assetId}/master.m3u8`,
+      quality: {
+        resolution: m.qualityBadges?.resolution ?? "2160p",
+        tierKey: m.qualityBadges?.tierKey ?? "t2160",
+        hdr: m.qualityBadges?.hdr ?? null,
+        dolbyVision: m.qualityBadges?.dolbyVision ?? false,
+        audioChannels: m.qualityBadges?.audioChannels ?? 6,
+        audioLabel: m.qualityBadges?.audioLabel ?? "AAC",
+        fps: m.qualityBadges?.fps ?? 24,
+        languages: m.qualityBadges?.languages ?? ["eng"],
+      },
+      releaseYear: m.releaseYear ?? null,
+      synopsis: m.synopsis ?? null,
+      genres: m.genres ?? [],
+      runtimeMin: m.runtimeMin ?? null,
+      thematicRails: m.thematicRails ?? [],
+      spotlightChips: m.spotlightChips ?? [],
+      hasPostCredits: m.hasPostCredits ?? false,
+    })) as LibraryAsset[];
+  }, [library, publishedMovies]);
+
+  const assetsById = useMemo(() => new Map(effectiveLibrary.map((a) => [a.id, a])), [effectiveLibrary]);
 
   // Rails paint atomically: genre rows hold their skeletons until Convex
   // continue-watching has ALSO resolved, so the resume rail can never pop
@@ -266,7 +340,7 @@ export default function HafflixPage() {
   // stall degrades to "no resume rail" instead of wedging on skeletons.
   const [convexSettled, setConvexSettled] = useState(false);
   useEffect(() => {
-    if (isLoading) {
+    if (isLoading && effectiveLibrary.length === 0) {
       setConvexSettled(false);
       return;
     }
@@ -276,13 +350,13 @@ export default function HafflixPage() {
     }
     const timer = window.setTimeout(() => setConvexSettled(true), 5000);
     return () => window.clearTimeout(timer);
-  }, [isLoading, continueLoading]);
-  const railsReady = !isLoading && convexSettled;
+  }, [isLoading, continueLoading, effectiveLibrary.length]);
+  const railsReady = (!isLoading || effectiveLibrary.length > 0) && convexSettled;
 
-  const catalog = useCatalog(library, processing, continueItems, search, sort, spotlightCtx);
+  const catalog = useCatalog(effectiveLibrary, processing, continueItems, search, sort, spotlightCtx);
 
-  // Convex-backed Spotlight state (Home billboard pinned to tab "home")
-  const heroState = useQuery(api.spotlight.getState, { userId: viewerId, tab: "home" });
+  // Convex-backed Spotlight state (scoped per tab)
+  const heroState = useQuery(api.spotlight.getState, { userId: viewerId, tab });
   const saveHeroState = useMutation(api.spotlight.saveState);
   const liveHeroId = catalog.heroPick?.id ?? null;
   const completedSet = useMemo(() => new Set(completedIds), [completedIds]);
@@ -296,7 +370,7 @@ export default function HafflixPage() {
   const pinRow = useQuery(api.spotlight.getPin, {});
   const setPinRow = useMutation(api.spotlight.setPin);
   const pinSeeded = useRef(false);
-  const libraryPin = library.find((a) => a.isSpotlight)?.id ?? null;
+  const libraryPin = effectiveLibrary.find((a) => a.isSpotlight)?.id ?? null;
   const lastLibraryPin = useRef<string | null | undefined>(undefined);
   const libraryPinAt = useRef(0);
   useEffect(() => {
@@ -320,49 +394,75 @@ export default function HafflixPage() {
   const heroSettled =
     railsReady && publishedMovies !== undefined && heroState !== undefined && pinRow !== undefined;
 
-  // Frozen hero for the active Home view:
-  // Once settled and revealed, the spotlight NEVER switches in front of the viewer.
-  // All math, scoring, and Convex data fetching happen strictly behind the skeleton CSS loading.
-  // Re-evaluation occurs only when navigating tabs, logging in, or returning from the video player.
-  const [sessionHeroId, setSessionHeroId] = useState<string | null>(null);
+  // Synchronous session storage restoration:
+  // When reloading the page (Cmd+R / F5), the active hero is read synchronously from sessionStorage.
+  // This GUARANTEES that the spotlight NEVER changes on page refresh.
+  // If returning from video player, do not restore the prior hero so rotation can proceed.
+  const [sessionHeroId, setSessionHeroId] = useState<string | null>(() => {
+    if (typeof window !== "undefined" && sessionStorage.getItem("hafflix_player_exit")) {
+      return null;
+    }
+    return getActiveSessionHero(viewerId, tab);
+  });
 
   // Profile switch / login boundary: clean reset behind the skeleton
   const prevViewerRef = useRef(viewerId);
   useEffect(() => {
     if (prevViewerRef.current !== viewerId) {
+      clearActiveSessionHero(prevViewerRef.current, tab);
       prevViewerRef.current = viewerId;
       setSessionHeroId(null);
       setSpotReady(false);
     }
-  }, [viewerId]);
+  }, [viewerId, tab]);
+
+  // Admin pin changes: react immediately when an admin pins or unpins a title
+  const prevPinnedRef = useRef(pinned);
+  useEffect(() => {
+    if (prevPinnedRef.current !== pinned) {
+      prevPinnedRef.current = pinned;
+      clearActiveSessionHero(viewerId, tab);
+      setSessionHeroId(null);
+      setSpotReady(false);
+    }
+  }, [pinned, viewerId, tab]);
 
   useEffect(() => {
-    // If current held session hero was finished (e.g. returned from video player), clear it.
-    // Explicit admin pins must NOT be cleared when completed, otherwise an infinite toggle loop occurs.
     const isExplicitPin =
       sessionHeroId != null && (sessionHeroId === pinned || sessionHeroId === libraryPin);
+
+    // If current held session hero was finished (e.g. returned from video player), clear it.
     if (
       sessionHeroId &&
       (!assetsById.has(sessionHeroId) || (!isExplicitPin && completedSet.has(sessionHeroId)))
     ) {
+      clearActiveSessionHero(viewerId, tab);
       setSessionHeroId(null);
       return;
     }
 
-    if (!heroSettled || sessionHeroId !== null) return;
+    // STRICT REFRESH INVARIANCE:
+    // If sessionHeroId is already active, valid, and not the title just exited from the player:
+    // Keep it locked! NEVER rotate on page reload!
+    if (
+      sessionHeroId !== null &&
+      assetsById.has(sessionHeroId) &&
+      (!returnedFromWatchId || sessionHeroId !== returnedFromWatchId)
+    ) {
+      setActiveSessionHero(viewerId, tab, sessionHeroId);
+      return;
+    }
+
+    if (!heroSettled) return;
 
     const storedId = heroState?.assetId ?? null;
     const storedValid =
       storedId != null &&
       assetsById.has(storedId) &&
-      !completedSet.has(storedId);
+      !completedSet.has(storedId) &&
+      (!returnedFromWatchId || storedId !== returnedFromWatchId);
 
-    // Stale stored hero: the ONLY case where the fresh score may displace a
-    // persisted hero. A newer eligible arrival published after the hero was
-    // saved (e.g. a just-processed movie) — or a legacy row that predates
-    // save timestamps — re-opens the vote; otherwise the stored hero stands
-    // and the billboard never switches under the viewer. Browser storage
-    // plays no role here: everything resolves from Convex + library data.
+    // Stale stored hero: re-open election if a newer title arrived after heroState was saved
     let storedStale = false;
     if (storedValid && storedId) {
       const savedAt =
@@ -382,7 +482,8 @@ export default function HafflixPage() {
     }
 
     let targetId: string | null = null;
-    if (pinned && assetsById.has(pinned)) {
+    const isPinActive = Boolean(pinned && assetsById.has(pinned));
+    if (isPinActive && pinned) {
       targetId = pinned;
     } else if (storedValid && !storedStale) {
       targetId = storedId;
@@ -392,12 +493,31 @@ export default function HafflixPage() {
 
     if (targetId) {
       setSessionHeroId(targetId);
-      // Conserve Convex free tier: only call saveState if the ID actually changed in DB
-      if (targetId !== heroState?.assetId) {
-        saveHeroState({ userId: viewerId, assetId: targetId, tab: "home" }).catch(() => undefined);
+      setActiveSessionHero(viewerId, tab, targetId);
+      if (returnedFromWatchId) {
+        setReturnedFromWatchId(null);
+      }
+      // Admin pins are broadcast overrides; never overwrite the viewer's personal saved hero in DB with a pin!
+      if (!isPinActive && targetId !== heroState?.assetId) {
+        saveHeroState({ userId: viewerId, assetId: targetId, tab }).catch(() => undefined);
       }
     }
-  }, [heroSettled, sessionHeroId, heroState?.assetId, heroState?.savedAt, pinned, libraryPin, assetsById, completedSet, liveHeroId, saveHeroState, viewerId, publishedAt]);
+  }, [
+    heroSettled,
+    sessionHeroId,
+    heroState?.assetId,
+    heroState?.savedAt,
+    pinned,
+    libraryPin,
+    assetsById,
+    completedSet,
+    liveHeroId,
+    saveHeroState,
+    viewerId,
+    tab,
+    publishedAt,
+    returnedFromWatchId,
+  ]);
 
   const heroAsset = sessionHeroId ? (assetsById.get(sessionHeroId) ?? null) : null;
   const displayedId = heroAsset?.id ?? null;
@@ -405,9 +525,11 @@ export default function HafflixPage() {
   const handleTabChange = useCallback((next: GuideTab) => {
     setTab(next);
     writeTabToUrl(next);
-    if (next !== "home") {
-      setSessionHeroId(null);
-    }
+    // When switching tabs, check if there's an existing cached hero for the next tab
+    const cachedForNextTab = getActiveSessionHero(viewerId, next);
+    setSessionHeroId(cachedForNextTab);
+    setSpotReady(false);
+
     // Dismiss any open dialog: keeps modal state clean across tabs
     setDetailsOpen(false);
     setProgressOpen(false);
@@ -415,7 +537,7 @@ export default function HafflixPage() {
     setWatchlistOpen(false);
     setHistoryOpen(false);
     setSettingsOpen(false);
-  }, []);
+  }, [viewerId]);
 
   // Record the displayed billboard pick per viewer (deduped per asset
   // per day server-side). Drives that viewer's own rotation — one
@@ -598,6 +720,16 @@ export default function HafflixPage() {
   const isSearching = search.trim().length > 0;
   // Spotlight is strictly for published titles in the library — never promote a processing job to hero when library is empty
   const hasHeroContent = heroSettled && library.length > 0 && heroAsset != null;
+  const hasShowTitles = useMemo(
+    () =>
+      effectiveLibrary.some((a) =>
+        (a.genres ?? []).some((g) => {
+          const gl = g.toLowerCase();
+          return gl.includes("series") || gl.includes("tv") || gl.includes("show");
+        }),
+      ),
+    [effectiveLibrary],
+  );
   const showContinue = continueItems.some((i) => assetsById.has(i.asset_id)) && !isSearching;
 
   // Preparation rail jobs: show active processing jobs
@@ -665,19 +797,25 @@ export default function HafflixPage() {
   }, [heroCoverId]);
 
   // Compute what color should currently be targeted:
-  // - Home tab: sampled heroTint from the published hero asset (if any)
-  // - Other tabs or missing tint: null (pure black #0A0A0A, never red)
+  // - Any tab with an active spotlight hero: sampled heroTint from the published hero asset (if any)
+  // - Shows tab without series content, search mode, or missing tint: null (pure black #0A0A0A)
   const targetWashColor = useMemo(() => {
-    if (tab === "home" && heroTint) {
+    if (tab === "shows" && !hasShowTitles) {
+      return null;
+    }
+    if (heroTint) {
       return heroTint;
     }
     return null;
-  }, [tab, heroTint]);
+  }, [tab, hasShowTitles, heroTint]);
 
   // Persistent wash color state: holds last valid color during fade-out to black
   // so CSS dissolves opacity cleanly to #0A0A0A without muddy color interpolation.
-  // Initial state is null (transparent) — NEVER red, eliminating any flash on refresh, login, or return.
-  const [washColor, setWashColor] = useState<string | null>(() => (tab === "home" ? (heroTint ?? null) : null));
+  // Initial state is heroTint if resolved, null (transparent) otherwise — NEVER red.
+  const [washColor, setWashColor] = useState<string | null>(() => {
+    if (tab === "shows" && !hasShowTitles) return null;
+    return heroTint ?? null;
+  });
 
   useEffect(() => {
     if (targetWashColor) {
@@ -687,13 +825,12 @@ export default function HafflixPage() {
 
   // Wash is visible ONLY when:
   // 1) Not in search mode
-  // 2) On Home tab
-  // 3) Published library has content, heroAsset exists, Spotlight image is fully ready/decoded,
+  // 2) Published library has content, heroAsset exists, Spotlight image is fully ready/decoded,
   //    heroTint is resolved, washColor is set, and not initial loading.
-  // When empty library, loading, or Spotlight image decoding: smoothly eases out to pure page black (#0A0A0A).
+  // 3) On shows tab without series content, smoothly eases out to pure page black (#0A0A0A).
   const isWashVisible = Boolean(
     !isSearching &&
-      tab === "home" &&
+      (tab !== "shows" || hasShowTitles) &&
       library.length > 0 &&
       heroAsset &&
       spotReady &&
@@ -817,31 +954,13 @@ export default function HafflixPage() {
             )}
           </div>
         </main>
-      ) : tab !== "home" ? (
-        /* Brand billboard — the exact spotlight shell/geometry, centered
-           mark with brand ambient glow. Shows and Movies tabs. */
-        <main
-          aria-label={tab === "shows" ? "Shows" : "Movies"}
-          className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12 pb-20"
-        >
-          <section
-            aria-label={tab === "shows" ? "Shows" : "Movies"}
-            className="relative z-10 w-full overflow-hidden rounded-[20px] bg-[#0A0A0A] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[24px]"
-          >
-            <div className="flex min-h-[440px] w-full items-center justify-center px-6 sm:min-h-[560px] lg:min-h-[75vh]">
-              <Image
-                src="/hafflix-logo.png"
-                alt="Hafflix"
-                unoptimized
-                width={640}
-                height={181}
-                priority
-                fetchPriority="high"
-                sizes="200px"
-                className="h-10 w-auto object-contain opacity-90 sm:h-12"
-              />
-            </div>
-          </section>
+      ) : tab === "shows" && !hasShowTitles && !isLoading ? (
+        /* Shows tab when no series in library */
+        <main className="px-5 sm:px-8 md:px-10 lg:px-12 xl:px-14 pt-28 pb-20">
+          <EmptyStage
+            kind="shows"
+            onReset={() => handleTabChange("movies")}
+          />
         </main>
       ) : library.length === 0 && !isLoading ? (
         /* Clean empty stage when library is empty — NO spotlight billboard, zero black flash */
@@ -853,14 +972,15 @@ export default function HafflixPage() {
           />
         </main>
       ) : (
-        /* Home tab with published titles or loading state */
+        /* Home and Movies tabs (or Shows with published series) with published titles or loading state */
         <main>
           {/* Billboard slot: hero content when ready, else skeleton while library is loading or hero unsettled */}
           {hasHeroContent && heroAsset ? (
             <div className="relative px-3 pt-[76px] sm:px-6 sm:pt-[92px] md:px-8 lg:px-10 xl:px-12">
               <Spotlight
-                key={heroAsset.id}
+                key={`${tab}-${heroAsset.id}`}
                 asset={heroAsset}
+                chips={publishedHero?.spotlightChips ?? heroAsset.spotlightChips ?? heroAsset.spotlight_chips}
                 onOpenDetails={openDetails}
                 onReady={markSpotReady}
               />
@@ -881,7 +1001,7 @@ export default function HafflixPage() {
               />
             )}
 
-            {showContinue && (
+            {tab === "home" && showContinue && (
               <ResumeRail
                 items={continueItems.filter((i) => assetsById.has(i.asset_id))}
                 assetsById={assetsById}

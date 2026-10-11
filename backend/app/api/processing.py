@@ -139,10 +139,11 @@ def list_processing_jobs(
                         px = _coord(display.get("x"), -25.0, 100.0)
                         py = _coord(display.get("y"), -25.0, 100.0)
                         pw = _coord(display.get("w"), 10.0, 100.0)
+                        prot = _coord(display.get("rot"), -180.0, 180.0)
                         pscale = min(1.0, max(0.4, pscale))
-                        if not (pscale == 1.0 and px is None and py is None and pw is None):
+                        if not (pscale == 1.0 and px is None and py is None and pw is None and prot is None):
                             treatment_display = TitleDisplay(
-                                scale=pscale, x=px, y=py, w=pw
+                                scale=pscale, x=px, y=py, w=pw, rot=prot
                             )
                 except (OSError, ValueError):
                     treatment_display = None

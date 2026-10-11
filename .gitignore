@@ -56,11 +56,12 @@ data/*
 
 # --- ML models, weights, compiler caches (GBs, re-downloadable) ---
 .models/
-backend/.models/*
-!backend/.models/.gitkeep
-backend/.cache/*
-!backend/.cache/.gitkeep
+backend/.models/
+backend/.cache/
 .cache/
+hf_cache/
+*.safetensors
+*.onnx
 numba_cache/
 __numba_cache__/
 

@@ -52,7 +52,7 @@ export function useCatalog(
       processingHero: pickProcessingSpotlight(processing, search, "all"),
       active: activeJobs(processing),
       failed: failedJobs(processing),
-      genreRows: groupTitlesByGenre(library, sort),
+      genreRows: groupTitlesByGenre(library, sort, spotlightCtx),
     };
   }, [library, processing, continueItems, search, sort, spotlightCtx]);
 }

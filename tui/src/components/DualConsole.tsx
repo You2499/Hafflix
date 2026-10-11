@@ -71,7 +71,7 @@ export const DualConsole: React.FC<DualConsoleProps> = ({
   const formatNetworkLine = (entry: NetworkLogEntry, idx: number, width: number) => {
     let sourceColor = '#888888';
     const source = entry?.source || 'HTTP';
-    if (source === 'FUNNEL') sourceColor = 'cyanBright';
+    if (source === 'FUNNEL' || source === 'TUNNEL') sourceColor = 'cyanBright';
     else if (source === 'HLS VIDEO') sourceColor = 'greenBright';
     else if (source === 'HLS AUDIO') sourceColor = 'magentaBright';
     else if (source === 'HLS MANIFEST') sourceColor = 'yellowBright';
