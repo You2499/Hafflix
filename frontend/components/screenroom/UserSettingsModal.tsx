@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { AlertCircle, CheckCircle2, User, KeyRound, Loader2, Shield, ShieldAlert, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, User, KeyRound, Shield, ShieldAlert, X } from "lucide-react";
 import { useMutation, useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useAuth, friendlyAuthError } from "@/components/auth";
@@ -38,20 +38,21 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
 
   // Sync state whenever dialog opens or session updates
   useEffect(() => {
-    if (open && session?.username) {
-      setUsername(session.username);
+    if (open) {
+      const initial = liveUser?.username ?? session?.username ?? "";
+      setUsername(initial);
       setUsernameStatus({ checking: false });
       setNewPassword("");
       setConfirmPassword("");
       setError(null);
       setSuccess(false);
     }
-  }, [open, session?.username]);
+  }, [open, liveUser?.username, session?.username]);
 
   // Debounced username availability lookup (matches Auth screen SignUpForm)
   useEffect(() => {
     const trimmed = username.trim().toLowerCase();
-    const current = (session?.username ?? "").trim().toLowerCase();
+    const current = (liveUser?.username ?? session?.username ?? "").trim().toLowerCase();
 
     // If unchanged, empty, or too short, reset status
     if (!trimmed || trimmed.length < 3 || trimmed === current) {
@@ -259,19 +260,13 @@ export function UserSettingsModal({ open, onClose }: UserSettingsModalProps) {
             <label className="block text-xs font-semibold uppercase tracking-wider text-[#A3A3A3]">
               Change Username
             </label>
-            {usernameStatus.checking && (
-              <span className="flex items-center gap-1 text-[11px] text-[#A3A3A3]">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                <span>Checking...</span>
-              </span>
-            )}
-            {!usernameStatus.checking && usernameStatus.available === true && (
+            {usernameStatus.available === true && (
               <span className="flex items-center gap-1 text-[11px] text-[#33D17A]">
                 <CheckCircle2 className="h-3 w-3" />
                 <span>Available</span>
               </span>
             )}
-            {!usernameStatus.checking && usernameStatus.available === false && usernameStatus.message && (
+            {usernameStatus.available === false && usernameStatus.message && (
               <span className="flex items-center gap-1 text-[11px] text-[#FF5C5C]">
                 <AlertCircle className="h-3 w-3" />
                 <span>{usernameStatus.message}</span>
