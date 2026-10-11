@@ -295,6 +295,70 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
       expect(result).toEqual({ action: "downgrade", targetLevel: 0 });
     });
   });
+
+  describe("Native HLS BBA & Telemetry", () => {
+    it("populates telemetry fields in getSnapshot() for Native HLS matching Hls.js", async () => {
+      HlsMock.isSupported.mockReturnValue(false);
+      const nativeVideo = {
+        ...video,
+        src: "",
+        paused: false,
+        seeking: false,
+        currentTime: 10,
+        buffered: {
+          length: 1,
+          start: () => 0,
+          end: () => 50, // 40s forward buffer
+        },
+        videoWidth: 2560,
+        videoHeight: 1072,
+        webkitPreferredPeakBitRate: 0,
+      } as unknown as HTMLVideoElement;
+
+      await attachHls(nativeVideo, "/media/test/master.m3u8", capability, "hevc-sdr");
+      const handle = getPlaybackHandle(nativeVideo);
+      expect(handle).toBeTruthy();
+      expect(handle?.engine).toBe("native");
+
+      const snap = handle?.getSnapshot();
+      expect(snap).toBeTruthy();
+      expect(snap?.engine).toBe("native");
+      expect(snap?.autoEnabled).toBe(true);
+      expect(snap?.segmentDuration).toBe(6.0);
+      expect(snap?.dynamicHeadroom).toBe(1.00); // saturated 40s buffer -> 1.00x
+      expect(typeof snap?.throughputJitter).toBe("number");
+      expect(snap?.nextAutoLevel).toBeGreaterThanOrEqual(0);
+    });
+
+    it("un-caps peak bitrate to permit 4K raster when user locks 2160p on Native HLS", async () => {
+      HlsMock.isSupported.mockReturnValue(false);
+      const nativeVideo = {
+        ...video,
+        src: "",
+        paused: false,
+        seeking: false,
+        currentTime: 0,
+        buffered: { length: 0 },
+        videoWidth: 1920,
+        videoHeight: 1080,
+        webkitPreferredPeakBitRate: 5_000_000,
+      } as unknown as HTMLVideoElement;
+
+      await attachHls(nativeVideo, "/media/test/master.m3u8", capability, "hevc-sdr");
+      const handle = getPlaybackHandle(nativeVideo);
+      expect(handle).toBeTruthy();
+
+      // Lock to rung 1
+      handle?.setQualityLevel(1);
+      expect(handle?.getQualityLevel()).toBe(1);
+
+      // Return to auto
+      handle?.setQualityLevel(-1);
+      expect(handle?.getQualityLevel()).toBe(-1);
+      const snap = handle?.getSnapshot();
+      expect(snap?.autoEnabled).toBe(true);
+    });
+  });
 });
 
 

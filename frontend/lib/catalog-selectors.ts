@@ -466,10 +466,16 @@ export function pickSpotlightSlate(
 
     // Tab-specific curation
     if (ctx.tab === "movies") {
-      if (typeof a.runtimeMin === "number" && a.runtimeMin >= 40) s += 12;
+      const isShow = genreNames.some((g) => g.includes("series") || g.includes("show") || g.includes("tv"));
+      if (isShow) {
+        s -= 25;
+      } else if (typeof a.runtimeMin === "number" && a.runtimeMin >= 40) {
+        s += 15;
+      }
     } else if (ctx.tab === "shows") {
-      const isShow = genreNames.some((g) => g.includes("series") || g.includes("documentary") || g.includes("animation"));
-      if (isShow) s += 20;
+      const isShow = genreNames.some((g) => g.includes("series") || g.includes("documentary") || g.includes("animation") || g.includes("show") || g.includes("tv"));
+      if (isShow) s += 25;
+      else s -= 25;
     }
 
     scored.push({ asset: a, score: s });
@@ -480,7 +486,7 @@ export function pickSpotlightSlate(
       const ageDays = Math.max(0, (now - ts) / 86400000);
       if (ageDays < SPOTLIGHT_FRESH_DAYS) coldTs = ts;
     }
-    if (coldTs > coldBestTs || (coldTs === coldBestTs && s > coldBestScore)) {
+    if (coldTs > -Infinity && (coldTs > coldBestTs || (coldTs === coldBestTs && s > coldBestScore))) {
       coldBestTs = coldTs;
       coldBestScore = s;
       coldBest = a;
@@ -491,6 +497,7 @@ export function pickSpotlightSlate(
 
   if (
     coldBest &&
+    coldBestTs > -Infinity &&
     !ctx.viewerTasteVector &&
     completedSet.size === 0 &&
     continueIds.size === 0 &&

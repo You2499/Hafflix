@@ -11,6 +11,7 @@ import {
   estimateResourceBandwidthBps,
   getLastSegmentAgeMs,
   getLastSegmentBitrate,
+  getRecentResourceSegmentSamples,
   matchVariant,
   parseMasterPlaylist,
   type ParsedVariant,
@@ -1021,18 +1022,70 @@ function attachNativeHls(
 ): () => void {
   let variants: ParsedVariant[] = seedVariants;
   let selectedIndex = -1;
-  // Consecutive advisory-lock misses on native: Safari ignored the ceiling
-  // twice running, so release honestly instead of displaying a fake lock.
-  let nativeMismatchCount = 0;
-  // True while the cold-start advisory cap (probeStartIndex pick) is the
-  // active ceiling; cleared on healthy buffer (syncFromElement) or the
-  // moment the user locks manually (setQualityLevel owns the cap after).
+  let targetIdx = startIndex >= 0 && variants[startIndex] ? startIndex : 0;
+  let lastSwitchAt = Date.now();
   let startupCapActive = false;
   let destroyed = false;
   let lastEmittedHeight = 0;
+  let fpsDropNoted = false;
+  let lastDecodedFrames = 0;
+  let lastDroppedFrames = 0;
+  let lastFpsCheckAt = 0;
+  let sustainedDropPeriods = 0;
+  const nativeThroughputSamples: number[] = [];
+  const MAX_THROUGHPUT_SAMPLES = 8;
   const engineLabel = family
     ? `Native HLS ABR · ${family}`
     : "Native HLS ABR";
+
+  const recordThroughputSample = (bps: number) => {
+    if (!bps || bps <= 0 || !Number.isFinite(bps)) return;
+    nativeThroughputSamples.push(bps);
+    if (nativeThroughputSamples.length > MAX_THROUGHPUT_SAMPLES) {
+      nativeThroughputSamples.shift();
+    }
+  };
+
+  const getThroughputJitter = (): number => {
+    const perfSamples = getRecentResourceSegmentSamples();
+    if (perfSamples.length >= 3) {
+      return calculateThroughputJitter(perfSamples);
+    }
+    if (nativeThroughputSamples.length >= 3) {
+      return calculateThroughputJitter(nativeThroughputSamples);
+    }
+    return 0.15;
+  };
+
+  const forwardBuffer = (): number => {
+    const ct = video.currentTime;
+    for (let i = 0; i < video.buffered.length; i += 1) {
+      if (video.buffered.start(i) <= ct && video.buffered.end(i) >= ct) {
+        return video.buffered.end(i) - ct;
+      }
+    }
+    return 0;
+  };
+
+  const applyPeakBitRate = (idx: number) => {
+    const v = video as unknown as { webkitPreferredPeakBitRate?: number };
+    if (typeof v.webkitPreferredPeakBitRate === "undefined") return;
+    if (idx < 0 || !variants[idx]) {
+      v.webkitPreferredPeakBitRate = 0;
+      return;
+    }
+    const variant = variants[idx];
+    const peak = variant.bandwidth;
+    const avg = variant.averageBandwidth ?? peak;
+    const isTop = idx === variants.length - 1;
+    // For top rung (e.g. 2160p), grant 35%+ headroom or 20 Mbps minimum,
+    // explicitly informing AVPlayer that high-bitrate 4K raster is permitted on iPad.
+    // For intermediate rungs, constrain to this rung's peak plus 15% headroom,
+    // so AVPlayer stays within this rung until BBA promotes targetIdx.
+    v.webkitPreferredPeakBitRate = isTop
+      ? Math.max(peak * 1.35, avg * 1.5, 20_000_000)
+      : Math.max(peak * 1.15, avg * 1.25);
+  };
 
   const applySource = (url: string, restoreTime: number | null) => {
     const wasPaused = video.paused;
@@ -1064,75 +1117,140 @@ function attachNativeHls(
     later(fixupSeek, 2000);
   };
 
-  const syncFromElement = () => {
-    if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
-    // Revisit the cold-start advisory cap on healthy buffer: the safe
-    // ≤3 Mbps start pick would otherwise ceiling Safari for the session.
-    // Manual locks re-apply their own cap via setQualityLevel, so only the
-    // startup cap is ever auto-cleared here.
-    if (startupCapActive) {
+  const runNativeAbrTick = () => {
+    if (destroyed) return;
+
+    // 1. Telemetry / Level match & levelSwitched emission
+    if (video.videoWidth > 0 && video.videoHeight > 0 && variants.length > 0) {
+      const matched = matchVariant(variants, video.videoWidth, video.videoHeight);
+      if (matched) {
+        const matchedIdx = variants.indexOf(matched);
+        if (video.videoHeight !== lastEmittedHeight) {
+          lastEmittedHeight = video.videoHeight;
+          emitLevelSwitched(video, {
+            height: matched.height ?? video.videoHeight,
+            width: matched.width ?? video.videoWidth,
+            bitrate: matched.averageBandwidth ?? matched.bandwidth,
+            levelIndex: selectedIndex === -1 ? matchedIdx : selectedIndex,
+            auto: selectedIndex === -1,
+          });
+        }
+      }
+    }
+
+    // 2. Decoder health & FPS drop detection
+    if (
+      typeof video.getVideoPlaybackQuality === "function" &&
+      !video.paused &&
+      !video.seeking
+    ) {
       try {
-        const ct = video.currentTime;
-        let fwd = 0;
-        for (let i = 0; i < video.buffered.length; i += 1) {
-          if (video.buffered.start(i) <= ct && video.buffered.end(i) >= ct) {
-            fwd = video.buffered.end(i) - ct;
-            break;
-          }
-        }
-        if (fwd > UP_BUFFER_S) {
-          const v = video as unknown as { webkitPreferredPeakBitRate?: number };
-          if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
-            v.webkitPreferredPeakBitRate = 0;
-          }
-          startupCapActive = false;
-        }
-      } catch {
-        // keep the cap on read failure
-      }
-    }
-    if (video.videoHeight === lastEmittedHeight && selectedIndex === -1) return;
-    const matched = matchVariant(variants, video.videoWidth, video.videoHeight);
-    if (!matched) return;
-    lastEmittedHeight = video.videoHeight;
-    // Verify the advisory lock against reality: if Safari settled on a
-    // different raster twice in a row, release to Auto honestly instead of
-    // displaying a lock that isn't holding.
-    if (selectedIndex >= 0 && variants[selectedIndex]) {
-      const requested = variants[selectedIndex];
-      if (requested.height !== matched.height) {
-        nativeMismatchCount += 1;
-        if (nativeMismatchCount >= 2) {
-          nativeMismatchCount = 0;
-          selectedIndex = -1;
-          try {
-            const v = video as unknown as { webkitPreferredPeakBitRate?: number };
-            if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
-              v.webkitPreferredPeakBitRate = 0;
+        const q = video.getVideoPlaybackQuality();
+        const now = performance.now();
+        if (lastFpsCheckAt > 0 && q.totalVideoFrames > lastDecodedFrames) {
+          const deltaDecoded = q.totalVideoFrames - lastDecodedFrames;
+          const deltaDropped = q.droppedVideoFrames - lastDroppedFrames;
+          const deltaSec = (now - lastFpsCheckAt) / 1000;
+          if (deltaSec >= 1.5 && deltaDecoded > 25) {
+            const dropRatio = deltaDropped / deltaDecoded;
+            if (dropRatio > 0.15) {
+              sustainedDropPeriods += 1;
+              if (sustainedDropPeriods >= 2) {
+                fpsDropNoted = true;
+                if (selectedIndex === -1 && targetIdx > 0) {
+                  targetIdx -= 1;
+                  lastSwitchAt = Date.now();
+                  applyPeakBitRate(targetIdx);
+                }
+              }
+            } else if (dropRatio < 0.03) {
+              sustainedDropPeriods = 0;
             }
-          } catch {
-            // ignore
           }
         }
-      } else {
-        nativeMismatchCount = 0;
+        lastDecodedFrames = q.totalVideoFrames;
+        lastDroppedFrames = q.droppedVideoFrames;
+        lastFpsCheckAt = now;
+      } catch {
+        // ignore
       }
     }
-    const index = variants.indexOf(matched);
-    emitLevelSwitched(video, {
-      height: matched.height ?? video.videoHeight,
-      width: matched.width ?? video.videoWidth,
-      bitrate: matched.averageBandwidth ?? matched.bandwidth,
-      levelIndex: selectedIndex === -1 ? index : selectedIndex,
-      auto: selectedIndex === -1,
-    });
+
+    // 3. Forward buffer & Startup cap release
+    const fwd = forwardBuffer();
+    const segDur = 6.0;
+    if (fwd > segDur * 1.5 && sustainedDropPeriods === 0 && fpsDropNoted) {
+      fpsDropNoted = false;
+    }
+
+    if (startupCapActive && fwd > UP_BUFFER_S) {
+      startupCapActive = false;
+    }
+
+    // 4. Sample network throughput
+    const segBps = getLastSegmentBitrate();
+    const resBps = estimateResourceBandwidthBps();
+    const measuredBw = segBps ?? resBps;
+    if (measuredBw && measuredBw > 0) {
+      recordThroughputSample(measuredBw);
+    }
+
+    // 5. If manually locked, do not run Auto BBA promotions
+    if (selectedIndex >= 0) return;
+    if (variants.length < 2) return;
+    if (video.paused) return;
+
+    // 6. Stall Prevention Downgrade
+    const nowMs = Date.now();
+    const timeSinceSwitch = nowMs - lastSwitchAt;
+
+    if (fwd < 5.0 && targetIdx > 0 && timeSinceSwitch >= 2000) {
+      targetIdx = Math.max(0, targetIdx - 1);
+      lastSwitchAt = nowMs;
+      applyPeakBitRate(targetIdx);
+      return;
+    }
+
+    // 7. Ladder Promotion (Pure Buffer-Based Adaptation + Line Rate Headroom)
+    if (!fpsDropNoted && targetIdx < variants.length - 1) {
+      const candIdx = targetIdx + 1;
+      const candVariant = variants[candIdx];
+      const candAvg = candVariant.averageBandwidth ?? candVariant.bandwidth;
+      const est = measuredBw ?? 0;
+
+      // Generous buffer energy reduces dwell
+      const minDwell = fwd >= 18.0 ? 2000 : (fwd >= 12.0 ? 4000 : UPGRADE_DWELL_MS);
+      if (timeSinceSwitch < minDwell) return;
+
+      let shouldUpgrade = false;
+
+      // Tier A: Saturated Buffer Energy (>= 18s forward buffer, e.g. 20s - 50s on iPad):
+      // The buffer is a massive shock absorber. If throughput is at least 85% of candAvg (or buffer >= 25s), promote!
+      if (fwd >= 18.0 && (est === 0 || est >= candAvg * 0.85 || fwd >= 25.0)) {
+        shouldUpgrade = true;
+      }
+      // Tier B: Healthy Buffer Cushion (>= 12s forward buffer):
+      else if (fwd >= 12.0 && (est === 0 || est >= candAvg * 1.05)) {
+        shouldUpgrade = true;
+      }
+      // Tier C: High line rate (>= 8s forward buffer):
+      else if (fwd >= 8.0 && est >= candAvg * 1.25) {
+        shouldUpgrade = true;
+      }
+
+      if (shouldUpgrade) {
+        targetIdx = candIdx;
+        lastSwitchAt = nowMs;
+        applyPeakBitRate(targetIdx);
+      }
+    }
   };
 
   const loadVariants = (attempt: number) => {
     // Seed variants were parsed up front; only re-fetch when empty.
     if (variants.length > 0) {
       emitLevels(video, handle.getLevels());
-      syncFromElement();
+      runNativeAbrTick();
       return;
     }
     const giveUp = () => {
@@ -1153,8 +1271,11 @@ function attachNativeHls(
           const filtered = variants.filter((v) => matchesFamily(family, v.codecs ?? undefined, v.videoRange));
           if (filtered.length > 0) variants = filtered;
         }
+        if (targetIdx >= variants.length) {
+          targetIdx = Math.max(0, variants.length - 1);
+        }
         emitLevels(video, handle.getLevels());
-        syncFromElement();
+        runNativeAbrTick();
       })
       .catch(() => {
         if (!destroyed && attempt < 2) later(() => loadVariants(attempt + 1), 2000);
@@ -1168,25 +1289,46 @@ function attachNativeHls(
     }
   };
 
+  let lastTickAt = 0;
+  const onThrottledTick = () => {
+    const now = Date.now();
+    if (now - lastTickAt >= 800) {
+      lastTickAt = now;
+      runNativeAbrTick();
+    }
+  };
+
+  const unstickTimer: ReturnType<typeof setInterval> | null =
+    typeof setInterval === "function"
+      ? setInterval(() => {
+          runNativeAbrTick();
+        }, 1500)
+      : null;
+
   const handle: PlaybackHandle = {
     engine: "native",
     engineLabel,
     setQualityLevel(index: number) {
       selectedIndex = index;
       lastEmittedHeight = 0;
-      // Manual choice owns the ceiling from here: the startup cap is
-      // superseded (never auto-cleared over an explicit lock).
       startupCapActive = false;
-      // On Safari/Native HLS: Never set video.src to a video-only variant playlist,
-      // as that strips demuxed audio completely! Instead, constrain AVPlayer's
-      // native ABR engine using webkitPreferredPeakBitRate.
       const v = video as unknown as { webkitPreferredPeakBitRate?: number };
       if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
         if (index < 0 || !variants[index]) {
-          v.webkitPreferredPeakBitRate = 0; // 0 = unlimited auto ABR
+          // Returning to Auto: determine starting target from current raster or top
+          const matched = matchVariant(variants, video.videoWidth, video.videoHeight);
+          targetIdx = matched ? variants.indexOf(matched) : Math.max(0, variants.length - 1);
+          lastSwitchAt = Date.now();
+          applyPeakBitRate(targetIdx);
         } else {
-          const bw = variants[index].averageBandwidth ?? variants[index].bandwidth;
-          v.webkitPreferredPeakBitRate = bw ? bw * 1.15 : 0;
+          // Manual quality lock
+          const variant = variants[index];
+          const peak = variant.bandwidth;
+          const avg = variant.averageBandwidth ?? peak;
+          const isTop = index === variants.length - 1;
+          v.webkitPreferredPeakBitRate = isTop
+            ? Math.max(peak * 1.35, avg * 1.5, 20_000_000)
+            : Math.max(peak * 1.15, avg * 1.25);
         }
       }
     },
@@ -1211,7 +1353,7 @@ function attachNativeHls(
           : matchVariant(variants, video.videoWidth, video.videoHeight);
       const codecs = matched?.codecs?.split(",") ?? [];
       const levels = handle.getLevels();
-      const loadIdx = matched ? variants.indexOf(matched) : -1;
+      const loadIdx = matched ? variants.indexOf(matched) : (targetIdx >= 0 ? targetIdx : 0);
       const auto = selectedIndex < 0;
 
       // Extract active audio track name from video.audioTracks if available
@@ -1225,25 +1367,36 @@ function attachNativeHls(
         ? `${activeAudio.label || "Audio"}${activeAudio.language ? ` (${activeAudio.language})` : ""}`
         : null;
 
-      // Native freshness: same per-segment goodput + frag-age semantics as
-      // hls.js FRAG_BUFFERED, via the shared resource-timing observer.
-      // Null when idle >30s (paused/buffer-full) so the panel can show idle
-      // honestly instead of a frozen stale number.
       const segBitrate = getLastSegmentBitrate();
       const segAge = getLastSegmentAgeMs();
+      const resourceBw = estimateResourceBandwidthBps();
+      const measuredBw = segBitrate ?? resourceBw;
+
+      const jitter = getThroughputJitter();
+      const fwd = forwardBuffer();
+      const segDur = 6.0;
+      const dynamicHeadroom = calculateDynamicUpgradeHeadroom(jitter, fwd, segDur);
+
+      const maxAuto = variants.length > 0
+        ? (fpsDropNoted && targetIdx < variants.length - 1 ? targetIdx : variants.length - 1)
+        : null;
+
+      const nextLevel = auto ? targetIdx : selectedIndex;
+
       return {
         engine: "native",
         engineLabel,
         family,
         autoEnabled: auto,
         currentLevel: selectedIndex,
-        nextAutoLevel: auto ? loadIdx : selectedIndex,
-        loadLevel: auto ? loadIdx : selectedIndex,
+        nextAutoLevel: nextLevel,
+        nextLoadLevel: nextLevel,
+        loadLevel: loadIdx,
         levels,
         currentBitrate: matched ? matched.averageBandwidth ?? matched.bandwidth : null,
         playlistBitrate: matched?.bandwidth ?? null,
         fragmentBitrate: null,
-        measuredBandwidth: estimateResourceBandwidthBps(),
+        measuredBandwidth: resourceBw ?? measuredBw,
         videoCodec: codecs[0]?.trim() ?? null,
         audioCodec: codecs[1]?.trim() ?? null,
         audioTrack: audioTrackName,
@@ -1255,21 +1408,20 @@ function attachNativeHls(
         variantUri: manifestUrl,
         droppedFrames: null,
         decodedFrames: null,
-        bandwidthEstimate: segBitrate ?? estimateResourceBandwidthBps(),
+        bandwidthEstimate: measuredBw,
         ttfbEstimate: null,
-        autoLevelCapping: null,
-        maxAutoLevel: null,
+        autoLevelCapping: fpsDropNoted ? targetIdx : null,
+        maxAutoLevel: maxAuto,
         lastFragAgeMs: segAge,
-        fpsDropNoted: null,
-        throughputJitter: null,
-        dynamicHeadroom: null,
-        segmentDuration: 6.0,
+        fpsDropNoted,
+        throughputJitter: Math.round(jitter * 1000) / 1000,
+        dynamicHeadroom: Math.round(dynamicHeadroom * 100) / 100,
+        segmentDuration: segDur,
       };
     },
     destroy() {
       destroyed = true;
-      // Release the advisory bitrate cap: the element is reused across
-      // titles, and a stale lock would silently cap the next title.
+      if (unstickTimer) clearInterval(unstickTimer);
       try {
         const v = video as unknown as { webkitPreferredPeakBitRate?: number };
         if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
@@ -1286,16 +1438,18 @@ function attachNativeHls(
 
   setPlaybackHandle(video, handle);
   emitEngine(video, engineLabel);
-  video.addEventListener("loadedmetadata", syncFromElement);
-  video.addEventListener("resize", syncFromElement);
+  video.addEventListener("loadedmetadata", runNativeAbrTick);
+  video.addEventListener("resize", runNativeAbrTick);
+  video.addEventListener("timeupdate", onThrottledTick);
+  video.addEventListener("progress", onThrottledTick);
   video.addEventListener("error", onNativeError);
 
   // Always load master manifest so demuxed audio tracks are attached
   applySource(manifestUrl, null);
-  if (startIndex >= 0 && variants[startIndex]) {
+  if (targetIdx >= 0 && variants[targetIdx]) {
     const v = video as unknown as { webkitPreferredPeakBitRate?: number };
     if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
-      const bw = variants[startIndex].averageBandwidth ?? variants[startIndex].bandwidth;
+      const bw = variants[targetIdx].averageBandwidth ?? variants[targetIdx].bandwidth;
       if (bw) {
         v.webkitPreferredPeakBitRate = bw * 1.15;
         startupCapActive = true;
@@ -1305,8 +1459,11 @@ function attachNativeHls(
   loadVariants(0);
 
   return () => {
-    video.removeEventListener("loadedmetadata", syncFromElement);
-    video.removeEventListener("resize", syncFromElement);
+    if (unstickTimer) clearInterval(unstickTimer);
+    video.removeEventListener("loadedmetadata", runNativeAbrTick);
+    video.removeEventListener("resize", runNativeAbrTick);
+    video.removeEventListener("timeupdate", onThrottledTick);
+    video.removeEventListener("progress", onThrottledTick);
     video.removeEventListener("error", onNativeError);
     handle.destroy();
     clearPlaybackHandle(video);

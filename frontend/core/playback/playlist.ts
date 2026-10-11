@@ -101,35 +101,50 @@ export function estimateResourceBandwidthBps(): number | null {
   } catch {
     // ignore — estimation proceeds on whatever is buffered
   }
-  const entries = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
-  // Walk newest-first and stop at 8 segment samples: the buffer grows all
-  // session and a full filter+slice on every 5s tick (plus stats polling)
-  // turns into a linear Long Task on long watches.
-  const samples: number[] = [];
-  for (let i = entries.length - 1; i >= 0 && samples.length < 8; i -= 1) {
-    const name = entries[i].name.toLowerCase();
-    if (
-      !name.includes(".m4s") &&
-      !name.includes(".ts") &&
-      !name.includes(".mp4") &&
-      !name.includes(".cmfv")
-    ) {
-      continue;
-    }
-    const entry = entries[i];
-    const bytes = entry.transferSize || entry.encodedBodySize;
-    // Measure actual payload transfer time when responseStart is available,
-    // excluding tunnel TTFB / handshake latency which skews line-rate estimation.
-    const seconds =
-      entry.responseStart > 0 && entry.responseEnd > entry.responseStart
-        ? (entry.responseEnd - entry.responseStart) / 1000
-        : entry.duration / 1000;
-    if (!bytes || seconds <= 0.02) continue;
-    const bps = (bytes * 8) / seconds;
-    if (bps > 0) samples.push(bps);
-  }
+  const samples = getRecentResourceSegmentSamples();
   if (!samples.length) return null;
   return samples.reduce((sum, value) => sum + value, 0) / samples.length;
+}
+
+const recentObserverSamples: number[] = [];
+
+/**
+ * Returns recent segment throughput bps samples (up to 8 samples) from
+ * resource timings or observer. Used for goodput and jitter calculations.
+ */
+export function getRecentResourceSegmentSamples(): number[] {
+  const samples: number[] = [];
+  try {
+    if (typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
+      const entries = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+      for (let i = entries.length - 1; i >= 0 && samples.length < 8; i -= 1) {
+        const name = entries[i].name.toLowerCase();
+        if (
+          !name.includes(".m4s") &&
+          !name.includes(".ts") &&
+          !name.includes(".mp4") &&
+          !name.includes(".cmfv")
+        ) {
+          continue;
+        }
+        const entry = entries[i];
+        const bytes = entry.transferSize || entry.encodedBodySize;
+        const seconds =
+          entry.responseStart > 0 && entry.responseEnd > entry.responseStart
+            ? (entry.responseEnd - entry.responseStart) / 1000
+            : entry.duration / 1000;
+        if (!bytes || seconds <= 0.02) continue;
+        const bps = (bytes * 8) / seconds;
+        if (bps > 0 && Number.isFinite(bps)) samples.push(bps);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  if (!samples.length && recentObserverSamples.length) {
+    return [...recentObserverSamples];
+  }
+  return samples;
 }
 
 type SegmentSample = { bps: number; at: number };
@@ -164,6 +179,10 @@ function startSegmentObserver(): void {
           const bps = (bytes * 8) / seconds;
           if (bps > 0 && Number.isFinite(bps)) {
             lastSegment = { bps, at: Date.now() };
+            recentObserverSamples.push(bps);
+            if (recentObserverSamples.length > 8) {
+              recentObserverSamples.shift();
+            }
             try {
               import("../../lib/network-probe").then(({ saveRecentBandwidth }) => {
                 saveRecentBandwidth(bps);
