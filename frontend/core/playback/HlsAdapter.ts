@@ -1293,7 +1293,6 @@ function attachNativeHls(
   // Always load master manifest so demuxed audio tracks are attached
   applySource(manifestUrl, null);
   if (startIndex >= 0 && variants[startIndex]) {
-    selectedIndex = startIndex;
     const v = video as unknown as { webkitPreferredPeakBitRate?: number };
     if (typeof v.webkitPreferredPeakBitRate !== "undefined") {
       const bw = variants[startIndex].averageBandwidth ?? variants[startIndex].bandwidth;

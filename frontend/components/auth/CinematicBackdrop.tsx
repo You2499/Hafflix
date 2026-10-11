@@ -311,9 +311,18 @@ export function CinematicBackdrop() {
             title: m.title,
             // Versioned URL from the pipeline when available, so a new admin
             // upload busts the optimizer cache immediately.
-            posterUrl: m.titleTreatmentSourceUrl || `/media/${m.assetId}/title-treatment-source.webp`,
-            fallbackUrl: m.posterUrl || `/media/${m.assetId}/poster_custom.webp`,
-            titleTreatmentUrl: m.titleTreatmentUrl || `/media/${m.assetId}/title-treatment.png`,
+            posterUrl:
+              m.titleTreatmentSourceUrl && !m.titleTreatmentSourceUrl.startsWith("/api/")
+                ? m.titleTreatmentSourceUrl
+                : `/media/${m.assetId}/title-treatment-source.webp`,
+            fallbackUrl:
+              m.posterUrl && !m.posterUrl.startsWith("/api/")
+                ? m.posterUrl
+                : `/media/${m.assetId}/poster_custom.webp`,
+            titleTreatmentUrl:
+              m.titleTreatmentUrl && !m.titleTreatmentUrl.startsWith("/api/")
+                ? m.titleTreatmentUrl
+                : `/media/${m.assetId}/title-treatment.png`,
             posterTint: m.posterTint || m.tintColor,
             tintColor: m.posterTint || m.tintColor,
           });

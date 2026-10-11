@@ -60,7 +60,12 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
   const effectiveTint =
     movie.backdropTint || movie.posterTint || movie.tintColor || clientTint || null;
 
-  const treatmentUrl = movie.titleTreatmentUrl;
+  const treatmentUrl =
+    movie.titleTreatmentUrl && !movie.titleTreatmentUrl.startsWith("/api/v3/assets/")
+      ? movie.titleTreatmentUrl
+      : movie.assetId
+        ? `/media/${movie.assetId}/title-treatment.png`
+        : null;
 
   const handleBackToHome = useCallback(
     (e: React.MouseEvent) => {

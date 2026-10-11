@@ -145,7 +145,12 @@ export function PlayerShell({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const cover = movieDoc?.backdropUrl || source.backdropUrl || movieDoc?.posterUrl || source.posterUrl;
-    const treatment = movieDoc?.titleTreatmentUrl || movieDoc?.titleTreatmentSourceUrl;
+    const treatment =
+      movieDoc?.titleTreatmentUrl && !movieDoc.titleTreatmentUrl.startsWith("/api/v3/assets/")
+        ? movieDoc.titleTreatmentUrl
+        : source?.assetId
+          ? `/media/${source.assetId}/title-treatment.png`
+          : null;
     if (cover) {
       const img = new window.Image();
       img.src = cover;
@@ -1508,7 +1513,12 @@ export function PlayerShell({
               title: movieDoc?.title || source.title,
               backdropUrl: movieDoc?.backdropUrl || source.backdropUrl,
               posterUrl: movieDoc?.posterUrl || source.posterUrl,
-              titleTreatmentUrl: movieDoc?.titleTreatmentUrl || movieDoc?.titleTreatmentSourceUrl,
+              titleTreatmentUrl:
+                movieDoc?.titleTreatmentUrl && !movieDoc.titleTreatmentUrl.startsWith("/api/v3/assets/")
+                  ? movieDoc.titleTreatmentUrl
+                  : source.assetId
+                    ? `/media/${source.assetId}/title-treatment.png`
+                    : null,
               backdropTint: effectiveTint,
               posterTint: effectiveTint,
               tintColor: effectiveTint,

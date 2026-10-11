@@ -70,6 +70,13 @@ export function treatmentOverlayStyle(
  */
 export function optimizedTreatment(url: string | null | undefined, width = 384): string | null {
   if (!url) return null;
-  if (!url.startsWith("/media/")) return url;
-  return `/_next/image?url=${encodeURIComponent(url)}&w=${width}&q=75`;
+  let cleanUrl = url;
+  if (cleanUrl.startsWith("/api/v3/assets/")) {
+    const match = cleanUrl.match(/\/api\/v3\/assets\/([^/?#]+)\/title-treatment/);
+    if (match) {
+      cleanUrl = `/media/${match[1]}/title-treatment.png`;
+    }
+  }
+  if (!cleanUrl.startsWith("/media/")) return cleanUrl;
+  return `/_next/image?url=${encodeURIComponent(cleanUrl)}&w=${width}&q=75`;
 }

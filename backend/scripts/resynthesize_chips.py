@@ -186,14 +186,8 @@ def resynthesize_all() -> None:
                 emb = json.loads(row["embedding_json"]) if row["embedding_json"] else None
                 from app.api.library import _treatment_display
                 disp = _treatment_display(asset_dir)
-                treatment_path = asset_dir / "title-treatment.png"
-                treatment_source_path = asset_dir / "title-treatment-source.webp"
-                if not treatment_source_path.exists():
-                    treatment_source_path = asset_dir / "title-treatment-source.png"
-                treatment_url = f"/api/v3/assets/{asset_id}/title-treatment" if treatment_path.exists() else None
-                treatment_source_url = (
-                    f"/api/v3/assets/{asset_id}/title-treatment-source" if treatment_source_path.exists() else None
-                )
+                treatment_url = None
+                treatment_source_url = None
 
                 # Tint extraction
                 from app.analysis.tint_extractor import extract_tint_from_image_path
