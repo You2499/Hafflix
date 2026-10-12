@@ -18,7 +18,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app.analysis.cluster_naming import generate_editorial_chips
-from app.analysis.screenplay import distill_screenplay, parse_vtt_dialogue
+from app.analysis.screenplay import distill_screenplay, parse_vtt_dialogue, pick_dialogue_vtt
 from app.config import settings
 from app.storage.convex_sync import build_sync_payload, sync_movie_to_convex
 from app.tmdb.client import TmdbClient
@@ -74,16 +74,12 @@ def resynthesize_all() -> None:
 
         log.info("─── Processing '%s' (%s) ───", title, asset_id)
 
-        # 1. Screenplay Dialogue Parsing
+        # 1. Screenplay Dialogue Parsing (English track)
         dialogue_text = None
         dialogue_keywords: list[str] = []
         vtt_candidates = list(asset_dir.glob("**/subtitles/*.vtt"))
-        if vtt_candidates:
-            vtt_file = vtt_candidates[0]
-            for cand in vtt_candidates:
-                if "subtitle-1" in cand.name or "en" in cand.name.lower():
-                    vtt_file = cand
-                    break
+        vtt_file = pick_dialogue_vtt(vtt_candidates)
+        if vtt_file is not None:
             try:
                 dialogue_lines = parse_vtt_dialogue(vtt_file)
                 dialogue_text, dialogue_keywords = distill_screenplay(dialogue_lines)
@@ -94,7 +90,12 @@ def resynthesize_all() -> None:
 
         # 2. Audio & Video Canvas Extraction
         audio_ch = badges.get("audio_channels") or 2
-        audio_layout = "5.1 Cinema Surround" if audio_ch >= 6 else ("7.1 Studio Surround" if audio_ch >= 8 else "Stereo")
+        if audio_ch >= 8:
+            audio_layout = "7.1 Studio Surround"
+        elif audio_ch >= 6:
+            audio_layout = "5.1 Cinema Surround"
+        else:
+            audio_layout = "Stereo"
         audio_info = {
             "channels": audio_ch,
             "audio_label": badges.get("audio_label", "Cinema Audio"),
@@ -136,6 +137,9 @@ def resynthesize_all() -> None:
                 talent_dossier = tmdb_client.get_talent_dossier(
                     tmdb_id,
                     dialogue_keywords=dialogue_keywords or None,
+                    dialogue_text=dialogue_text,
+                    is_documentary=any("documentar" in (g or "").lower() for g in genres)
+                    or "documentar" in primary_shelf.lower(),
                 )
             except Exception as t_exc:
                 log.warning("  [TMDB] Talent fetch warning: %s", t_exc)

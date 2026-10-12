@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -212,12 +213,20 @@ class TmdbClient:
         tmdb_id: int,
         dialogue_keywords: list[str] | None = None,
         cast_limit: int = 8,
+        dialogue_text: str | None = None,
+        is_documentary: bool = False,
     ) -> dict[str, Any]:
         """Build an enriched talent and pedigree dossier for a title from TMDB.
 
         Fetches the director's and top cast members' historic career highlights
         (sorted by worldwide audience vote count and recognition) to empower
         editorial spotlight chip generation with genuine cinematic pedigree.
+
+        A cast member is flagged dialogue-prominent only when their surname
+        (or full name) is genuinely spoken repeatedly (>= 3 mentions in the
+        distilled screenplay text). A single keyword-list hit (e.g. the word
+        "John" matching John Snorri once) must never outrank a landmark
+        subject like Nirmal Purja with a real known_for credit.
         """
         try:
             credits = self._get(f"/movie/{tmdb_id}/credits")
@@ -276,6 +285,7 @@ class TmdbClient:
 
         cast_data = []
         dialogue_lower = [k.lower() for k in (dialogue_keywords or [])]
+        dialogue_blob = (dialogue_text or "").lower()
         for cast_member in raw_cast:
             if not isinstance(cast_member, dict):
                 continue
@@ -303,11 +313,23 @@ class TmdbClient:
                     if t and vc >= 100:
                         known_for.append(t)
 
-            is_dialogue_prominent = any(
-                part.lower() in dialogue_lower
-                for part in c_name.split()
-                if len(part) > 3
-            )
+            is_dialogue_prominent = False
+            if c_name:
+                name_parts = [p for p in re.split(r"\s+", c_name.lower()) if len(p) > 3]
+                if dialogue_blob:
+                    mentions = 0
+                    for part in {c_name.lower(), *name_parts}:
+                        mentions += len(re.findall(r"\b" + re.escape(part) + r"\b", dialogue_blob))
+                    # Repeated spoken mentions: the subject is talked about on screen.
+                    is_dialogue_prominent = mentions >= 3
+                else:
+                    # Keyword-only fallback (no screenplay text available):
+                    # require a full name-part hit, same as before.
+                    is_dialogue_prominent = any(
+                        part.lower() in dialogue_lower
+                        for part in c_name.split()
+                        if len(part) > 3
+                    )
 
             cast_data.append({
                 "name": c_name,
@@ -325,6 +347,11 @@ class TmdbClient:
                 score += 15.0
             if c["dialogue_prominent"]:
                 score += 10.0
+            if is_documentary and c["known_for"]:
+                # Documentaries sell on their real-world subject's fame: a
+                # landmark credit (e.g. Nirmal Purja's '14 Peaks') outranks a
+                # single-mention interviewee, whatever the billing order.
+                score += 12.0
             return score
 
         cast_ranked = sorted(cast_data, key=_cast_rank, reverse=True)

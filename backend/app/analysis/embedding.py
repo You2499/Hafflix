@@ -132,6 +132,8 @@ class EmbeddingEngine:
         dialogue_text: str | None = None,
         dialogue_keywords: list[str] | None = None,
         keyframe_images: list[Any] | None = None,
+        audio_info: dict[str, Any] | None = None,
+        video_info: dict[str, Any] | None = None,
     ) -> tuple[list[float], list[str]]:
         """Embed a movie into a multimodal 256d vector fusing dialogue, narrative & scene vision."""
         from app.analysis.cluster_naming import resolve_organic_thematic_rails
@@ -141,19 +143,26 @@ class EmbeddingEngine:
         synopsis_str = (synopsis or "").strip()
         tagline_str = (tagline or "").strip()
         dialogue_str = (dialogue_text or "").strip()
+        audio_layout = (audio_info or {}).get("layout") if audio_info else None
+        aspect_ratio = (video_info or {}).get("aspect_ratio") if video_info else None
 
-        document_text = (
-            f"{synopsis_str} "
-            f"{'Tagline: ' + tagline_str if tagline_str else ''} "
-            f"Genres: {genre_str}. Cast: {cast_str}."
-        ).strip()
+        document_text = f"{title}. {synopsis_str} "
+        if tagline_str:
+            document_text += f"Tagline: {tagline_str} "
+        document_text += f"Genres: {genre_str}. Cast: {cast_str}."
+        # Acoustic + canvas truth as text: the audio waveform encoder is not
+        # loaded (text+vision setup), so the measured soundstage and framing
+        # enter the vector through the document instead of being dropped.
+        if audio_layout:
+            document_text += f" Audio: {audio_layout}."
+        if aspect_ratio:
+            document_text += f" Visual canvas: {aspect_ratio}."
         if dialogue_str:
             document_text += f" Spoken Screenplay Dialogue: {dialogue_str[:1400]}."
 
-        prompt = f"title: {title} | text: "
         text_emb = self.model.encode(
             document_text,
-            prompt=prompt,
+            prompt_name="Document",
             normalize_embeddings=True,
         )
         text_vec = np.asarray(text_emb, dtype=np.float32)
@@ -183,6 +192,8 @@ class EmbeddingEngine:
             synopsis=synopsis,
             dialogue_keywords=dialogue_keywords,
             genres=genres,
+            audio_layout=audio_layout,
+            aspect_ratio=aspect_ratio,
         )
 
         return [round(float(x), 6) for x in vec.tolist()], thematic_rails

@@ -26,7 +26,42 @@ _STOPWORDS = {
     "where", "where's", "which", "while", "who", "who's", "whom", "why", "why's", "with",
     "won't", "would", "wouldn't", "you", "you'd", "you'll", "you're", "you've", "your", "yours",
     "yourself", "yourselves", "yeah", "yes", "oh", "okay", "um", "uh", "hey", "well", "walk",
+    # High-frequency spoken fillers observed in real VTT tracks: without these,
+    # top-keyword lists fill with "Like/Just/Know" and push real themes out.
+    "like", "just", "know", "knew", "known", "get", "gets", "got", "getting",
+    "come", "comes", "coming", "came", "can", "could", "will", "shall", "would",
+    "see", "saw", "seen", "look", "looks", "looking", "looked", "say", "says",
+    "said", "tell", "told", "thing", "things", "something", "nothing",
+    "everything", "anything", "one", "ones", "two", "make", "made", "makes",
+    "take", "takes", "took", "taken", "let", "lets", "put", "think", "thinks",
+    "thought", "really", "much", "many", "still", "even", "ever", "never",
+    "always", "gonna", "wanna", "gotta", "sorry", "please", "thanks", "thank",
+    "hello", "hi", "wow", "ah", "huh", "hmm", "must", "may", "might",
+    "don", "now", "guys", "right",
 }
+
+
+def pick_dialogue_vtt(candidates: list[Path]) -> Path | None:
+    """Pick the English screenplay track from published subtitle files.
+
+    Published tracks are numbered (subtitle-1..N) with no language tag, so:
+    1. exact ``subtitle-1`` stem first (never substring-match: "subtitle-1"
+       is a prefix of "subtitle-10..19", which once fed an Estonian track
+       into the intelligence pipeline),
+    2. English-tagged filenames (movie.en.vtt / eng / english),
+    3. sorted-first as a deterministic last resort (glob order is arbitrary).
+    """
+    if not candidates:
+        return None
+    ordered = sorted(candidates, key=lambda p: p.name)
+    for path in ordered:
+        if path.stem.lower() == "subtitle-1":
+            return path
+    for path in ordered:
+        parts = set(re.split(r"[._\- ]+", path.stem.lower()))
+        if parts & {"en", "eng", "english"}:
+            return path
+    return ordered[0]
 
 
 def parse_vtt_dialogue(vtt_path: Path) -> list[str]:
@@ -80,15 +115,18 @@ def distill_screenplay(lines: list[str], max_words: int = 400) -> tuple[str, lis
     )
     distilled_text = " ".join(sampled_dialogue)
 
-    # Word frequency for substantive thematic concepts (nouns / adjectives)
-    words = []
+    # Word frequency for substantive thematic concepts (nouns / adjectives).
+    # A token must appear in at least 2 distinct dialogue lines: this kills
+    # one-off subtitle fragments ("Mis", "Aga", "Jah") from polluting the
+    # top keywords that drive rails, chips, and dossier prominence.
+    doc_freq: Counter[str] = Counter()
     for line in lines:
-        tokens = re.findall(r"\b[a-zA-Z]{3,}\b", line.lower())
-        words.extend([t for t in tokens if t not in _STOPWORDS])
+        tokens = {t for t in re.findall(r"\b[a-zA-Z]{3,}\b", line.lower()) if t not in _STOPWORDS}
+        doc_freq.update(tokens)
 
-    counts = Counter(words)
-    # Get top 8 thematic keywords
-    top_keywords = [word.capitalize() for word, cnt in counts.most_common(8)]
+    counts = Counter({w: c for w, c in doc_freq.items()})
+    # Get top 8 thematic keywords (each seen in >= 2 lines)
+    top_keywords = [word.capitalize() for word, cnt in counts.most_common(8) if cnt >= 2]
 
     # Cap word length
     words_summary = distilled_text.split()

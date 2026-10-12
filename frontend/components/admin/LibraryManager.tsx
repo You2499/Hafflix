@@ -9,20 +9,7 @@ import {
   Sparkles,
   X,
   User,
-  Clapperboard,
-  Video,
-  Compass,
-  Mountain,
-  Trophy,
   Flame,
-  Zap,
-  Shield,
-  Sword,
-  Popcorn,
-  Car,
-  Star,
-  Heart,
-  Film,
   Loader2,
 } from "lucide-react";
 import { QualityBadges } from "../library/QualityBadges";
@@ -30,7 +17,8 @@ import type { LibraryAsset, SpotlightChip } from "@/types/v3";
 import { formatDuration } from "@/lib/formatters";
 import { apiFetch } from "@/lib/api-client";
 import { SkeletonTable } from "@/components/primitives/Skeleton";
-import { Dropdown, type DropdownOption } from "@/components/primitives/Dropdown";
+import { Dropdown } from "@/components/primitives/Dropdown";
+import { chipIconOptions, renderChipIcon } from "@/lib/chip-icons";
 
 interface SyncHealth {
   tracks: Array<{ rendition_id: string; kind: string; duration_seconds: number }>;
@@ -60,67 +48,6 @@ interface LibraryManagerProps {
   isLoading?: boolean;
 }
 
-function renderChipIcon(name: string, className = "h-3.5 w-3.5 shrink-0") {
-  const key = (name || "").toLowerCase().trim();
-  switch (key) {
-    case "user":
-    case "users":
-      return <User className={`${className} text-zinc-300`} aria-hidden="true" />;
-    case "clapperboard":
-      return <Clapperboard className={`${className} text-amber-400`} aria-hidden="true" />;
-    case "video":
-      return <Video className={`${className} text-sky-400`} aria-hidden="true" />;
-    case "compass":
-      return <Compass className={`${className} text-teal-400`} aria-hidden="true" />;
-    case "mountain":
-      return <Mountain className={`${className} text-teal-300`} aria-hidden="true" />;
-    case "trophy":
-      return <Trophy className={`${className} text-amber-400`} aria-hidden="true" />;
-    case "flame":
-    case "fire":
-      return <Flame className={`${className} text-orange-400`} aria-hidden="true" />;
-    case "zap":
-    case "lightning":
-      return <Zap className={`${className} text-yellow-400`} aria-hidden="true" />;
-    case "shield":
-      return <Shield className={`${className} text-emerald-400`} aria-hidden="true" />;
-    case "sword":
-    case "swords":
-      return <Sword className={`${className} text-rose-400`} aria-hidden="true" />;
-    case "popcorn":
-      return <Popcorn className={`${className} text-amber-300`} aria-hidden="true" />;
-    case "car":
-      return <Car className={`${className} text-cyan-400`} aria-hidden="true" />;
-    case "star":
-      return <Star className={`${className} text-yellow-300`} aria-hidden="true" />;
-    case "heart":
-      return <Heart className={`${className} text-rose-400`} aria-hidden="true" />;
-    case "film":
-      return <Film className={`${className} text-zinc-300`} aria-hidden="true" />;
-    case "sparkles":
-    case "sparkle":
-    default:
-      return <Sparkles className={`${className} text-amber-300`} aria-hidden="true" />;
-  }
-}
-
-const CHIP_ICON_OPTIONS: DropdownOption[] = [
-  { value: "user", label: "Star / Cast", icon: renderChipIcon("user", "h-4 w-4") },
-  { value: "clapperboard", label: "Director", icon: renderChipIcon("clapperboard", "h-4 w-4") },
-  { value: "video", label: "Cinema / Camera", icon: renderChipIcon("video", "h-4 w-4") },
-  { value: "compass", label: "Expedition / True Story", icon: renderChipIcon("compass", "h-4 w-4") },
-  { value: "mountain", label: "Summit / Adventure", icon: renderChipIcon("mountain", "h-4 w-4") },
-  { value: "trophy", label: "Achievement / Award", icon: renderChipIcon("trophy", "h-4 w-4") },
-  { value: "flame", label: "Intense / Action", icon: renderChipIcon("flame", "h-4 w-4") },
-  { value: "shield", label: "Hero / Sci-Fi", icon: renderChipIcon("shield", "h-4 w-4") },
-  { value: "sword", label: "Conflict / Epic", icon: renderChipIcon("sword", "h-4 w-4") },
-  { value: "zap", label: "Adrenaline / Fast", icon: renderChipIcon("zap", "h-4 w-4") },
-  { value: "popcorn", label: "Blockbuster", icon: renderChipIcon("popcorn", "h-4 w-4") },
-  { value: "car", label: "Chase / Speed", icon: renderChipIcon("car", "h-4 w-4") },
-  { value: "star", label: "Classic / Spotlight", icon: renderChipIcon("star", "h-4 w-4") },
-  { value: "sparkles", label: "Highlight", icon: renderChipIcon("sparkles", "h-4 w-4") },
-];
-
 export const LibraryManager: React.FC<LibraryManagerProps> = ({
   library,
   onSetSpotlight,
@@ -144,6 +71,19 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   const [isSavingChips, setIsSavingChips] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Dynamic icon dropdown: curated base plus any icon names arriving live
+  // from suggestions or current chips (backend may return any Lucide name).
+  const chipIconDropdownOptions = useMemo(
+    () =>
+      chipIconOptions([
+        chipAIcon,
+        chipBIcon,
+        ...suggestionsA.map((s) => s.icon),
+        ...suggestionsB.map((s) => s.icon),
+      ]),
+    [chipAIcon, chipBIcon, suggestionsA, suggestionsB],
+  );
 
   // A/V sync health per title
   useEffect(() => {
@@ -225,8 +165,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   }, [inspectorLinks]);
 
   // Open Chip Editor
-  const openChipEditor = (asset: LibraryAsset) => {
-    const current = asset.spotlightChips ?? asset.spotlight_chips ?? [];
+  const openChipEditor = (asset: LibraryAsset) => {    const current = asset.spotlightChips ?? asset.spotlight_chips ?? [];
     const a = current[0] || { text: "", icon: "user" };
     const b = current[1] || { text: "", icon: "sparkles" };
     setChipAText(a.text);
@@ -321,18 +260,11 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 </div>
               ) : (
                 <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-sans text-xs text-emerald-300">
-                  <span className="relative flex h-2 w-2">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-                  </span>
+                  <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
                   <span className="font-medium tracking-wide">Spotlight: Auto-Curated</span>
-                  <span className="text-[11px] text-emerald-400/70 hidden md:inline">· Dynamic TMDB Talent Pedigree</span>
                 </div>
               )}
             </div>
-            <p className="text-xs text-[#8E8E8E] max-w-[85ch]">
-              Every published title features dynamic talent pedigree and visceral cinematic hooks curated on ingest. Click any chip below to view career highlights or pick alternatives.
-            </p>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -623,9 +555,10 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                   <div className="w-[210px] shrink-0">
                     <Dropdown
                       value={chipAIcon}
-                      options={CHIP_ICON_OPTIONS}
+                      options={chipIconDropdownOptions}
                       onChange={setChipAIcon}
                       ariaLabel="Chip A Icon"
+                      loading={loadingSuggestions}
                     />
                   </div>
                 </div>
@@ -709,9 +642,10 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                   <div className="w-[210px] shrink-0">
                     <Dropdown
                       value={chipBIcon}
-                      options={CHIP_ICON_OPTIONS}
+                      options={chipIconDropdownOptions}
                       onChange={setChipBIcon}
                       ariaLabel="Chip B Icon"
+                      loading={loadingSuggestions}
                     />
                   </div>
                 </div>

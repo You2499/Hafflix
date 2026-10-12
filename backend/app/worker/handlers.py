@@ -2374,23 +2374,44 @@ class ProductionHandlers:
                 )
             )
 
+            # Measured presentation (badges) is computed BEFORE intelligence so
+            # embeddings, rails, and chips all share the same audio/video truth.
+            audio_ch = badges.get("audio_channels") or 2
+            if audio_ch >= 8:
+                audio_layout = "7.1 Studio Surround"
+            elif audio_ch >= 6:
+                audio_layout = "5.1 Cinema Surround"
+            else:
+                audio_layout = "Stereo"
+            audio_info = {
+                "channels": audio_ch,
+                "audio_label": badges.get("audio_label", "Cinema Audio"),
+                "layout": audio_layout,
+            }
+            v_w = badges.get("primary_width", 1920)
+            v_h = badges.get("primary_height", 1080)
+            v_ratio = round(v_w / v_h, 2) if v_h > 0 else 1.78
+            aspect_ratio_str = "2.40:1 Anamorphic Scope" if v_ratio >= 2.30 else ("2.00:1 Univisium" if v_ratio >= 1.95 else ("1.85:1 Flat" if v_ratio >= 1.80 else "16:9 Widescreen"))
+            video_info = {
+                "width": v_w,
+                "height": v_h,
+                "aspect_ratio": aspect_ratio_str,
+                "pacing": "Kinetic High-Paced Cuts" if v_ratio >= 2.30 else "Atmospheric Vistas",
+            }
+
             emb_vec = None
             thematic_rails = []
             try:
                 from app.analysis.embedding import embedding_engine
-                from app.analysis.screenplay import parse_vtt_dialogue, distill_screenplay
+                from app.analysis.screenplay import parse_vtt_dialogue, distill_screenplay, pick_dialogue_vtt
                 from app.analysis.vision import sample_keyframe_scenes
 
-                # Extract dialogue from screenplay VTT
+                # Extract dialogue from the English screenplay VTT
                 vtt_candidates = list(asset_dir.glob("**/subtitles/*.vtt"))
                 dialogue_text = None
                 dialogue_keywords = []
-                if vtt_candidates:
-                    vtt_file = vtt_candidates[0]
-                    for cand in vtt_candidates:
-                        if "subtitle-1" in cand.name or "en" in cand.name.lower():
-                            vtt_file = cand
-                            break
+                vtt_file = pick_dialogue_vtt(vtt_candidates)
+                if vtt_file is not None:
                     dialogue_lines = parse_vtt_dialogue(vtt_file)
                     dialogue_text, dialogue_keywords = distill_screenplay(dialogue_lines)
 
@@ -2406,6 +2427,8 @@ class ProductionHandlers:
                     dialogue_text=dialogue_text,
                     dialogue_keywords=dialogue_keywords,
                     keyframe_images=keyframe_images,
+                    audio_info=audio_info,
+                    video_info=video_info,
                 )
                 asset.embedding_json = _json.dumps(emb_vec)
                 asset.thematic_rails_json = _json.dumps(thematic_rails)
@@ -2440,28 +2463,24 @@ class ProductionHandlers:
                         talent_dossier = tmdb_client.get_talent_dossier(
                             asset.tmdb_id,
                             dialogue_keywords=dialogue_keywords if "dialogue_keywords" in locals() else None,
+                            dialogue_text=dialogue_text if "dialogue_text" in locals() else None,
+                            is_documentary=any("documentar" in (g or "").lower() for g in genres_list)
+                            or any("documentar" in (s or "").lower() for s in (thematic_rails or [])),
                         )
                     except Exception:
                         pass
 
-                audio_ch = badges.get("audio_channels") or 2
-                audio_layout = "5.1 Cinema Surround" if audio_ch >= 6 else ("7.1 Studio Surround" if audio_ch >= 8 else "Stereo")
-                audio_info = {
-                    "channels": audio_ch,
-                    "audio_label": badges.get("audio_label", "Cinema Audio"),
-                    "layout": audio_layout,
+                audio_info = audio_info if "audio_info" in locals() else {
+                    "channels": 2,
+                    "audio_label": "Cinema Audio",
+                    "layout": "Stereo",
                 }
-                v_w = badges.get("primary_width", 1920)
-                v_h = badges.get("primary_height", 1080)
-                v_ratio = round(v_w / v_h, 2) if v_h > 0 else 1.78
-                aspect_ratio_str = "2.40:1 Anamorphic Scope" if v_ratio >= 2.30 else ("2.00:1 Univisium" if v_ratio >= 1.95 else ("1.85:1 Flat" if v_ratio >= 1.80 else "16:9 Widescreen"))
-                video_info = {
-                    "width": v_w,
-                    "height": v_h,
-                    "aspect_ratio": aspect_ratio_str,
-                    "pacing": "Kinetic High-Paced Cuts" if v_ratio >= 2.30 else "Atmospheric Vistas",
-                    "scene_count": len(keyframe_images) * 10 if "keyframe_images" in locals() and keyframe_images else 50,
+                video_info = video_info if "video_info" in locals() else {
+                    "aspect_ratio": "16:9 Widescreen",
+                    "pacing": "Cinematic",
                 }
+                if "keyframe_images" in locals() and keyframe_images:
+                    video_info.setdefault("scene_count", len(keyframe_images) * 10)
 
                 spotlight_chips = generate_editorial_chips(
                     title=asset.title,

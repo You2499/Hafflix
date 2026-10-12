@@ -8,67 +8,10 @@ import { TitleArtwork } from "./TitleArtwork";
 import { hrefForWatch, prewarmTitle } from "@/lib/watch-handoff";
 import { ActionButton } from "./primitives/ActionButton";
 import { ProgressRule } from "./primitives/ProgressRule";
-import {
-  Clapperboard,
-  Video,
-  User,
-  Flame,
-  Sparkles,
-  Zap,
-  Shield,
-  Sword,
-  Popcorn,
-  Car,
-  Film,
-  Star,
-  Heart,
-  Compass,
-  Mountain,
-  Trophy,
-} from "lucide-react";
+import { renderChipIcon } from "@/lib/chip-icons";
 
 function ChipIcon({ name, className = "size-3.5 sm:size-[18px] shrink-0" }: { name: string; className?: string }) {
-  const icon = name.toLowerCase().trim();
-  switch (icon) {
-    case "clapperboard":
-      return <Clapperboard className={`${className} text-amber-400`} aria-hidden="true" />;
-    case "video":
-      return <Video className={`${className} text-sky-400`} aria-hidden="true" />;
-    case "user":
-    case "users":
-      return <User className={`${className} text-zinc-300`} aria-hidden="true" />;
-    case "flame":
-    case "fire":
-      return <Flame className={`${className} text-orange-400`} aria-hidden="true" />;
-    case "zap":
-    case "lightning":
-      return <Zap className={`${className} text-yellow-400`} aria-hidden="true" />;
-    case "shield":
-      return <Shield className={`${className} text-emerald-400`} aria-hidden="true" />;
-    case "sword":
-    case "swords":
-      return <Sword className={`${className} text-rose-400`} aria-hidden="true" />;
-    case "popcorn":
-      return <Popcorn className={`${className} text-amber-300`} aria-hidden="true" />;
-    case "car":
-      return <Car className={`${className} text-cyan-400`} aria-hidden="true" />;
-    case "star":
-      return <Star className={`${className} text-yellow-300`} aria-hidden="true" />;
-    case "heart":
-      return <Heart className={`${className} text-rose-400`} aria-hidden="true" />;
-    case "compass":
-      return <Compass className={`${className} text-teal-400`} aria-hidden="true" />;
-    case "mountain":
-      return <Mountain className={`${className} text-teal-300`} aria-hidden="true" />;
-    case "trophy":
-      return <Trophy className={`${className} text-amber-400`} aria-hidden="true" />;
-    case "film":
-      return <Film className={`${className} text-zinc-300`} aria-hidden="true" />;
-    case "sparkles":
-    case "sparkle":
-    default:
-      return <Sparkles className={`${className} text-amber-300`} aria-hidden="true" />;
-  }
+  return renderChipIcon(name, className);
 }
 
 interface SpotlightProps {

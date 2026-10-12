@@ -18,6 +18,9 @@ interface DropdownProps {
   placeholder?: string;
   disabled?: boolean;
   className?: string;
+  /** While true the trigger renders a skeleton shimmer (same geometry as
+   *  the loaded trigger — nothing hardcoded per option) and stays shut. */
+  loading?: boolean;
 }
 
 /** Custom listbox dropdown. Sleek concentric curvature, zero boundary clipping. */
@@ -29,6 +32,7 @@ export function Dropdown({
   placeholder = "Select…",
   disabled = false,
   className = "",
+  loading = false,
 }: DropdownProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -89,23 +93,34 @@ export function Dropdown({
       <button
         ref={btnRef}
         type="button"
-        disabled={disabled}
+        disabled={disabled || loading}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
+        aria-busy={loading || undefined}
         aria-expanded={open}
         aria-activedescendant={open && active >= 0 ? `${id}-opt-${active}` : undefined}
         onClick={() => (open ? close(false) : setOpen(true))}
         className={`sr-focusable flex h-10 w-full items-center justify-between gap-2.5 rounded-[12px] border border-[#2A2A2A] bg-[#141414] px-3.5 text-left font-sans text-[13px] text-white transition-all duration-150 ease-out hover:border-[#3E3E3E] hover:bg-[#1A1A1A] disabled:opacity-40 shadow-sm ${className}`}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2 truncate font-medium">
-          {selected ? (
-            <>
-              {selected.icon && <span className="shrink-0">{selected.icon}</span>}
-              <span className="truncate">{selected.label}</span>
-            </>
-          ) : (
-            <span className="text-[#666666]">{placeholder}</span>
-          )}
+        {loading ? (
+          <span className="flex min-w-0 flex-1 animate-pulse items-center gap-2" aria-hidden="true">
+            <span className="h-4 w-4 shrink-0 rounded-[5px] bg-[#2A2A2A]" />
+            <span className="h-3.5 min-w-0 flex-1 rounded-[5px] bg-[#2A2A2A]" />
+          </span>
+        ) : (
+          <span className="flex min-w-0 flex-1 items-center gap-2 truncate font-medium">
+            {selected ? (
+              <>
+                {selected.icon && <span className="shrink-0">{selected.icon}</span>}
+                <span className="truncate">{selected.label}</span>
+              </>
+            ) : (
+              <span className="text-[#666666]">{placeholder}</span>
+            )}
+          </span>
+        )}
+        <span className="sr-only" role="status">
+          {loading ? "Loading options" : ""}
         </span>
         <ChevronDown
           className={`h-4 w-4 shrink-0 transition-transform duration-200 ${

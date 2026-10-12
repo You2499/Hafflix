@@ -68,8 +68,9 @@ export interface GenreRow {
  * Dynamic thematic micro-rails powered by EmbeddingGemma 2:
  * Groups titles into evocative semantic micro-rails derived from 256d vector embeddings.
  * Enforces single-primary classification so titles never duplicate across multiple rows.
- * Consolidates small catalogs (<= 4 titles) into an elegant "Curated in Cinema" shelf
- * to prevent lonely 1-card ghost rows, and groups single leftovers into "More to Explore".
+ * Small catalogs keep one row per shelf by design (merging singletons would
+ * break the single-primary guarantee); shelf REUSE pressure in the minter
+ * keeps the rail count cohesive instead.
  * Falls back to standard TMDB genres if micro-rails are absent across the library.
  * Busiest rails first, alphabetical tiebreak.
  */
@@ -442,7 +443,10 @@ export function pickSpotlightSlate(
         dot += ctx.viewerTasteVector[i] * a.embedding[i];
       }
       const affinity = Math.max(0, Math.min(1, (dot - 0.5) / 0.45));
-      s += Math.round(affinity * 35);
+      // Taste carries the hero: 256d vectors cluster tightly (dots 0.71–0.74
+      // across the catalog), so the max +50 lets real affinity outvote the
+      // ~200pts of heuristic signals instead of whispering at +35.
+      s += Math.round(affinity * 50);
     }
 
     const last = lastPickAt.get(a.id);

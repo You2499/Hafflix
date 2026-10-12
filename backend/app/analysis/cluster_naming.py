@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
 import re
+import time
+import random
 from typing import Any
 from dotenv import load_dotenv
 import numpy as np
@@ -18,12 +21,98 @@ if ENV_FILE.exists():
 # Fallback profile list preserved for backwards-compatibility
 ORGANIC_AESTHETIC_PROFILES: list[tuple[str, str, list[str]]] = []
 
+# Single-model policy (bake-off winner, Oct 2026): gemini-3.8-flash.
+# Same ID on both tiers so the voice never changes with the pipe.
+# Retries are same-model retries for transient errors.
+GEMINI_MODEL_ORDER: list[str] = [
+    "gemini-3.8-flash",
+]
+GEMINI_TIMEOUT_SECONDS = 30
+GEMINI_MAX_ATTEMPTS = 3
+GEMINI_RETRYABLE_STATUS: set[int] = {408, 429, 500, 502, 503, 504}
+
+
+def _gemini_post(url: str, headers: dict[str, str], payload: dict[str, Any]) -> Any | None:
+    """POST to Gemini with retry + exponential backoff on transient failures.
+
+    Returns the successful (or final non-retryable) response, or None when
+    every attempt hit a network timeout/connection error. Never raises.
+    """
+    import requests
+
+    last_resp = None
+    for attempt in range(1, GEMINI_MAX_ATTEMPTS + 1):
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=GEMINI_TIMEOUT_SECONDS)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+            log.warning("[GEMINI] Network error (attempt %d/%d): %s", attempt, GEMINI_MAX_ATTEMPTS, exc)
+            if attempt < GEMINI_MAX_ATTEMPTS:
+                time.sleep(2.0 * attempt + random.uniform(0, 1.0))
+                continue
+            return None
+        except Exception as exc:
+            log.warning("[GEMINI] Request error: %s", exc)
+            return None
+        if resp.status_code == 200:
+            return resp
+        if resp.status_code in GEMINI_RETRYABLE_STATUS and attempt < GEMINI_MAX_ATTEMPTS:
+            log.warning(
+                "[GEMINI] Transient HTTP %d (attempt %d/%d), backing off: %s",
+                resp.status_code, attempt, GEMINI_MAX_ATTEMPTS, resp.text[:150],
+            )
+            time.sleep(2.0 * attempt + random.uniform(0, 1.0))
+            last_resp = resp
+            continue
+        return resp
+    return last_resp
+
+
+def _parse_gemini_json(raw_text: str) -> dict[str, Any]:
+    """Parse Gemini JSON output tolerating fences and raw control characters.
+
+    The model occasionally returns ```json fences or literal newlines inside
+    strings (previously crashed with 'Invalid control character' and skipped
+    all remaining failover models). Raises only if truly unparseable.
+    """
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z]*\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    try:
+        parsed = json.loads(cleaned, strict=False)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    sanitized = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", cleaned)
+    parsed = json.loads(sanitized)
+    if not isinstance(parsed, dict):
+        raise ValueError("Gemini JSON top-level is not an object")
+    return parsed
+
 
 def _generate_via_gemini(prompt: str, api_key: str) -> str | None:
-    """Generate high-taste cinematic rail name using Google Gemini API."""
-    try:
-        import requests
+    """Generate high-taste cinematic rail name using Google Gemini API.
 
+    Tier 1 is Vertex AI (GCP billing); Tier 2 is the AI Studio REST key.
+    """
+    try:
+        from app.analysis.vertex_client import vertex_configured, vertex_generate
+
+        if vertex_configured():
+            _, v_text = vertex_generate(prompt, temperature=0.1, max_tokens=200, response_json=False)
+            if v_text:
+                log.info("[GEMINI] Successfully generated rail via Vertex: '%s'", v_text)
+                return v_text
+    except Exception as v_exc:
+        log.warning("[GEMINI] Vertex tier error: %s", v_exc)
+    try:
         headers = {"Content-Type": "application/json"}
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -34,10 +123,12 @@ def _generate_via_gemini(prompt: str, api_key: str) -> str | None:
             },
         }
 
-        # Try gemini-3.1-flash-lite, gemini-3-flash-preview, gemini-3.6-flash, gemini-3.8-flash
-        for model in ["gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.8-flash"]:
+        # Fastest-first failover (see GEMINI_MODEL_ORDER).
+        for model in GEMINI_MODEL_ORDER:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            resp = requests.post(url, headers=headers, json=payload, timeout=15)
+            resp = _gemini_post(url, headers=headers, payload=payload)
+            if resp is None:
+                continue
             if resp.status_code == 200:
                 data = resp.json()
                 candidates = data.get("candidates", [])
@@ -168,12 +259,17 @@ def generate_cinematic_rail(
     synopsis: str | None = None,
     dialogue_keywords: list[str] | None = None,
     existing_shelves: list[str] | None = None,
+    audio_layout: str | None = None,
+    aspect_ratio: str | None = None,
 ) -> str:
     """Autonomously generate or map to a tasteful, 1-2 word cinematic rail category via Gemini."""
     primary_genre = genres[0] if (genres and len(genres) > 0) else "Cinema"
     kw_str = ", ".join(dialogue_keywords[:8]) if dialogue_keywords else ""
     genre_str = ", ".join(genres) if genres else "Drama"
     synopsis_str = (synopsis or "").strip()[:500]
+    media_ctx = ""
+    if audio_layout or aspect_ratio:
+        media_ctx = f"\nMeasured presentation: {audio_layout or 'Stereo audio'} / {aspect_ratio or 'Widescreen canvas'}."
 
     if existing_shelves is None:
         existing_shelves = get_existing_active_shelves()
@@ -186,8 +282,8 @@ Existing active shelves currently in the streaming library: [{shelves_list}].
 
 Editorial rules for shelf assignment:
 1. GENRE & FORMAT FIDELITY: Never misclassify a film's fundamental format or core genre. Non-fiction/documentaries must never be placed into narrative fiction shelves (like Action, Drama, or Historical Epic). Comedies must never be forced into dark tragedy shelves.
-2. REUSE COMPATIBLE SHELVES: If this film genuinely and naturally belongs in one of the existing shelves listed above without violating its genre or format, reuse that EXACT shelf name so the platform stays cohesive.
-3. MINT NEW SHELF IF DISTINCT: If none of the existing shelves accurately represent this film's core genre and tone, create a new 1-to-2 word shelf category combining tone and genre (e.g. 'Documentary', 'Action Comedy', 'Sci-Fi Odyssey', 'Crime Saga', 'Psychological Thriller', 'Intimate Drama', 'Gothic Horror').
+2. REUSE IS THE DEFAULT: The platform stays cohesive by reusing shelves. If the film fits in one of the existing shelves above without distorting its genre or format, reuse that EXACT shelf name. Do not mint near-duplicates (e.g. never mint 'Action Comedy' when 'Action' already houses the film's peers).
+3. MINT ONLY WHEN GENUINELY NEW: Create a new 1-to-2 word shelf category combining tone and genre (e.g. 'Documentary', 'Action Comedy', 'Sci-Fi Odyssey', 'Crime Saga', 'Psychological Thriller', 'Intimate Drama', 'Gothic Horror') ONLY when no existing shelf fits without distortion.
 """
     else:
         shelves_ctx = """
@@ -206,7 +302,7 @@ Assign a single, standardized, prestigious 1-to-2 word genre shelf category for 
 Film: {title}
 Genres: {genre_str}
 Synopsis: {synopsis_str}
-Dialogue themes: {kw_str}
+Dialogue themes: {kw_str}{media_ctx}
 
 Shelf:"""
 
@@ -228,6 +324,8 @@ def resolve_organic_thematic_rails(
     genres: list[str] | None = None,
     prototypes: dict[str, np.ndarray] | None = None,
     existing_shelves: list[str] | None = None,
+    audio_layout: str | None = None,
+    aspect_ratio: str | None = None,
 ) -> list[str]:
     """Resolve single, best-fit standardized cinematic rail for the title autonomously."""
     category = generate_cinematic_rail(
@@ -236,8 +334,105 @@ def resolve_organic_thematic_rails(
         synopsis=synopsis,
         dialogue_keywords=dialogue_keywords,
         existing_shelves=existing_shelves,
+        audio_layout=audio_layout,
+        aspect_ratio=aspect_ratio,
     )
     return [category]
+
+
+def _shorten_chip_a(text: str) -> str:
+    """Fit Chip A into 48 chars on a word boundary (callers pre-shorten
+    'Title: Subtitle' known_for credits, mirroring admin suggestions)."""
+    text = (text or "").strip()
+    if len(text) > 48:
+        text = text[:48].rsplit(" ", 1)[0]
+    return text.strip().rstrip(",")
+
+
+def _landmark_chip_a(name: str, known_for_hit: str) -> str:
+    """Compose a 'Featuring Name ('Hit')' doc-subject chip within 48 chars."""
+    cand = f"Featuring {name} ('{known_for_hit}')"
+    if len(cand) > 48 and ":" in known_for_hit:
+        cand = f"Featuring {name} ('{known_for_hit.split(':')[0].strip()}')"
+    return _shorten_chip_a(cand)
+
+
+def _assemble_chips(
+    parsed: dict[str, Any],
+    model: str,
+    title: str,
+    cast: list[str] | None,
+    existing_hooks: list[str] | None,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]] | None:
+    """Assemble Chip A/B + alternatives from a parsed Gemini JSON payload.
+
+    Shared by the Vertex tier and the AI Studio REST tier. Returns None when
+    the payload collides with an existing catalog hook or is incomplete, so
+    callers fail over to the next model/tier.
+
+    No post-hoc overrides here: Chip A correctness comes from the prompt +
+    the ranked dossier, never from rewriting the model's answer. (The offline
+    fallback has its own landmark branch for when no model is reachable.)
+    """
+    c_a = parsed.get("chipA", {}) if isinstance(parsed.get("chipA"), dict) else {}
+    c_b = parsed.get("chipB", {}) if isinstance(parsed.get("chipB"), dict) else {}
+    raw_alts = parsed.get("chipB_alternatives", [])
+    if not isinstance(raw_alts, list):
+        raw_alts = []
+
+    chip_b_text = str(c_b.get("text", "")).strip()
+    if _is_hook_colliding(chip_b_text, existing_hooks or []):
+        log.warning("[GEMINI_CHIPS] Candidate hook '%s' collided with existing catalog hook. Retrying next model.", chip_b_text)
+        return None
+
+    result = []
+    if c_a.get("text"):
+        chip_a_text = str(c_a["text"]).strip()
+        if len(chip_a_text) > 48:
+            chip_a_text = chip_a_text[:48].rsplit(" ", 1)[0]
+        # Strip dangling prepositions or truncated fragments
+        for stop_phrase in [
+            " director of",
+            ", director of",
+            " director",
+            " of",
+            " and",
+            " &",
+            " with",
+            " from",
+            " featuring",
+        ]:
+            if chip_a_text.lower().endswith(stop_phrase):
+                chip_a_text = chip_a_text[: -len(stop_phrase)].strip().rstrip(",")
+        if chip_a_text.lower().startswith("from ") and not ("(" in chip_a_text or "'" in chip_a_text or "director" in chip_a_text.lower()):
+            chip_a_text = f"Directed by {chip_a_text[5:]}"
+        if (len(chip_a_text) < 14 or chip_a_text.lower() == "from") and cast:
+            chip_a_text = f"Starring {cast[0]} & {cast[1]}" if len(cast) > 1 else f"Starring {cast[0]}"
+        result.append({"text": chip_a_text[:48], "icon": str(c_a.get("icon", "user"))})
+    if chip_b_text:
+        if len(chip_b_text) > 60:
+            chip_b_text = chip_b_text[:60].rsplit(" ", 1)[0]
+        result.append({"text": chip_b_text, "icon": str(c_b.get("icon", "flame"))})
+
+    alts_cleaned = []
+    for alt in raw_alts:
+        if not isinstance(alt, dict):
+            continue
+        t = str(alt.get("text", "")).strip()
+        if t:
+            if len(t) > 60:
+                t = t[:60].rsplit(" ", 1)[0]
+            alts_cleaned.append({
+                "text": t,
+                "icon": str(alt.get("icon", "sparkles")),
+                "category": str(alt.get("category", "Alternative")),
+            })
+
+    if len(result) >= 2:
+        log.info("[GEMINI_CHIPS] Successfully synthesized multimodal chips via %s for '%s': %s", model, title, result)
+        return result, alts_cleaned
+    log.warning("[GEMINI_CHIPS] Model %s returned incomplete chips, trying next.", model)
+    return None
 
 
 def generate_editorial_chips(
@@ -293,15 +488,18 @@ def generate_editorial_chips(
         if talent_dossier:
             t_cast = talent_dossier.get("cast", [])
             t_dirs = talent_dossier.get("directors", [])
-            if "doc" in shelf_str.lower() and t_cast and t_cast[0].get("known_for"):
-                kf_hit = t_cast[0]["known_for"][0]
-                chips.append({"text": f"Featuring {t_cast[0]['name']} ('{kf_hit}')"[:48], "icon": "user"})
+            # Landmark subject: first cast member WITH a known_for credit, even
+            # if ranking placed a dialogue-prominent extra first. This keeps
+            # e.g. Nirmal Purja ('14 Peaks') ahead of single-mention names.
+            landmark = next((c for c in t_cast if c.get("known_for")), None)
+            if "doc" in shelf_str.lower() and landmark:
+                chips.append({"text": _landmark_chip_a(landmark["name"], landmark["known_for"][0]), "icon": "user"})
             elif len(t_cast) >= 2 and (t_cast[0].get("popularity", 0) >= 5 or t_cast[0].get("known_for")):
-                chips.append({"text": f"Starring {t_cast[0]['name']} & {t_cast[1]['name']}"[:48], "icon": "user"})
+                chips.append({"text": _shorten_chip_a(f"Starring {t_cast[0]['name']} & {t_cast[1]['name']}"), "icon": "user"})
             elif t_dirs and t_dirs[0].get("known_for"):
-                chips.append({"text": f"From the Director of {t_dirs[0]['known_for'][0]}"[:48], "icon": "clapperboard"})
+                chips.append({"text": _shorten_chip_a(f"From the Director of {t_dirs[0]['known_for'][0]}"), "icon": "clapperboard"})
             elif t_dirs:
-                chips.append({"text": f"Directed by {t_dirs[0]['name']}"[:48], "icon": "clapperboard"})
+                chips.append({"text": _shorten_chip_a(f"Directed by {t_dirs[0]['name']}"), "icon": "clapperboard"})
 
         if not chips:
             if directors and len(directors) > 0:
@@ -316,11 +514,16 @@ def generate_editorial_chips(
         # ── Chip B: Synthesized from Screenplay Dialogue, Audio & Video ──
         hook_candidate = None
         hook_icon = "flame"
+        dilemma_candidate = None
 
         # 1. Screenplay Dialogue Extraction (search for dramatic question or punchy quote)
         if dialogue_text:
             clauses = [c.strip() for c in dialogue_text.replace("\n", " ").split(".") if c.strip()]
             questions = [c for c in clauses if "?" in c and 15 <= len(c) <= 60]
+            for q in questions:
+                if not _is_hook_colliding(q, existing_hooks):
+                    dilemma_candidate = q.strip().rstrip(".") + "?"
+                    break
             if questions and not _is_hook_colliding(questions[0], existing_hooks):
                 hook_candidate = questions[0].strip().rstrip(".") + "?"
                 hook_icon = "sparkles"
@@ -366,13 +569,19 @@ def generate_editorial_chips(
 
         chips.append({"text": hook_candidate[:60], "icon": hook_icon})
 
-        # Generate 3 rich alternatives for admin customization
+        # Generate 3 rich alternatives for admin customization:
+        # Dramatic Stakes + Character Dilemma + Hostile World.
         alts.append({"text": hook_candidate[:60], "icon": hook_icon, "category": "Synthesized Hook"})
         if dialogue_keywords and len(dialogue_keywords) >= 2:
-            alt2 = f"A Tale of {dialogue_keywords[0]} and {dialogue_keywords[1]}"[:60]
-            alts.append({"text": alt2, "icon": "flame", "category": "Dialogue Theme"})
+            stakes = f"The fight for {dialogue_keywords[0]} against {dialogue_keywords[1]}"[:60]
+            alts.append({"text": stakes, "icon": "flame", "category": "Dramatic Stakes"})
+        if dilemma_candidate:
+            alts.append({"text": dilemma_candidate[:60], "icon": "zap", "category": "Character Dilemma"})
+        elif dialogue_keywords and len(dialogue_keywords) >= 1:
+            alts.append({"text": f"What would you sacrifice for {dialogue_keywords[0]}?"[:60], "icon": "zap", "category": "Character Dilemma"})
         if aspect:
-            alts.append({"text": f"Mastered in 4K · {aspect}"[:60], "icon": "film", "category": "Canvas & Master"})
+            world = f"A world of {dialogue_keywords[0]} and {dialogue_keywords[1]}" if dialogue_keywords and len(dialogue_keywords) >= 2 else f"Inside the {aspect} canvas"
+            alts.append({"text": world[:60], "icon": "film", "category": "Hostile World"})
         if len(alts) < 3 and synopsis:
             first_c = synopsis.split(".")[0].strip()[:60]
             alts.append({"text": first_c, "icon": "sparkles", "category": "Premise"})
@@ -406,8 +615,23 @@ Every single title on Hafflix MUST receive a 100% unique hook tailored specifica
             prom = " [Prominent subject/figure in documentary/scenes]" if c.get("dialogue_prominent") else ""
             char = f" as '{c['character']}'" if c.get("character") else ""
             c_items.append(f"- Cast: {c['name']}{char} (TMDB Pop: {c.get('popularity', 0)}){kf}{prom}")
+        # Landmark subject star-line: computed from the ranked dossier (first
+        # cast entry carrying a known_for credit), surfaced above the lists so
+        # the Chip A rule below can point at one unambiguous name. Fully
+        # data-driven — works for any future documentary subject.
+        star_line = ""
+        if "documentar" in shelf_str.lower():
+            lm = next((c for c in talent_dossier.get("cast", []) if c.get("known_for")), None)
+            if lm:
+                lm_kf = lm["known_for"][0]
+                if len(lm_kf) > 40 and ":" in lm_kf:
+                    lm_kf = lm_kf.split(":")[0].strip()
+                star_line = (
+                    f"DOCUMENTARY LANDMARK SUBJECT (this film's defining real-world figure, "
+                    f"headlines Chip A): {lm['name']} ('{lm_kf}')\n"
+                )
         if d_items or c_items:
-            dossier_section = "\nTALENT & CAREER PEDIGREE DOSSIER:\n" + "\n".join(d_items + c_items) + "\n"
+            dossier_section = "\nTALENT & CAREER PEDIGREE DOSSIER:\n" + star_line + "\n".join(d_items + c_items) + "\n"
 
     # Screenplay & Media context formatting
     screenplay_section = ""
@@ -437,26 +661,31 @@ CRITICAL TASTE RULES:
 1. Chip A (Pedigree, Talent, Star Power):
    You are curating for a high-end streaming service. Decide who carries the strongest audience draw or prestige for this film based on the Talent Dossier and context:
    A. GLOBAL MARQUEE STARS (Strongly preferred for star-driven blockbusters): 'Starring [Name 1] & [Name 2]' (Icon: 'user')
-   B. DEFINING / LANDMARK REAL-WORLD FIGURES (for documentaries): 'Featuring [Name] (\'[Known Film]\')' (Icon: 'user' or 'compass')
+   B. DEFINING / LANDMARK REAL-WORLD FIGURES (for documentaries: the dossier names the DOCUMENTARY LANDMARK SUBJECT explicitly — Chip A MUST be 'Featuring [Name] ('[Short Known Film]')' for them with Icon 'user' or 'compass'. Never substitute the director when a landmark subject is named.)
    C. DIRECTOR LANDMARK HIT: 'From [Director], director of [Hit Film]' (Icon: 'clapperboard') - ONLY if the full phrase is strictly <= 48 chars. If [Hit Film] is too long, use 'From the Director of [Short Hit]' or 'Directed by [Director]'.
    D. HOUSEHOLD AUTEUR DIRECTORS: 'Directed by [Director]' (Icon: 'clapperboard')
    CRITICAL: Chip A text must be a complete, grammatically whole phrase strictly <= 48 chars. NEVER output dangling phrases like 'director of' or 'director of Captain'.
 
-2. Chip B (Cinematic Hook & Dramatic Dilemma):
-   Highlight the film's distinct visceral cinematic experience, moral question, or spoken character conflict.
-   - PRIMARY DATA SOURCE: Synthesize the characters' SPOKEN SCREENPLAY DIALOGUE and the visual/audio atmosphere.
-   - ABSOLUTE PROHIBITION: NEVER lazily copy or paraphrase generic TMDB plot overviews.
-   - The hook MUST reveal the genuine dramatic tension or tactile craft discovered in the media analysis.
-   - Style 1: A punchy dialogue-rooted quote or dilemma (framing the central spoken conflict).
-   - Style 2: A visceral sensory hook capturing the physical stakes and cinematic canvas.
-   - Length: strictly <= 60 characters.
-   - Icons: Lucide icon name: 'flame', 'sparkles', 'zap', 'shield', 'sword', 'popcorn', 'car', 'compass', 'mountain', 'film'.
+  2. Chip B (Cinematic Hook & Dramatic Dilemma):
+    Highlight the film's distinct visceral cinematic experience, moral question, or spoken character conflict.
+    - PRIMARY DATA SOURCE: Synthesize the characters' SPOKEN SCREENPLAY DIALOGUE and the visual/audio atmosphere.
+    - ABSOLUTE PROHIBITION: NEVER lazily copy or paraphrase generic TMDB plot overviews.
+    - The hook MUST reveal the genuine dramatic tension or tactile craft discovered in the media analysis.
+    - Style 1: A punchy dialogue-rooted dilemma (framing the central spoken conflict).
+    - Style 2: A visceral sensory hook capturing the physical stakes and cinematic canvas.
+    - Length: strictly <= 60 characters.
+    - Icons: any valid single-word Lucide icon name. Prefer this curated set
+      ('flame', 'sparkles', 'zap', 'shield', 'sword', 'popcorn', 'car',
+      'compass', 'mountain', 'film', 'user', 'clapperboard', 'star', 'heart',
+      'trophy', 'video'); only reach for another real Lucide name (e.g.
+      'crown', 'ghost', 'waves', 'rocket', 'skull', 'anchor') when nothing on
+      the list fits the hook. NEVER invent a name.
 
-3. Chip B Alternatives:
-   Provide exactly 3 distinct, high-taste alternative hooks for Chip B (each <= 60 characters) with category labels:
-   - Alt 1 (Dialogue-Anchored Hook): quote or question directly rooted in characters' speech.
-   - Alt 2 (Dramatic Stakes): central dilemma or moral crisis.
-   - Alt 3 (Sensory Craft / Atmosphere): tactile physical sensation or visual mood.
+  3. Chip B Alternatives:
+    Provide exactly 3 distinct, high-taste alternative hooks for Chip B (each <= 60 characters) with these exact categories:
+    - Alt 1 (Dramatic Stakes): what is on the line if the hero fails — the cost of losing.
+    - Alt 2 (Character Dilemma): the hero's impossible choice — two goods (or two evils) with no clean answer, phrased as tension, NEVER as a quoted line.
+    - Alt 3 (Hostile World): the setting as adversary — the place, arena, or conditions actively working against the hero.
 
 Film: {title}
 Primary Shelf: {shelf_str}
@@ -472,14 +701,37 @@ Output strict JSON:
   "chipA": {{"text": "...", "icon": "..."}},
   "chipB": {{"text": "...", "icon": "..."}},
   "chipB_alternatives": [
-    {{"text": "...", "icon": "...", "category": "Dialogue Quote"}},
     {{"text": "...", "icon": "...", "category": "Dramatic Stakes"}},
-    {{"text": "...", "icon": "...", "category": "Cinematic Mood"}}
+    {{"text": "...", "icon": "...", "category": "Character Dilemma"}},
+    {{"text": "...", "icon": "...", "category": "Hostile World"}}
   ]
 }}"""
 
+    # Tier 1: Vertex AI (GCP billing). Tier 2 below: AI Studio REST key.
     try:
-        import requests
+        from app.analysis.vertex_client import vertex_configured, vertex_generate
+
+        if vertex_configured():
+            v_model, v_text = vertex_generate(prompt, temperature=0.5, max_tokens=350, response_json=True)
+            if v_text:
+                try:
+                    v_parsed = _parse_gemini_json(v_text)
+                except Exception as v_parse_exc:
+                    log.warning("[GEMINI_CHIPS] Vertex payload unparseable (%s), falling back to REST tier.", v_parse_exc)
+                    v_parsed = None
+                if v_parsed is not None:
+                    try:
+                        assembled = _assemble_chips(v_parsed, f"vertex:{v_model}", title, cast, existing_hooks)
+                    except Exception as v_build_exc:
+                        log.warning("[GEMINI_CHIPS] Vertex chip build failed (%s), falling back to REST tier.", v_build_exc)
+                        assembled = None
+                    if assembled is not None:
+                        result, alts_cleaned = assembled
+                        return (result, alts_cleaned) if return_alternatives else result
+    except Exception as v_exc:
+        log.warning("[GEMINI_CHIPS] Vertex tier error for '%s': %s", title, v_exc)
+
+    try:
         headers = {"Content-Type": "application/json"}
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -489,68 +741,35 @@ Output strict JSON:
                 "responseMimeType": "application/json",
             },
         }
-        for model in ["gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.8-flash"]:
+        # Tier 2: AI Studio REST failover (see GEMINI_MODEL_ORDER). Per-model
+        # errors (including malformed JSON) must NOT abort remaining models.
+        for model in GEMINI_MODEL_ORDER:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            resp = requests.post(url, headers=headers, json=payload, timeout=15)
+            resp = _gemini_post(url, headers=headers, payload=payload)
+            if resp is None:
+                continue
             if resp.status_code == 200:
-                data = resp.json()
-                candidates = data.get("candidates", [])
-                if candidates and "content" in candidates[0] and "parts" in candidates[0]["content"]:
-                    raw_text = candidates[0]["content"]["parts"][0].get("text", "").strip()
-                    parsed = json.loads(raw_text)
-                    c_a = parsed.get("chipA", {})
-                    c_b = parsed.get("chipB", {})
-                    raw_alts = parsed.get("chipB_alternatives", [])
-
-                    chip_b_text = str(c_b.get("text", "")).strip()
-                    if _is_hook_colliding(chip_b_text, existing_hooks):
-                        log.warning("[GEMINI_CHIPS] Candidate hook '%s' collided with existing catalog hook. Retrying next model.", chip_b_text)
+                try:
+                    data = resp.json()
+                    candidates = data.get("candidates", [])
+                    if candidates and "content" in candidates[0] and "parts" in candidates[0]["content"]:
+                        raw_text = candidates[0]["content"]["parts"][0].get("text", "").strip()
+                        parsed = _parse_gemini_json(raw_text)
+                    else:
+                        log.warning("[GEMINI_CHIPS] Model %s returned no candidates, trying next.", model)
                         continue
-
-                    result = []
-                    if c_a.get("text"):
-                        chip_a_text = str(c_a["text"]).strip()
-                        if len(chip_a_text) > 48:
-                            chip_a_text = chip_a_text[:48].rsplit(" ", 1)[0]
-                        # Strip dangling prepositions or truncated fragments
-                        for stop_phrase in [
-                            " director of",
-                            ", director of",
-                            " director",
-                            " of",
-                            " and",
-                            " &",
-                            " with",
-                            " from",
-                            " featuring",
-                        ]:
-                            if chip_a_text.lower().endswith(stop_phrase):
-                                chip_a_text = chip_a_text[: -len(stop_phrase)].strip().rstrip(",")
-                        if chip_a_text.lower().startswith("from ") and not ("(" in chip_a_text or "'" in chip_a_text or "director" in chip_a_text.lower()):
-                            chip_a_text = f"Directed by {chip_a_text[5:]}"
-                        if (len(chip_a_text) < 14 or chip_a_text.lower() == "from") and cast:
-                            chip_a_text = f"Starring {cast[0]} & {cast[1]}" if len(cast) > 1 else f"Starring {cast[0]}"
-                        result.append({"text": chip_a_text[:48], "icon": str(c_a.get("icon", "user"))})
-                    if chip_b_text:
-                        if len(chip_b_text) > 60:
-                            chip_b_text = chip_b_text[:60].rsplit(" ", 1)[0]
-                        result.append({"text": chip_b_text, "icon": str(c_b.get("icon", "flame"))})
-
-                    alts_cleaned = []
-                    for alt in raw_alts:
-                        t = str(alt.get("text", "")).strip()
-                        if t:
-                            if len(t) > 60:
-                                t = t[:60].rsplit(" ", 1)[0]
-                            alts_cleaned.append({
-                                "text": t,
-                                "icon": str(alt.get("icon", "sparkles")),
-                                "category": str(alt.get("category", "Alternative")),
-                            })
-
-                    if len(result) >= 2:
-                        log.info("[GEMINI_CHIPS] Successfully synthesized multimodal chips via %s for '%s': %s", model, title, result)
-                        return (result, alts_cleaned) if return_alternatives else result
+                except Exception as parse_exc:
+                    log.warning("[GEMINI_CHIPS] Model %s returned unparseable JSON (%s), trying next.", model, parse_exc)
+                    continue
+                try:
+                    assembled = _assemble_chips(parsed, model, title, cast, existing_hooks)
+                except Exception as build_exc:
+                    log.warning("[GEMINI_CHIPS] Model %s chip build failed (%s), trying next.", model, build_exc)
+                    continue
+                if assembled is not None:
+                    result, alts_cleaned = assembled
+                    return (result, alts_cleaned) if return_alternatives else result
+                continue
             else:
                 log.warning("[GEMINI_CHIPS] Model %s returned %d: %s", model, resp.status_code, resp.text[:100])
     except Exception as exc:

@@ -965,18 +965,19 @@ def get_chip_suggestions(asset_id: str) -> dict[str, Any]:
         suggestions_chip_b: list[dict[str, str]] = []
         talent_dossier = None
 
-        # 1. Dialogue extraction from VTT
+        # 1. Dialogue extraction from the English VTT
         dialogue_text = None
         dialogue_keywords: list[str] = []
         storage = LibraryStorage(settings.library_root)
         asset_dir = storage.library_root / "assets" / asset.id
         vtt_candidates = list(asset_dir.glob("**/subtitles/*.vtt"))
-        if vtt_candidates:
-            vtt_file = vtt_candidates[0]
-            for cand in vtt_candidates:
-                if "subtitle-1" in cand.name or "en" in cand.name.lower():
-                    vtt_file = cand
-                    break
+        vtt_file = None
+        try:
+            from app.analysis.screenplay import pick_dialogue_vtt as _pick_vtt
+            vtt_file = _pick_vtt(vtt_candidates)
+        except Exception:
+            vtt_file = None
+        if vtt_file is not None:
             try:
                 from app.analysis.screenplay import distill_screenplay, parse_vtt_dialogue
                 dialogue_lines = parse_vtt_dialogue(vtt_file)
@@ -991,6 +992,9 @@ def get_chip_suggestions(asset_id: str) -> dict[str, Any]:
                 talent_dossier = tmdb_client.get_talent_dossier(
                     asset.tmdb_id,
                     dialogue_keywords=dialogue_keywords or None,
+                    dialogue_text=dialogue_text,
+                    is_documentary=any("documentar" in (g or "").lower()
+                                       for g in json.loads(asset.genres_json or "[]")),
                 )
             except Exception:
                 pass
@@ -1084,7 +1088,12 @@ def get_chip_suggestions(asset_id: str) -> dict[str, Any]:
 
             badges = json.loads(asset.quality_badges_json or "{}")
             audio_ch = badges.get("audio_channels") or 2
-            audio_layout = "5.1 Cinema Surround" if audio_ch >= 6 else ("7.1 Studio Surround" if audio_ch >= 8 else "Stereo")
+            if audio_ch >= 8:
+                audio_layout = "7.1 Studio Surround"
+            elif audio_ch >= 6:
+                audio_layout = "5.1 Cinema Surround"
+            else:
+                audio_layout = "Stereo"
             audio_info = {
                 "channels": audio_ch,
                 "audio_label": badges.get("audio_label", "Cinema Audio"),

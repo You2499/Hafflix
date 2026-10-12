@@ -147,13 +147,6 @@ export function FlagsManager() {
               <p className="font-sans text-[14px] font-semibold text-white">
                 {flags ? `${liveCount} of ${flags.length} on for everyone` : "Feature flags"}
               </p>
-              <p className="mt-0.5 flex items-center gap-1.5 font-sans text-xs text-[#A8A8A8]">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#33D17A] opacity-60" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#33D17A]" />
-                </span>
-                Realtime via Convex — toggles land mid-playback, no refresh.
-              </p>
             </div>
           </div>
           <Radio className="h-4 w-4 text-[#555555]" aria-hidden="true" />

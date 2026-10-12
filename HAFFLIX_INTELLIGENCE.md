@@ -84,7 +84,7 @@ The parsing engine executes three distinct operations:
 Subtitle files contain significant non-dialogue noise: timing cues, font styling tags, speaker labels, and bracketed auditory indicators (such as `[wind howling]` or `[ominous music]`). The parser strips all styling tags, identifies and removes non-verbal sound cues, deduplicates repetitive cues, and extracts clean, human-spoken character utterances.
 
 #### 2. Full-Movie Lexical Frequency Analysis
-To identify what the film is fundamentally about without relying on third-party tags, the engine analyzes the vocabulary spoken across the entire screenplay. After filtering out a strict dictionary of common function words, conversational fillers, and auxiliary verbs, it tabulates the absolute frequency of substantive nouns and descriptive adjectives. The top eight lexical keywords serve as the thematic signature of the dialogue.
+To identify what the film is fundamentally about without relying on third-party tags, the engine analyzes the vocabulary spoken across the entire screenplay. After filtering out an extended dictionary of common function words, conversational fillers, and high-frequency spoken verbs (`like`, `just`, `know`, `come`, `see`, …), it tabulates document frequency — a token must appear in at least two distinct dialogue lines, killing one-off subtitle fragments. The top eight lexical keywords serve as the thematic signature of the dialogue.
 
 #### 3. Classical Three-Act Narrative Sampling
 In screenwriting theory, dramatic narratives follow a three-act structure:
@@ -131,7 +131,7 @@ To ground physical media extraction in verifiable human credibility, the engine 
 
 * **Director Career Milestones**: Cross-references directors against their previous landmark works (for example, identifying Sam Hargrave as the director of *Extraction* or Paul Greengrass as the director of *Captain Phillips*).
 * **Marquee Star Popularity**: Evaluates the global popularity scores of the cast to distinguish household names from supporting ensemble members.
-* **Dialogue-Prominent Subject Detection**: For documentary and non-fiction titles, the engine correlates cast and interview subjects with names spoken repeatedly in the screenplay dialogue, identifying prominent real-world figures even if they lack traditional actor billing.
+* **Dialogue-Prominent Subject Detection**: For documentary and non-fiction titles, the engine correlates cast and interview subjects with names spoken repeatedly in the screenplay dialogue (surname/full-name mentions $\ge 3$ in the distilled screenplay text), identifying prominent real-world figures even if they lack traditional actor billing. Single keyword-list hits never outrank landmark subjects with genuine `known_for` credits.
 
 ---
 
@@ -165,7 +165,7 @@ Multimodal Vector Fusion Architecture:
 
 ### Mathematical Formulation
 
-Let the composite document string $D$ contain the title, synopsis, genres, cast, and up to 1,400 characters of chronological screenplay dialogue. The text vector $V_{\text{text}} \in \mathbb{R}^{256}$ is produced by encoding $D$ with a standardized task prompt and normalizing to unit length:
+Let the composite document string $D$ contain the title, synopsis, genres, cast, measured audio soundstage (e.g. 5.1 Cinema Surround), visual canvas (e.g. 2.40:1 Anamorphic Scope), and up to 1,400 characters of chronological screenplay dialogue. The text vector $V_{\text{text}} \in \mathbb{R}^{256}$ is produced by encoding $D$ with the `Document` task prompt and normalizing to unit length:
 
 $$V_{\text{text}} = \frac{\text{Encode}(D)}{\|\text{Encode}(D)\|_2}$$
 
@@ -240,15 +240,17 @@ If external API access is unavailable, Hafflix Intelligence falls back to a dete
 2. It pairs the top dialogue keywords into thematic conflict statements.
 3. It combines the measured aspect ratio and audio layout (e.g. `Pristine 2.40:1 Scope · 5.1 Cinema Surround`).
 
+Gemini calls route through a single best model (Vertex AI, same-model retries with backoff on transient errors), with per-model error isolation so one malformed response never aborts the remaining attempts.
+
 #### The Admin Alternative Suggestions Matrix
 In the Hafflix Admin Library Manager, platform curators are not locked into a single output. When editing chips for any title, the interface calls the intelligence endpoint and receives four distinct categories of alternatives:
 
 ```
 Admin Suggestion Categories for Chip B:
 ├── Recommended Hook  ──> Multimodal fusion of dialogue and atmosphere
-├── Dialogue Quote    ──> Exact or near-exact line spoken by a lead character
-├── Dramatic Stakes   ──> Core moral conflict or survival dilemma
-└── Cinematic Mood    ──> Physical sensory craft (soundscape and visual canvas)
+├── Dramatic Stakes   ──> What is on the line if the hero fails
+├── Character Dilemma ──> The hero's impossible choice, phrased as tension
+└── Hostile World     ──> The setting as adversary
 ```
 
 Curators can preview the live billboard rendered with exact `rounded-[8px]` geometry and commit changes with one-click synchronization to Convex.
@@ -516,9 +518,9 @@ $$\text{Dot} = V_{\text{taste}} \cdot V_a$$
 
 $$\text{Affinity} = \max\left(0, \min\left(1, \frac{\text{Dot} - 0.50}{0.45}\right)\right)$$
 
-$$S_{\text{affinity}}(a) = \text{round}(\text{Affinity} \cdot 35)$$
+$$S_{\text{affinity}}(a) = \text{round}(\text{Affinity} \cdot 50)$$
 
-This contributes up to **$+35$ points**, seamlessly floating titles that match the viewer's demonstrated narrative and visual tastes to the top of the slate.
+This contributes up to **$+50$ points**, so demonstrated narrative and visual taste outvotes the heuristic signals (freshness, artwork, circadian) instead of whispering beneath them.
 
 ---
 
@@ -557,9 +559,9 @@ To demonstrate how Hafflix Intelligence operates in production, we examine the f
   * **Chip A**: `Featuring Nirmal Purja ('14 Peaks')` *(Compass icon)*
   * **Chip B**: `Where ambition meets the silence of the death zone.` *(Mountain icon)*
   * **Admin Alternatives**:
-    * *Dialogue Quote*: `"Are they going to the top, or just chasing a ghost?"`
+    * *Character Dilemma*: `"Are they going to the top, or just chasing a ghost?"`
     * *Dramatic Stakes*: `"When the pursuit of glory turns into a race for survival."`
-    * *Cinematic Mood*: `"Violent winds and the crushing weight of the summit."`
+    * *Hostile World*: `"Violent winds and the crushing weight of the summit."`
 
 *Analysis*: A generic catalog would label this title as *“A documentary about mountaineers climbing K2 in winter.”* Hafflix Intelligence identified Nirmal Purja as a prominent documentary subject from the screenplay, detected the harsh acoustic winds in the surround sound, and synthesized a dramatic hook centered on the psychological border between ambition and mortal danger.
 
@@ -576,9 +578,9 @@ To demonstrate how Hafflix Intelligence operates in production, we examine the f
   * **Chip A**: `From Extraction director Sam Hargrave` *(Clapperboard icon)*
   * **Chip B**: `A childhood reunion turns into a high-octane global chase.` *(Car icon)*
   * **Admin Alternatives**:
-    * *Dialogue Quote*: `"Was that something breaking? We need to go now."`
+    * *Character Dilemma*: `"Was that something breaking? We need to go now."`
     * *Dramatic Stakes*: `"Old friends forced to dismantle a deadly shadow plot."`
-    * *Cinematic Mood*: `"High-octane kinetic chaos in anamorphic scope."`
+    * *Hostile World*: `"High-octane kinetic chaos in anamorphic scope."`
 
 *Analysis*: Rather than echoing the marketing tagline, the engine recognized Sam Hargrave's directorial pedigree, identified the 2.40:1 scope framing, and extracted a punchy vehicle chase hook directly reflecting the kinetic physical staging.
 
@@ -595,9 +597,9 @@ To demonstrate how Hafflix Intelligence operates in production, we examine the f
   * **Chip A**: `Starring Tom Holland & Zendaya` *(User icon)*
   * **Chip B**: `A hero forgotten by all, facing an invisible enemy.` *(Zap icon)*
   * **Admin Alternatives**:
-    * *Dialogue Quote*: `"You don't remember me, but I have to tell you the truth."`
+    * *Character Dilemma*: `"You don't remember me, but I have to tell you the truth."`
     * *Dramatic Stakes*: `"Sacrificing his past to protect a world that forgot him."`
-    * *Cinematic Mood*: `"Kinetic, high-speed action in razor-sharp anamorphic scope."`
+    * *Hostile World*: `"Kinetic, high-speed action in razor-sharp anamorphic scope."`
 
 *Analysis*: The engine correctly prioritized the star power of Tom Holland and Zendaya for Chip A, while Chip B isolated the central psychological tragedy of Peter's spoken screenplay dialogue: his complete erasure from the memories of the people he loves.
 
@@ -614,9 +616,9 @@ To demonstrate how Hafflix Intelligence operates in production, we examine the f
   * **Chip A**: `Directed by Paul Greengrass` *(Clapperboard icon)*
   * **Chip B**: `A kingdom in decay, a peasant army in revolt.` *(Flame icon)*
   * **Admin Alternatives**:
-    * *Dialogue Quote*: `"He asks why you assemble. We come to petition him."`
+    * *Character Dilemma*: `"He asks why you assemble. We come to petition him."`
     * *Dramatic Stakes*: `"Defying the crown against the shadow of the plague."`
-    * *Cinematic Mood*: `"Raw medieval grit meets the chaos of revolution."`
+    * *Hostile World*: `"Raw medieval grit meets the chaos of revolution."`
 
 *Analysis*: The system elevated Paul Greengrass's auteur direction for Chip A, while mining Wat Tyler's historic spoken defiance before the English crown for Chip B, replacing generic medieval tropes with authentic historical revolt.
 
