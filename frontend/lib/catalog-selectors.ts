@@ -331,20 +331,67 @@ export const SPOTLIGHT_FRESH_DAYS = 30;
  * a smooth age decay, urgency, time-of-day fit, artwork, metadata, quality,
  * demand, and tab/viewing context. Returns an ordered candidate slate.
  */
-export function pickSpotlightSlate(
+export interface SpotlightScorePart {
+  key: string;
+  label: string;
+  points: number;
+}
+
+export interface SpotlightCandidateScore {
+  asset: LibraryAsset;
+  total: number;
+  parts: SpotlightScorePart[];
+  finished: boolean;
+}
+
+/** Raw taste affinity in [0,1] between two equal-length unit vectors. */
+export function tasteAffinity01(vectorA?: number[] | null, vectorB?: number[] | null): number {
+  return embeddingAffinity(vectorA, vectorB);
+}
+
+/** Normalized mean of completed-title vectors. Undefined when empty. */
+export function viewerTasteCentroid(vectors: number[][]): number[] | undefined {
+  const usable = vectors.filter((v) => Array.isArray(v) && v.length > 0);
+  if (usable.length === 0) return undefined;
+  const dim = usable[0].length;
+  if (!usable.every((v) => v.length === dim)) return undefined;
+  const centroid = new Array<number>(dim).fill(0);
+  for (const vec of usable) {
+    for (let i = 0; i < dim; i++) centroid[i] += vec[i];
+  }
+  let normSq = 0;
+  for (let i = 0; i < dim; i++) {
+    centroid[i] /= usable.length;
+    normSq += centroid[i] * centroid[i];
+  }
+  const norm = Math.sqrt(normSq);
+  if (norm > 0) {
+    for (let i = 0; i < dim; i++) centroid[i] /= norm;
+  }
+  return centroid;
+}
+
+interface SpotlightScoreShared {
+  continueIds: Set<string>;
+  watchSet: Set<string>;
+  completedSet: Set<string>;
+  urgentSet: Set<string>;
+  nowHour: number;
+  nowDay: number;
+  rankOf: Map<string, number>;
+  rankDenom: number;
+  rankedLen: number;
+  now: number;
+  lastPickAt: Map<string, number>;
+  currentYear: number;
+  ctx: SpotlightContext;
+}
+
+function prepareSpotlightScoring(
   library: LibraryAsset[],
   continueIds: Set<string>,
-  query: string,
-  filter: CatalogFilter,
-  ctx: SpotlightContext = {},
-): LibraryAsset[] {
-  if (query.trim() || filter !== "all" || library.length === 0) return [];
-  const manual = library.find((a) => a.isSpotlight);
-  if (manual) return [manual];
-
-  const eligible = library.filter((a) => (a.genres ?? []).some((g) => g.trim()));
-  if (eligible.length === 0) return [];
-
+  ctx: SpotlightContext,
+): { eligible: LibraryAsset[]; shared: SpotlightScoreShared } {
   const libraryIds = new Set(library.map((a) => a.id));
   const watchSet = new Set((ctx.watchlistIds ?? []).filter((id) => libraryIds.has(id)));
   const completedSet = new Set(ctx.completedIds ?? []);
@@ -352,6 +399,7 @@ export function pickSpotlightSlate(
   const nowHour = ctx.nowHour ?? new Date().getHours();
   const nowDay = ctx.nowDay ?? new Date().getDay();
 
+  const eligible = library.filter((a) => (a.genres ?? []).some((g) => g.trim()));
   const ranked = eligible
     .filter((a) => typeof ctx.publishedAt?.[a.id] === "number")
     .sort((x, y) => (ctx.publishedAt?.[y.id] ?? 0) - (ctx.publishedAt?.[x.id] ?? 0));
@@ -364,6 +412,237 @@ export function pickSpotlightSlate(
     if (prev == null || p.pickedAt > prev) lastPickAt.set(p.assetId, p.pickedAt);
   }
   const currentYear = new Date().getFullYear();
+  return {
+    eligible,
+    shared: {
+      continueIds, watchSet, completedSet, urgentSet, nowHour, nowDay,
+      rankOf, rankDenom, rankedLen: ranked.length, now, lastPickAt, currentYear, ctx,
+    },
+  };
+}
+
+/**
+ * Score one hero candidate, recording every signal's contribution.
+ * This is the exact math behind pickSpotlightSlate — the slate ranker sums
+ * these same parts. Exported so the Intelligence tab can show why a title
+ * wins instead of asking admins to trust a black box.
+ */
+function scoreOne(
+  a: LibraryAsset,
+  s: SpotlightScoreShared,
+): { total: number; parts: SpotlightScorePart[]; finished: boolean } {
+  const parts: SpotlightScorePart[] = [];
+  const add = (key: string, label: string, points: number) => {
+    if (points !== 0) parts.push({ key, label, points });
+  };
+  let total = 0;
+  const finished = s.completedSet.has(a.id);
+  if (finished) {
+    total -= 25;
+    add("watch", "Finished (sit out)", -25);
+  } else if (!s.continueIds.has(a.id)) {
+    total += 50;
+    add("watch", "Fresh discovery", 50);
+  }
+
+  if (!finished && typeof s.ctx.publishedAt?.[a.id] === "number") {
+    const rankFactor = s.rankedLen > 1 ? 1 - (s.rankOf.get(a.id) ?? s.rankDenom) / s.rankDenom : 1;
+    const ageDays = Math.max(0, (s.now - (s.ctx.publishedAt?.[a.id] as number)) / 86400000);
+    const decay = Math.max(0, 1 - ageDays / SPOTLIGHT_FRESH_DAYS);
+    const pts = Math.round(25 * rankFactor * decay);
+    total += pts;
+    add("freshness", "Rank-scaled freshness", pts);
+  }
+
+  if (!finished && s.urgentSet.has(a.id)) {
+    total += 30;
+    add("urgency", "Nearly finished", 30);
+  }
+
+  if (a.backdropUrl) {
+    total += 20;
+    add("artwork", "Backdrop ready", 20);
+  }
+  if (a.titleTreatmentUrl) {
+    total += 20;
+    add("artwork", "Title treatment ready", 20);
+  }
+  if (a.posterUrl) {
+    total += 8;
+    add("artwork", "Poster ready", 8);
+  }
+
+  const syn = (a.synopsis ?? "").trim();
+  if (syn.length > 40) {
+    total += 10;
+    add("metadata", "Rich synopsis", 10);
+  } else if (syn.length > 0) {
+    total += 4;
+    add("metadata", "Short synopsis", 4);
+  }
+
+  if (typeof a.voteAverage === "number" && Number.isFinite(a.voteAverage)) {
+    const pts = Math.max(0, Math.min(16, (a.voteAverage - 6) * 4));
+    total += pts;
+    add("rating", "TMDB rating", pts);
+  }
+  if (typeof a.releaseYear === "number" && Number.isFinite(a.releaseYear)) {
+    const age = s.currentYear - a.releaseYear;
+    const pts = age <= 0 ? 12 : age <= 2 ? 10 : age <= 5 ? 6 : age <= 10 ? 3 : 0;
+    total += pts;
+    add("recency", "Release window", pts);
+  }
+
+  const res = a.quality?.resolution ?? "";
+  if (res.includes("2160") || res.includes("4K")) {
+    total += 8;
+    add("quality", "4K master", 8);
+  }
+  if (a.quality?.dolbyVision || a.quality?.hdr) {
+    total += 6;
+    add("quality", "HDR/DV master", 6);
+  }
+  if ((a.quality?.audioChannels ?? 0) >= 6 || (a.quality?.audioLabel ?? "").includes("5.1")) {
+    total += 3;
+    add("quality", "Surround master", 3);
+  }
+
+  if (typeof a.runtimeMin === "number" && a.runtimeMin > 0) {
+    const late = s.nowHour >= 22 || s.nowHour < 5;
+    if (late) {
+      if (a.runtimeMin > 150) {
+        total -= 15;
+        add("circadian", "Late-night epic penalty", -15);
+      } else if (a.runtimeMin <= 105) {
+        total += 10;
+        add("circadian", "Late-night compact bonus", 10);
+      }
+    } else if (s.nowHour >= 18 && s.nowHour < 22 && a.runtimeMin > 150) {
+      total += 5;
+      add("circadian", "Prime-time epic bonus", 5);
+    }
+  }
+
+  const genreNames = (a.genres ?? []).map((g) => g.toLowerCase().trim());
+  if (s.nowDay === 5 || s.nowDay === 6) {
+    if (genreNames.some((g) => g === "action" || g === "adventure" || g === "science fiction" || g === "thriller")) {
+      total += 14;
+      add("weekday", "Weekend mood fit", 14);
+    }
+  } else if (s.nowDay === 0) {
+    if (genreNames.some((g) => g === "comedy" || g === "animation" || g === "family" || g === "drama")) {
+      total += 14;
+      add("weekday", "Sunday mood fit", 14);
+    }
+  } else {
+    if (genreNames.some((g) => g === "mystery" || g === "crime" || g === "documentary")) {
+      total += 10;
+      add("weekday", "Weekday mood fit", 10);
+    }
+  }
+
+  if (s.watchSet.has(a.id)) {
+    total += 12;
+    add("demand", "On watchlist", 12);
+  }
+
+  if (s.ctx.viewerTasteVector && a.embedding && a.embedding.length === s.ctx.viewerTasteVector.length) {
+    let dot = 0;
+    for (let i = 0; i < s.ctx.viewerTasteVector.length; i++) {
+      dot += s.ctx.viewerTasteVector[i] * a.embedding[i];
+    }
+    const affinity = Math.max(0, Math.min(1, (dot - 0.5) / 0.45));
+    // Taste carries the hero: 256d vectors cluster tightly (dots 0.71–0.74
+    // across the catalog), so the max +50 lets real affinity outvote the
+    // ~200pts of heuristic signals instead of whispering at +35.
+    const pts = Math.round(affinity * 50);
+    total += pts;
+    add("affinity", `Taste affinity (dot ${dot.toFixed(2)})`, pts);
+  }
+
+  const last = s.lastPickAt.get(a.id);
+  if (last != null) {
+    const days = (s.now - last) / 86400000;
+    if (days < 1) {
+      // Stable today
+    } else if (days < 2) {
+      total -= 40;
+      add("rotation", "Spotlighted yesterday", -40);
+    } else if (days < 5) {
+      total -= 15;
+      add("rotation", "Spotlighted this week", -15);
+    }
+  }
+
+  // Demote title the viewer just watched / exited from player
+  if (s.ctx.recentlyWatchedId && a.id === s.ctx.recentlyWatchedId) {
+    total -= 80;
+    add("rotation", "Just watched", -80);
+  }
+
+  // Demote excluded hero to force advancement to the next candidate on rotation events
+  if (s.ctx.excludedHeroId && a.id === s.ctx.excludedHeroId) {
+    total -= 60;
+    add("rotation", "Excluded hero", -60);
+  }
+
+  // Tab-specific curation
+  if (s.ctx.tab === "movies") {
+    const isShow = genreNames.some((g) => g.includes("series") || g.includes("show") || g.includes("tv"));
+    if (isShow) {
+      total -= 25;
+      add("tab", "Series on Movies tab", -25);
+    } else if (typeof a.runtimeMin === "number" && a.runtimeMin >= 40) {
+      total += 15;
+      add("tab", "Feature-length film", 15);
+    }
+  } else if (s.ctx.tab === "shows") {
+    const isShow = genreNames.some((g) => g.includes("series") || g.includes("documentary") || g.includes("animation") || g.includes("show") || g.includes("tv"));
+    if (isShow) {
+      total += 25;
+      add("tab", "Show fit", 25);
+    } else {
+      total -= 25;
+      add("tab", "Non-show demotion", -25);
+    }
+  }
+
+  return { total, parts, finished };
+}
+
+/**
+ * Score one hero candidate with full signal attribution (see scoreOne).
+ * Exported for the Intelligence tab; pickSpotlightSlate uses the same path.
+ */
+export function scoreSpotlightCandidate(
+  a: LibraryAsset,
+  library: LibraryAsset[],
+  continueIds: Set<string>,
+  ctx: SpotlightContext = {},
+): SpotlightCandidateScore {
+  const { shared } = prepareSpotlightScoring(library, continueIds, ctx);
+  const one = scoreOne(a, shared);
+  return { asset: a, total: one.total, parts: one.parts, finished: one.finished };
+}
+/**
+ * Curated hero v3: manual admin spotlight wins outright; otherwise every
+ * genre-enriched title is scored on watch state, rank-scaled freshness with
+ * a smooth age decay, urgency, time-of-day fit, artwork, metadata, quality,
+ * demand, and tab/viewing context. Returns an ordered candidate slate.
+ */
+export function pickSpotlightSlate(
+  library: LibraryAsset[],
+  continueIds: Set<string>,
+  query: string,
+  filter: CatalogFilter,
+  ctx: SpotlightContext = {},
+): LibraryAsset[] {
+  if (query.trim() || filter !== "all" || library.length === 0) return [];
+  const manual = library.find((a) => a.isSpotlight);
+  if (manual) return [manual];
+
+  const { eligible, shared } = prepareSpotlightScoring(library, continueIds, ctx);
+  if (eligible.length === 0) return [];
 
   let coldBest: LibraryAsset | null = null;
   let coldBestTs = -Infinity;
@@ -372,127 +651,18 @@ export function pickSpotlightSlate(
   const scored: Array<{ asset: LibraryAsset; score: number }> = [];
 
   for (const a of eligible) {
-    let s = 0;
-    const finished = completedSet.has(a.id);
-    if (finished) s -= 25;
-    else if (!continueIds.has(a.id)) s += 50;
-
-    if (!finished && typeof ctx.publishedAt?.[a.id] === "number") {
-      const rankFactor = ranked.length > 1 ? 1 - (rankOf.get(a.id) ?? rankDenom) / rankDenom : 1;
-      const ageDays = Math.max(0, (now - ctx.publishedAt[a.id]) / 86400000);
-      const decay = Math.max(0, 1 - ageDays / SPOTLIGHT_FRESH_DAYS);
-      s += Math.round(25 * rankFactor * decay);
-    }
-
-    if (!finished && urgentSet.has(a.id)) s += 30;
-
-    if (a.backdropUrl) s += 20;
-    if (a.titleTreatmentUrl) s += 20;
-    if (a.posterUrl) s += 8;
-
-    const syn = (a.synopsis ?? "").trim();
-    if (syn.length > 40) s += 10;
-    else if (syn.length > 0) s += 4;
-
-    if (typeof a.voteAverage === "number" && Number.isFinite(a.voteAverage)) {
-      s += Math.max(0, Math.min(16, (a.voteAverage - 6) * 4));
-    }
-    if (typeof a.releaseYear === "number" && Number.isFinite(a.releaseYear)) {
-      const age = currentYear - a.releaseYear;
-      if (age <= 0) s += 12;
-      else if (age <= 2) s += 10;
-      else if (age <= 5) s += 6;
-      else if (age <= 10) s += 3;
-    }
-
-    const res = a.quality?.resolution ?? "";
-    if (res.includes("2160") || res.includes("4K")) s += 8;
-    if (a.quality?.dolbyVision || a.quality?.hdr) s += 6;
-    if ((a.quality?.audioChannels ?? 0) >= 6 || (a.quality?.audioLabel ?? "").includes("5.1")) s += 3;
-
-    if (typeof a.runtimeMin === "number" && a.runtimeMin > 0) {
-      const late = nowHour >= 22 || nowHour < 5;
-      if (late) {
-        if (a.runtimeMin > 150) s -= 15;
-        else if (a.runtimeMin <= 105) s += 10;
-      } else if (nowHour >= 18 && nowHour < 22 && a.runtimeMin > 150) {
-        s += 5;
-      }
-    }
-
-    const genreNames = (a.genres ?? []).map((g) => g.toLowerCase().trim());
-    if (nowDay === 5 || nowDay === 6) {
-      if (genreNames.some((g) => g === "action" || g === "adventure" || g === "science fiction" || g === "thriller")) {
-        s += 14;
-      }
-    } else if (nowDay === 0) {
-      if (genreNames.some((g) => g === "comedy" || g === "animation" || g === "family" || g === "drama")) {
-        s += 14;
-      }
-    } else {
-      if (genreNames.some((g) => g === "mystery" || g === "crime" || g === "documentary")) {
-        s += 10;
-      }
-    }
-
-    if (watchSet.has(a.id)) s += 12;
-
-    if (ctx.viewerTasteVector && a.embedding && a.embedding.length === ctx.viewerTasteVector.length) {
-      let dot = 0;
-      for (let i = 0; i < ctx.viewerTasteVector.length; i++) {
-        dot += ctx.viewerTasteVector[i] * a.embedding[i];
-      }
-      const affinity = Math.max(0, Math.min(1, (dot - 0.5) / 0.45));
-      // Taste carries the hero: 256d vectors cluster tightly (dots 0.71–0.74
-      // across the catalog), so the max +50 lets real affinity outvote the
-      // ~200pts of heuristic signals instead of whispering at +35.
-      s += Math.round(affinity * 50);
-    }
-
-    const last = lastPickAt.get(a.id);
-    if (last != null) {
-      const days = (now - last) / 86400000;
-      if (days < 1) {
-        // Stable today
-      } else if (days < 2) s -= 40;
-      else if (days < 5) s -= 15;
-    }
-
-    // Demote title the viewer just watched / exited from player
-    if (ctx.recentlyWatchedId && a.id === ctx.recentlyWatchedId) {
-      s -= 80;
-    }
-
-    // Demote excluded hero to force advancement to the next candidate on rotation events
-    if (ctx.excludedHeroId && a.id === ctx.excludedHeroId) {
-      s -= 60;
-    }
-
-    // Tab-specific curation
-    if (ctx.tab === "movies") {
-      const isShow = genreNames.some((g) => g.includes("series") || g.includes("show") || g.includes("tv"));
-      if (isShow) {
-        s -= 25;
-      } else if (typeof a.runtimeMin === "number" && a.runtimeMin >= 40) {
-        s += 15;
-      }
-    } else if (ctx.tab === "shows") {
-      const isShow = genreNames.some((g) => g.includes("series") || g.includes("documentary") || g.includes("animation") || g.includes("show") || g.includes("tv"));
-      if (isShow) s += 25;
-      else s -= 25;
-    }
-
-    scored.push({ asset: a, score: s });
+    const one = scoreOne(a, shared);
+    scored.push({ asset: a, score: one.total });
 
     const ts = typeof ctx.publishedAt?.[a.id] === "number" ? (ctx.publishedAt?.[a.id] as number) : -Infinity;
     let coldTs = -Infinity;
     if (ts > -Infinity) {
-      const ageDays = Math.max(0, (now - ts) / 86400000);
+      const ageDays = Math.max(0, (shared.now - ts) / 86400000);
       if (ageDays < SPOTLIGHT_FRESH_DAYS) coldTs = ts;
     }
-    if (coldTs > -Infinity && (coldTs > coldBestTs || (coldTs === coldBestTs && s > coldBestScore))) {
+    if (coldTs > -Infinity && (coldTs > coldBestTs || (coldTs === coldBestTs && one.total > coldBestScore))) {
       coldBestTs = coldTs;
-      coldBestScore = s;
+      coldBestScore = one.total;
       coldBest = a;
     }
   }
@@ -503,9 +673,9 @@ export function pickSpotlightSlate(
     coldBest &&
     coldBestTs > -Infinity &&
     !ctx.viewerTasteVector &&
-    completedSet.size === 0 &&
+    shared.completedSet.size === 0 &&
     continueIds.size === 0 &&
-    watchSet.size === 0 &&
+    shared.watchSet.size === 0 &&
     (ctx.recentPicks ?? []).length === 0
   ) {
     const withoutCold = scored.filter((x) => x.asset.id !== coldBest!.id);

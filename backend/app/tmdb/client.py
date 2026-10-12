@@ -13,6 +13,9 @@ TMDB_API_BASE = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
 RATE_MIN_INTERVAL_SECONDS = 0.3
 
+# Shared genre id -> name map (fetched once per process from /genre/movie/list).
+_GENRE_MAP: dict[int, str] = {}
+
 
 class TmdbError(RuntimeError):
     pass
@@ -207,6 +210,100 @@ class TmdbClient:
             return payload
         except Exception:
             return {}
+
+    def genre_map(self) -> dict[int, str]:
+        """TMDB movie genre id -> name (cached per process)."""
+        global _GENRE_MAP
+        if not _GENRE_MAP:
+            try:
+                payload = self._get("/genre/movie/list")
+            except Exception:
+                return {}
+            for item in payload.get("genres", []):
+                if isinstance(item, dict) and item.get("id") and item.get("name"):
+                    try:
+                        _GENRE_MAP[int(item["id"])] = str(item["name"])
+                    except (TypeError, ValueError):
+                        continue
+        return dict(_GENRE_MAP)
+
+    @staticmethod
+    def _mini_hit(item: dict[str, Any]) -> dict[str, Any]:
+        """Normalize a recommendations/discover payload item (both shapes)."""
+        if not isinstance(item, dict):
+            return {}
+        try:
+            tmdb_id = int(item.get("id", 0))
+        except (TypeError, ValueError):
+            return {}
+        if tmdb_id <= 0:
+            return {}
+        genre_ids: list[int] = []
+        for g in item.get("genre_ids", []) or []:
+            try:
+                genre_ids.append(int(g))
+            except (TypeError, ValueError):
+                continue
+        return {
+            "tmdb_id": tmdb_id,
+            "title": str(item.get("title") or ""),
+            "release_date": item.get("release_date") or None,
+            "overview": str(item.get("overview") or ""),
+            "poster_path": item.get("poster_path"),
+            "backdrop_path": item.get("backdrop_path"),
+            "vote_average": float(item.get("vote_average") or 0.0),
+            "vote_count": int(item.get("vote_count") or 0),
+            "genre_ids": genre_ids,
+        }
+
+    def recommendations(self, tmdb_id: int, limit: int = 6) -> list[dict[str, Any]]:
+        """Titles TMDB itself recommends for a catalog title ('viewers of X').
+
+        Falls back to the similar-titles endpoint when recommendations are empty.
+        """
+        items: list[dict[str, Any]] = []
+        for path in (f"/movie/{tmdb_id}/recommendations", f"/movie/{tmdb_id}/similar"):
+            try:
+                payload = self._get(path)
+            except Exception:
+                continue
+            for item in payload.get("results", [])[:limit]:
+                hit = self._mini_hit(item)
+                if hit:
+                    items.append(hit)
+            if items:
+                break
+        return items[:limit]
+
+    def discover_by_genres(
+        self,
+        genre_ids: list[int],
+        limit: int = 6,
+        min_votes: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Popular, proven titles in the given TMDB genres (broad OR semantics
+        are achieved by calling once per genre id)."""
+        if not genre_ids:
+            return []
+        try:
+            payload = self._get(
+                "/discover/movie",
+                {
+                    "with_genres": ",".join(str(g) for g in genre_ids),
+                    "sort_by": "popularity.desc",
+                    "vote_count.gte": str(min_votes),
+                    "include_adult": "false",
+                    "page": "1",
+                },
+            )
+        except Exception:
+            return []
+        items: list[dict[str, Any]] = []
+        for item in payload.get("results", [])[:limit]:
+            hit = self._mini_hit(item)
+            if hit:
+                items.append(hit)
+        return items
 
     def get_talent_dossier(
         self,

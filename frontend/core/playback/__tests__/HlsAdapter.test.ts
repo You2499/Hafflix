@@ -240,33 +240,30 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
   });
 
   describe("evaluateBbaTransition", () => {
-    it("upgrades when forward buffer is saturated (>= 18s) and not draining", () => {
+    it("upgrades when forward buffer is saturated (>= 18s) — no other input", () => {
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 22,
         segmentDuration: 6.0,
-        lastDownloadRatio: 0.8,
         currentLevel: 0,
         maxLevel: 2,
       });
       expect(result).toEqual({ action: "upgrade", targetLevel: 1 });
     });
 
-    it("upgrades when forward buffer is healthy (>= 12s) and downloading fast", () => {
+    it("holds below saturation even on a healthy buffer (dead zone, no flap)", () => {
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 14,
         segmentDuration: 6.0,
-        lastDownloadRatio: 0.5, // 2x faster than real-time playback
         currentLevel: 1,
         maxLevel: 2,
       });
-      expect(result).toEqual({ action: "upgrade", targetLevel: 2 });
+      expect(result).toEqual({ action: "hold", targetLevel: 1 });
     });
 
-    it("holds current level when buffer is healthy but downloading near real-time rate", () => {
+    it("holds current level in the dead zone", () => {
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 13,
         segmentDuration: 6.0,
-        lastDownloadRatio: 0.9,
         currentLevel: 1,
         maxLevel: 2,
       });
@@ -277,7 +274,6 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 5.0,
         segmentDuration: 6.0,
-        lastDownloadRatio: 1.1,
         currentLevel: 2,
         maxLevel: 2,
       });
@@ -288,7 +284,6 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 2.2,
         segmentDuration: 6.0,
-        lastDownloadRatio: 1.5,
         currentLevel: 2,
         maxLevel: 2,
       });

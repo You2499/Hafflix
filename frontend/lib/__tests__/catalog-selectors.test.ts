@@ -6,9 +6,13 @@ import {
   groupTitlesByGenre,
   pickProcessingSpotlight,
   pickSpotlight,
+  pickSpotlightSlate,
   remainingLabel,
+  scoreSpotlightCandidate,
   sortTitles,
+  tasteAffinity01,
   viewerDuration,
+  viewerTasteCentroid,
   watchRemaining,
 } from "../../lib/catalog-selectors";
 import type { LibraryAsset } from "../../types/v3";
@@ -387,6 +391,40 @@ describe("catalog-selectors", () => {
       nowHour: 23,
     });
     expect(["Dark Suspense", "High Octane"]).toContain(nightRows[0].genre);
+  });
+
+  it("scores hero candidates with parts that sum to the slate total", () => {
+    const lib = [
+      asset({ id: "m0", genres: ["Action"], voteAverage: 8.4 }),
+      asset({ id: "m1", genres: ["Drama"], voteAverage: 6.0 }),
+    ];
+    const ctx = { publishedAt: { m0: Date.now() - 86400000, m1: Date.now() - 86400000 } };
+    const slate = pickSpotlightSlate(lib, new Set(), "", "all", ctx);
+    expect(slate.map((a) => a.id)).toEqual(["m0", "m1"]);
+    for (const a of lib) {
+      const scored = scoreSpotlightCandidate(a, lib, new Set(), ctx);
+      const partSum = scored.parts.reduce((sum, p) => sum + p.points, 0);
+      expect(scored.total).toBe(partSum);
+      expect(scored.finished).toBe(false);
+    }
+    const scored0 = scoreSpotlightCandidate(lib[0], lib, new Set(), ctx);
+    expect(scored0.parts.some((p) => p.key === "affinity")).toBe(false);
+    // Taste affinity path: matched-length vectors add an affinity part.
+    const tasteCtx = { ...ctx, viewerTasteVector: [1, 0, 0, 0] };
+    const withVec = asset({ id: "t", genres: ["Action"], embedding: [1, 0, 0, 0] });
+    const scoredT = scoreSpotlightCandidate(withVec, [withVec], new Set(), tasteCtx);
+    expect(scoredT.parts.some((p) => p.key === "affinity" && p.points === 50)).toBe(true);
+  });
+
+  it("builds viewer taste centroids and clamps affinity", () => {
+    expect(viewerTasteCentroid([])).toBeUndefined();
+    const centroid = viewerTasteCentroid([[1, 0], [0, 1]]);
+    expect(centroid).toBeDefined();
+    const norm = Math.sqrt(centroid!.reduce((s, x) => s + x * x, 0));
+    expect(norm).toBeCloseTo(1, 5);
+    expect(tasteAffinity01([1, 0], [1, 0])).toBe(1);
+    expect(tasteAffinity01([1, 0], [-1, 0])).toBe(0);
+    expect(tasteAffinity01([1], [1, 0])).toBe(0);
   });
 });
 

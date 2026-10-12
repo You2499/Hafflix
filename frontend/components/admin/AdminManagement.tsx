@@ -10,12 +10,13 @@ import { MetadataManager } from "./MetadataManager";
 import { CreditRollSection } from "./CreditRollSection";
 import { DatabaseManager } from "./DatabaseManager";
 import { UsersManager } from "./UsersManager";
+import { IntelligenceManager } from "./IntelligenceManager";
 import { FlagsManager } from "./FlagsManager";
 import { useAdminOperations } from "@/hooks/useAdminOperations";
 
 export type AdminTab = "ingest" | "processing" | "queue" | "library" | "metadata" | "database" | "system";
 
-type VisibleTab = "ingest" | "processing" | "library" | "database" | "users" | "flags";
+type VisibleTab = "ingest" | "processing" | "library" | "database" | "users" | "intelligence" | "flags";
 
 const TAB_HEADERS: Record<VisibleTab, { title: string; desc: string }> = {
   ingest: { title: "Ingest", desc: "Drop a master file or point at data/input/." },
@@ -23,6 +24,7 @@ const TAB_HEADERS: Record<VisibleTab, { title: string; desc: string }> = {
   library: { title: "Library", desc: "Playable titles and artwork. Delete removes files." },
   database: { title: "Database", desc: "Records, storage, and maintenance." },
   users: { title: "Users", desc: "Accounts, activity, watch state, and support actions. Select a user to inspect." },
+  intelligence: { title: "Intelligence", desc: "Hafflix Intelligence observatory — vectors, taste, hero math, and gaps. Read-only." },
   flags: { title: "Flags", desc: "Feature flags, live. Toggle capabilities per profile or for everyone — watching screens update with no refresh." },
 };
 
@@ -31,6 +33,7 @@ function normalizeTab(raw: string | null): VisibleTab {
   if (raw === "library" || raw === "metadata") return "library";
   if (raw === "database") return "database";
   if (raw === "users") return "users";
+  if (raw === "intelligence") return "intelligence";
   if (raw === "flags") return "flags";
   return "ingest";
 }
@@ -146,6 +149,10 @@ export function AdminManagement() {
 
       {activeTab === "users" && (
         <UsersManager />
+      )}
+
+      {activeTab === "intelligence" && (
+        <IntelligenceManager />
       )}
 
       {activeTab === "flags" && (

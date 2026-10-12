@@ -230,7 +230,6 @@ export function probeStartIndex(
 export interface BbaEvaluationParams {
   forwardBufferSeconds: number;
   segmentDuration?: number;
-  lastDownloadRatio: number;
   currentLevel: number;
   maxLevel: number;
 }
@@ -241,50 +240,47 @@ export interface BbaEvaluationResult {
 }
 
 /**
- * Pure Buffer-Based Adaptation (BBA) Decision:
- * Driven by forward buffer occupancy and recent segment download drain rate (loadSec / segmentDuration),
- * eliminating artificial whole-movie throughput multiplier traps.
+ * THE Battery — the single buffer-based adaptation decision for BOTH engines
+ * (hls.js on Chrome/Firefox, AVPlayer advisory caps on Safari).
+ *
+ * ONLY the forward buffer decides. No throughput estimates, no drain ratios,
+ * no jitter, no headroom multipliers, no bitrate comparisons:
+ * - Below 1 segment of cushion: step down one (stall prevention).
+ * - Critically thin (below half a segment / 3s): step down two (emergency).
+ * - At or above 2.5 segments of cushion: step up one (climb).
+ * - Everything between: hold (dead zone — no flapping).
+ * Upgrade pacing (dwell) lives with the callers; this function is timeless.
  */
 export function evaluateBbaTransition({
   forwardBufferSeconds,
   segmentDuration = 6.0,
-  lastDownloadRatio,
   currentLevel,
   maxLevel,
 }: BbaEvaluationParams): BbaEvaluationResult {
   const segDur = Math.max(2.0, segmentDuration);
 
-  // 1. Critical stall prevention:
+  // 1. Critical stall prevention — buffer nearly gone:
   if (forwardBufferSeconds < Math.min(3.0, segDur * 0.5) && currentLevel > 0) {
     return { action: "downgrade", targetLevel: Math.max(0, currentLevel - 2) };
   }
+  // 2. Stall prevention — less than one segment of cushion:
   if (forwardBufferSeconds < segDur * 1.0 && currentLevel > 0) {
     return { action: "downgrade", targetLevel: currentLevel - 1 };
   }
 
-  // 2. High buffer energy upgrades (pure BBA, zero throughput taxation):
-  if (currentLevel < maxLevel) {
-    // Saturated buffer: >= 2.5 segments and not draining (ratio < 1.10)
-    if (forwardBufferSeconds >= segDur * 2.5 && lastDownloadRatio < 1.10) {
-      return { action: "upgrade", targetLevel: currentLevel + 1 };
-    }
-    // Healthy buffer: >= 2.0 segments and downloading fast (ratio < 0.85)
-    if (forwardBufferSeconds >= segDur * 2.0 && lastDownloadRatio < 0.85) {
-      return { action: "upgrade", targetLevel: currentLevel + 1 };
-    }
+  // 3. Saturated buffer energy — climb one rung, unconditionally:
+  if (currentLevel < maxLevel && forwardBufferSeconds >= segDur * 2.5) {
+    return { action: "upgrade", targetLevel: currentLevel + 1 };
   }
 
   return { action: "hold", targetLevel: currentLevel };
 }
-// - Downgrades apply immediately (stall prevention first).
-// - Upgrades require a dwell interval since the last switch plus a healthy
-//   forward buffer, enforced via autoLevelCapping so hls.js auto cannot
-//   flap between adjacent rungs.
+// ---------------------------------------------------------------------------
+// Upgrade pacing: minimum dwell between upward steps so a fat buffer cannot
+// flap between adjacent rungs. Downgrades are immediate (stall prevention).
+// Time-based only — never throughput-based.
 // ---------------------------------------------------------------------------
 const UPGRADE_DWELL_MS = 8000;
-const UPGRADE_MIN_BUFFER_S = 8;
-const UPGRADE_HEADROOM = 1.4;
-const DOWNGRADE_BUFFER_S = 6;
 
 /**
  * Calculates throughput jitter (coefficient of variation: stdDev / mean).
@@ -368,8 +364,11 @@ function attachHlsJs(
     abrEwmaDefaultEstimateMax: 200_000_000,
     abrEwmaFastVoD: 4,
     abrEwmaSlowVoD: 8,
-    abrBandWidthFactor: 0.95,
-    abrBandWidthUpFactor: 0.98,
+    // Neutral 1.0 factors: the hls.js throughput estimator is a spectator.
+    // Every fragment decision below is overwritten by the Battery
+    // (evaluateBbaTransition); these must never veto it.
+    abrBandWidthFactor: 1.0,
+    abrBandWidthUpFactor: 1.0,
     maxStarvationDelay: 4,
     maxLoadingDelay: 4,
     // Disable prefetching during startup to eliminate in-flight fragment aborts
@@ -393,14 +392,14 @@ function attachHlsJs(
   let fragmentsBufferedCount = 0;
   let pendingManualLevel: number | null = null;
   let lastFragBufferedAt = 0;
+  // Decoder-health telemetry for Stats for Nerds (measurement only).
   let fpsDropNoted = false;
-  let fpsDropAt = 0;
   let lastDecodedFrames = 0;
   let lastDroppedFrames = 0;
   let lastFpsCheckAt = 0;
-  let sustainedDropPeriods = 0;
 
-  // Sliding window of throughput samples for jitter / variance estimation
+  // Sliding window of throughput samples for Stats-for-Nerds telemetry.
+  // Telemetry only — never a rung input. The Battery decides on buffer.
   const throughputSamples: number[] = [];
   const MAX_THROUGHPUT_SAMPLES = 8;
 
@@ -414,26 +413,6 @@ function attachHlsJs(
 
   const getThroughputJitter = (): number => {
     return calculateThroughputJitter(throughputSamples);
-  };
-
-  // Sliding window of segment download drain rate (BBA):
-  // ratio = downloadExecutionDurationSec / segmentPlayoutDurationSec
-  let lastDownloadRatio = 0.5;
-  const recentDownloadRatios: number[] = [];
-  const MAX_RATIO_SAMPLES = 6;
-
-  const recordDownloadRatio = (ratio: number) => {
-    if (!Number.isFinite(ratio) || ratio <= 0) return;
-    lastDownloadRatio = ratio;
-    recentDownloadRatios.push(ratio);
-    if (recentDownloadRatios.length > MAX_RATIO_SAMPLES) {
-      recentDownloadRatios.shift();
-    }
-  };
-
-  const getRecentAverageDownloadRatio = (): number => {
-    if (recentDownloadRatios.length === 0) return lastDownloadRatio;
-    return recentDownloadRatios.reduce((a, b) => a + b, 0) / recentDownloadRatios.length;
   };
 
   /**
@@ -464,28 +443,69 @@ function attachHlsJs(
     return 0;
   };
 
-  // Buffer-only: thin buffer steps down now, no throughput readings, no
-  // streaks. One step per dwell: firing on every FRAG_BUFFERED while thin
-  // would walk to the bottom in successive fragments and fight the
-  // upgrade-dwell cap logic below.
-  let lastForceDowngradeAt = 0;
-  const maybeForceDowngrade = () => {
+  // THE Battery enforcement (hls.js path): every fragment decision is ours.
+  // Downgrades apply immediately; upgrades respect the dwell; holds pin the
+  // current rung via nextLoadLevel so the hls.js throughput estimator can
+  // never silently wander the level between our decisions.
+  const enforceBbaTarget = () => {
     if (!hls.autoLevelEnabled) return;
     const levels = hls.levels ?? [];
     if (levels.length < 2) return;
     const current = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
-    if (current <= 0) return;
+    if (current < 0) return;
     const fwd = forwardBuffer();
     const segDur = getSegmentDuration();
-    // Emergency fast-step: if forward buffer is critically thin (<3s or <0.5 segDur),
-    // shorten dwell from 8s to 2s to prevent playback stall
-    const isEmergency = fwd < Math.min(3.0, segDur * 0.5);
-    const dwell = isEmergency ? 2000 : UPGRADE_DWELL_MS;
-    if (Date.now() - lastForceDowngradeAt < dwell) return;
-    // Buffer drop (< 1.0 segment cushion) or severe drain rate (< 1.5 segments and ratio > 1.25)
-    if (fwd < segDur * 1.0 || (fwd < segDur * 1.5 && lastDownloadRatio > 1.25)) {
-      lastForceDowngradeAt = Date.now();
-      hls.nextAutoLevel = current - 1;
+    const decision = evaluateBbaTransition({
+      forwardBufferSeconds: fwd,
+      segmentDuration: segDur,
+      currentLevel: current,
+      maxLevel: levels.length - 1,
+    });
+    if (decision.action === "downgrade") {
+      lastSwitchAt = Date.now();
+      try {
+        hls.nextLoadLevel = decision.targetLevel;
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (decision.action === "upgrade") {
+      // Saturated buffer shortens dwell (fast climb on fat cushion).
+      const minDwell = fwd >= segDur * 2.5 ? 2000 : UPGRADE_DWELL_MS;
+      if (Date.now() - lastSwitchAt < minDwell) {
+        try {
+          hls.nextLoadLevel = current;
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      lastSwitchAt = Date.now();
+      try {
+        hls.nextLoadLevel = decision.targetLevel;
+      } catch {
+        // ignore
+      }
+      // Flush already-buffered lower-rung segments ahead so the player
+      // fetches the crisp rung immediately instead of chewing stale buffer.
+      if (fwd >= segDur * 2.5) {
+        try {
+          hls.trigger(Hls.Events.BUFFER_FLUSHING, {
+            startOffset: video.currentTime + segDur * 1.5,
+            endOffset: Number.POSITIVE_INFINITY,
+            type: "video",
+          });
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    try {
+      hls.nextLoadLevel = current;
+    } catch {
+      // ignore
     }
   };
 
@@ -703,19 +723,19 @@ function attachHlsJs(
       return;
     }
     if (lastLevel >= 0 && target > lastLevel) {
-      const sinceSwitch = now - lastSwitchAt;
       const buf = forwardBuffer();
       const segDur = getSegmentDuration();
-      // Segment Duration Proportionality:
-      // Require at least 1.5 segments forward buffer to climb
-      const minBuffer = segDur * 1.5;
-      // Buffer-Based Adaptation: healthy buffer (>= 2.0 segments) permits climb without dwell lock
-      if (buf < minBuffer || (buf < segDur * 2.0 && sinceSwitch < UPGRADE_DWELL_MS)) {
-        // Not patient enough — hold the current rung via the cap ONLY.
-        hls.autoLevelCapping = lastLevel;
-        later(() => {
-          hls.autoLevelCapping = -1;
-        }, Math.max(1500, UPGRADE_DWELL_MS - sinceSwitch));
+      // Battery hold: below saturation (< 2.5 segments) an upward switch is
+      // held at the current rung via nextLoadLevel — never via
+      // autoLevelCapping (stale caps pin the session) and never via
+      // nextLevel/currentLevel (those engage manual mode). The next
+      // fragment decision re-evaluates from the live buffer anyway.
+      if (buf < segDur * 2.5) {
+        try {
+          hls.nextLoadLevel = lastLevel;
+        } catch {
+          // ignore
+        }
       }
     }
     lastSwitchAt = now;
@@ -726,16 +746,6 @@ function attachHlsJs(
     const level = hls.levels[data.level];
     lastSwitchAt = Date.now();
     lastLevel = data.level;
-    // A real switch proves decode is healthy — release any FPS cap now,
-    // not only on FRAG_BUFFERED (which starves when buffer is full).
-    if (fpsDropNoted) {
-      fpsDropNoted = false;
-      try {
-        hls.autoLevelCapping = -1;
-      } catch {
-        // keep playback over cap hygiene
-      }
-    }
     if (level) {
       emitLevelSwitched(video, {
         height: level.height,
@@ -747,14 +757,9 @@ function attachHlsJs(
     }
   });
 
-  // Decoder Health & FPS Monitoring:
-  // Instead of Hls.js's crude capLevelOnFPSDrop (which permanently clamps
-  // autoLevelCapping on a single transient frame drop with no self-healing),
-  // we monitor active playback decoding health and self-heal automatically
-  // when playback is smooth.
-  hls.on(Hls.Events.FPS_DROP, () => {
-    fpsDropAt = Date.now();
-  });
+  // Decoder-health telemetry is gathered in the 2s monitor below; the FPS_DROP
+  // event itself carries no information the dropped-frame ratio doesn't, so
+  // it is intentionally not subscribed (one measurement path, no duplicates).
 
   hls.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
     fragmentsBufferedCount += 1;
@@ -765,31 +770,8 @@ function attachHlsJs(
       fragmentBitrate = (total * 8) / duration;
     }
 
-    // Record segment download execution time and calculate drain rate (BBA):
-    const loadStart = data.stats?.loading?.start;
-    const loadEnd = data.stats?.loading?.end;
-    if (
-      duration &&
-      duration > 0 &&
-      typeof loadStart === "number" &&
-      typeof loadEnd === "number" &&
-      loadEnd > loadStart
-    ) {
-      const loadSec = (loadEnd - loadStart) / 1000;
-      recordDownloadRatio(loadSec / duration);
-    } else if (
-      duration &&
-      duration > 0 &&
-      typeof data.stats?.bwEstimate === "number" &&
-      data.stats.bwEstimate > 0 &&
-      total &&
-      total > 0
-    ) {
-      const loadSec = (total * 8) / data.stats.bwEstimate;
-      recordDownloadRatio(loadSec / duration);
-    }
-
-    // Record throughput sample for jitter calculation (B):
+    // Record throughput sample for Stats-for-Nerds telemetry only.
+    // The Battery ignores it: forward buffer alone picks the rung.
     const throughputBps =
       typeof data.stats?.bwEstimate === "number" && data.stats.bwEstimate > 0
         ? data.stats.bwEstimate
@@ -802,30 +784,18 @@ function attachHlsJs(
     if (typeof hls.bandwidthEstimate === "number" && hls.bandwidthEstimate > 0) {
       saveRecentBandwidth(hls.bandwidthEstimate);
     }
-    const segDur = getSegmentDuration();
-    if (forwardBuffer() > segDur * 1.5 && sustainedDropPeriods === 0) {
-      if (fpsDropNoted || (typeof hls.autoLevelCapping === "number" && hls.autoLevelCapping >= 0)) {
-        fpsDropNoted = false;
-        try {
-          hls.autoLevelCapping = -1;
-        } catch {
-          // keep playback over cap hygiene
-        }
-      }
-    }
-    maybeForceDowngrade();
+    enforceBbaTarget();
   });
 
-  // Self-Healing Decoder Monitor + Buffer-Full Upgrade Flusher:
+  // Decoder Health telemetry (measurement only — decode trouble NEVER
+  // moves the rung; only the forward buffer decides. Dropped-frame counts
+  // stay visible in Stats for Nerds):
   // With a fat buffer, HLS.js idles and halts fragment fetching until buffer drops.
-  // 1. Monitors dropped frame ratio over 2-second windows: caps down ONLY on real sustained decode overload.
-  // 2. Self-heals: when decode is smooth and buffer > 1.5 segments, immediately uncaps.
-  // 3. Proactive buffer-driven upgrade: saturated buffer energy or healthy download speed promotes directly.
   const unstickTimer: ReturnType<typeof setInterval> | null =
     typeof setInterval === "function"
       ? setInterval(() => {
           try {
-            // 1. Check real decoder health
+            // 1. Record real decoder health
             if (
               typeof video.getVideoPlaybackQuality === "function" &&
               !video.paused &&
@@ -840,19 +810,8 @@ function attachHlsJs(
                   const deltaSec = (now - lastFpsCheckAt) / 1000;
                   if (deltaSec >= 1.5 && deltaDecoded > 25) {
                     const dropRatio = deltaDropped / deltaDecoded;
-                    if (dropRatio > 0.15) {
-                      sustainedDropPeriods += 1;
-                      if (sustainedDropPeriods >= 2) {
-                        fpsDropNoted = true;
-                        fpsDropAt = Date.now();
-                        const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
-                        if (cur > 0 && hls.autoLevelEnabled) {
-                          hls.autoLevelCapping = cur - 1;
-                        }
-                      }
-                    } else if (dropRatio < 0.03) {
-                      sustainedDropPeriods = 0;
-                    }
+                    // Telemetry flag only — never steers the rung.
+                    fpsDropNoted = dropRatio > 0.15 ? true : dropRatio < 0.03 ? false : fpsDropNoted;
                   }
                 }
                 lastDecodedFrames = q.totalVideoFrames;
@@ -863,75 +822,9 @@ function attachHlsJs(
               }
             }
 
-            const fwd = forwardBuffer();
-            const segDur = getSegmentDuration();
-            // 2. Self-healing: if buffer is healthy (> 1.5 segments) and decode is smooth, uncap!
-            if (fwd > segDur * 1.5 && sustainedDropPeriods === 0) {
-              if (fpsDropNoted || (typeof hls.autoLevelCapping === "number" && hls.autoLevelCapping >= 0)) {
-                fpsDropNoted = false;
-                try {
-                  hls.autoLevelCapping = -1;
-                } catch {
-                  // ignore
-                }
-              }
-            }
-
-            if (!hls.autoLevelEnabled) return;
-            if (video.paused) return;
-            const levels = hls.levels ?? [];
-            if (levels.length < 2) return;
-            const cur = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
-            if (cur < 0 || cur >= levels.length - 1) return;
-
-            // Minimum climb cushion (1.5 segments)
-            const minClimbBuffer = segDur * 1.5;
-            if (fwd < minClimbBuffer) return;
-
-            // High buffer energy reduces dwell requirement (2s when buffer >= 2.5 segments)
-            const minDwell = fwd >= segDur * 2.5 ? 2000 : UPGRADE_DWELL_MS;
-            if (Date.now() - lastSwitchAt < minDwell) return;
-
-            const avgRatio = getRecentAverageDownloadRatio();
-            let shouldUpgrade = false;
-
-            // Pure Buffer-Based Adaptation (BBA) Promotion:
-            // 1. Saturated Buffer Energy: buffer has >= 2.5 segments (e.g. >= 15s on 6s grid, >= 20s on 8s grid) and not draining (avgRatio < 1.10)
-            //    The buffer is a shock absorber: step up to higher rung immediately!
-            if (fwd >= segDur * 2.5 && avgRatio < 1.10) {
-              shouldUpgrade = true;
-            }
-            // 2. Healthy Buffer Cushion: buffer has >= 2.0 segments and downloading fast (avgRatio < 0.85)
-            else if (fwd >= segDur * 2.0 && avgRatio < 0.85) {
-              shouldUpgrade = true;
-            }
-            // 3. Fallback: if measured bandwidth meets the next rung
-            else {
-              const est = typeof hls.bandwidthEstimate === "number" ? hls.bandwidthEstimate : 0;
-              const next = levels[cur + 1];
-              const avg = next?.averageBitrate ?? next?.bitrate ?? 0;
-              if (est > 0 && avg > 0 && est >= avg * 0.95 && fwd >= segDur * 1.5) {
-                shouldUpgrade = true;
-              }
-            }
-
-            if (shouldUpgrade) {
-              // Crucial: assign nextLoadLevel (not nextAutoLevel) to actually switch the load level in auto mode
-              hls.nextLoadLevel = cur + 1;
-              lastSwitchAt = Date.now();
-              // When buffer is healthy (>= 2.5 segments), flush future lower-rung segments beyond
-              // playhead + 1.5 * segDur so HLS.js immediately fetches the crisp higher rung
-              if (fwd >= segDur * 2.5) {
-                try {
-                  hls.trigger(Hls.Events.BUFFER_FLUSHING, {
-                    startOffset: video.currentTime + segDur * 1.5,
-                    endOffset: Number.POSITIVE_INFINITY,
-                    type: "video",
-                  });
-                } catch {
-                  // ignore
-                }
-              }
+            // 2. The Battery owns every fragment decision (buffer-only).
+            if (!video.paused) {
+              enforceBbaTarget();
             }
           } catch {
             // telemetry only — never break playback
@@ -1155,22 +1048,19 @@ function attachNativeHls(
           const deltaDecoded = q.totalVideoFrames - lastDecodedFrames;
           const deltaDropped = q.droppedVideoFrames - lastDroppedFrames;
           const deltaSec = (now - lastFpsCheckAt) / 1000;
-          if (deltaSec >= 1.5 && deltaDecoded > 25) {
-            const dropRatio = deltaDropped / deltaDecoded;
-            if (dropRatio > 0.15) {
-              sustainedDropPeriods += 1;
-              if (sustainedDropPeriods >= 2) {
-                fpsDropNoted = true;
-                if (selectedIndex === -1 && targetIdx > 0) {
-                  targetIdx -= 1;
-                  lastSwitchAt = Date.now();
-                  applyPeakBitRate(targetIdx);
+                if (deltaSec >= 1.5 && deltaDecoded > 25) {
+                  const dropRatio = deltaDropped / deltaDecoded;
+                  // Telemetry flag only — decode trouble NEVER moves the rung;
+                  // only the forward buffer decides.
+                  if (dropRatio > 0.15) {
+                    sustainedDropPeriods += 1;
+                    if (sustainedDropPeriods >= 2) {
+                      fpsDropNoted = true;
+                    }
+                  } else if (dropRatio < 0.03) {
+                    sustainedDropPeriods = 0;
+                  }
                 }
-              }
-            } else if (dropRatio < 0.03) {
-              sustainedDropPeriods = 0;
-            }
-          }
         }
         lastDecodedFrames = q.totalVideoFrames;
         lastDroppedFrames = q.droppedVideoFrames;
@@ -1210,54 +1100,27 @@ function attachNativeHls(
     if (variants.length < 2) return;
     if (video.paused) return;
 
-    // 6. Stall Prevention Downgrade
+    // 6. THE Battery (buffer-only): forward buffer alone picks the rung.
+    // Downgrades apply immediately (stall prevention); upgrades respect a
+    // dwell so a fat buffer cannot flap. No throughput multiples, no jitter,
+    // no estimator gates — those readings stay in Stats for Nerds only.
     const nowMs = Date.now();
     const timeSinceSwitch = nowMs - lastSwitchAt;
 
-    if (fwd < 5.0 && targetIdx > 0 && timeSinceSwitch >= 2000) {
-      targetIdx = Math.max(0, targetIdx - 1);
+    const decision = evaluateBbaTransition({
+      forwardBufferSeconds: fwd,
+      segmentDuration: 6.0,
+      currentLevel: Math.max(0, Math.min(targetIdx, variants.length - 1)),
+      maxLevel: variants.length - 1,
+    });
+    if (decision.action === "downgrade") {
+      targetIdx = decision.targetLevel;
       lastSwitchAt = nowMs;
       applyPeakBitRate(targetIdx);
-      return;
-    }
-
-    // 7. Ladder Promotion (Pure Buffer-Based Adaptation — buffer energy ONLY).
-    // Jitter / headroom / display-size NEVER gate here: jitter is telemetry-only
-    // (see getSnapshot), headroom ignores its jitter arg by design, and this
-    // repo removed every maxHeight / capLevelToPlayerSize ceiling in 2bb3c49
-    // (hls.js runs capLevelToPlayerSize:false; native never filters variants
-    // by width/height). Saturated buffer promotes unconditionally — the 50s
-    // cushion on iPad is a massive shock absorber, so probing the next rung
-    // cannot stall playback even if the throughput sample is stale.
-    if (!fpsDropNoted && targetIdx < variants.length - 1) {
-      const candIdx = targetIdx + 1;
-      const candVariant = variants[candIdx];
-      const candAvg = candVariant.averageBandwidth ?? candVariant.bandwidth;
-      const est = measuredBw ?? 0;
-
-      // Generous buffer energy reduces dwell
-      const minDwell = fwd >= 18.0 ? 2000 : (fwd >= 12.0 ? 4000 : UPGRADE_DWELL_MS);
-      if (timeSinceSwitch < minDwell) return;
-
-      let shouldUpgrade = false;
-
-      // Tier A: Saturated Buffer Energy (>= 18s forward buffer, e.g. 20s - 50s on iPad):
-      // PURE BBA — promote unconditionally. No throughput multiple, no jitter.
-      if (fwd >= 18.0) {
-        shouldUpgrade = true;
-      }
-      // Tier B: Healthy Buffer Cushion (>= 12s forward buffer):
-      // Lenient line-rate sanity only (0.95x, no jitter inflation).
-      else if (fwd >= 12.0 && (est === 0 || est >= candAvg * 0.95)) {
-        shouldUpgrade = true;
-      }
-      // Tier C: High line rate (>= 8s forward buffer):
-      else if (fwd >= 8.0 && est >= candAvg * 1.15) {
-        shouldUpgrade = true;
-      }
-
-      if (shouldUpgrade) {
-        targetIdx = candIdx;
+    } else if (decision.action === "upgrade") {
+      const minDwell = fwd >= 15.0 ? 2000 : UPGRADE_DWELL_MS;
+      if (timeSinceSwitch >= minDwell) {
+        targetIdx = decision.targetLevel;
         lastSwitchAt = nowMs;
         applyPeakBitRate(targetIdx);
       }

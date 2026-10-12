@@ -123,3 +123,58 @@ def test_import_selection_validation() -> None:
         assert exc.status_code == 400
     else:
         raise AssertionError("expected unknown fields to fail")
+
+
+def test_genre_map_caches_and_recommendations_fallback(monkeypatch) -> None:
+    from app.tmdb import client as client_module
+
+    client_module._GENRE_MAP = {}
+    calls = {"n": 0}
+
+    def fake_urlopen(request, timeout=None):
+        calls["n"] += 1
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                url = request.full_url if hasattr(request, "full_url") else str(request)
+                if "/genre/movie/list" in url:
+                    return json.dumps({"genres": [{"id": 99, "name": "Documentary"}]}).encode()
+                if "/recommendations?" in url:
+                    return json.dumps({"results": []}).encode()
+                if "/similar?" in url:
+                    return json.dumps(
+                        {
+                            "results": [
+                                {
+                                    "id": 7,
+                                    "title": "Peak",
+                                    "release_date": "2024-01-01",
+                                    "overview": "Climb.",
+                                    "poster_path": "/p.jpg",
+                                    "backdrop_path": None,
+                                    "vote_average": 8.0,
+                                    "vote_count": 120,
+                                    "genre_ids": [99],
+                                }
+                            ]
+                        }
+                    ).encode()
+                return json.dumps({"results": []}).encode()
+
+        return FakeResponse()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    client = TmdbClient("token")
+    assert client.genre_map() == {99: "Documentary"}
+    assert client.genre_map() == {99: "Documentary"}
+    recs = client.recommendations(1)
+    assert len(recs) == 1 and recs[0]["tmdb_id"] == 7 and recs[0]["genre_ids"] == [99]
+    # genre list (1) + recommendations (1, empty) + similar (1)
+    assert calls["n"] == 3
+    client_module._GENRE_MAP = {}

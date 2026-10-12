@@ -51,6 +51,7 @@ const { hlsInstance, HlsMock, listeners } = vi.hoisted(() => {
       this._nextLevel = v;
     },
     _nextAutoLevel: -1,
+    nextLoadLevel: -1,
     get nextAutoLevel() {
       return this._nextAutoLevel;
     },
@@ -62,6 +63,8 @@ const { hlsInstance, HlsMock, listeners } = vi.hoisted(() => {
       instance._currentLevel = -1;
       instance._nextLevel = -1;
       instance._nextAutoLevel = -1;
+      instance.nextLoadLevel = -1;
+      instance.nextLoadLevel = -1;
       instance.autoLevelCapping = -1;
       instance.startLevel = -1;
       instance.loadLevel = -1;
@@ -130,7 +133,7 @@ describe("ABR upgrade guard", () => {
     HlsMock.mockImplementation(() => hlsInstance);
   });
 
-  it("holds a blocked upgrade with the cap only and never engages manual mode", async () => {
+  it("holds a premature upgrade via nextLoadLevel with no caps and no manual mode", async () => {
     vi.useFakeTimers();
     try {
       const video = makeVideo();
@@ -143,30 +146,30 @@ describe("ABR upgrade guard", () => {
       listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 2 });
       listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
 
-      // Throughput collapses: the immediate 3 -> 4 attempt must be held.
+      // Buffer is empty (mock video has no buffered ranges): the 2 -> 3
+      // attempt must be held at the current rung without caps or mode flips.
       hlsInstance.bandwidthEstimate = 1_000_000;
       listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 3 });
 
-      // Held by cap, still in auto — this is the regression assertion.
-      // The old code assigned hls.nextLevel here, which flips manual mode
-      // on permanently (Stats "Mode locked", never climbs again).
-      expect(hlsInstance.autoLevelCapping).toBe(2);
-      expect(hlsInstance.nextLevel).toBe(-1);
-      expect(hlsInstance.autoLevelEnabled).toBe(true);
-
-      // The cap releases unconditionally after the dwell, even though the
-      // old code skipped the release once manual mode was engaged. -1 is
-      // hls.js's uncapped sentinel (Infinity does not fully restore it).
-      await vi.advanceTimersByTimeAsync(9000);
+      // Held via nextLoadLevel; no cap written, still fully auto.
+      expect(hlsInstance.nextLoadLevel).toBe(2);
       expect(hlsInstance.autoLevelCapping).toBe(-1);
+      expect(hlsInstance.nextLevel).toBe(-1);
       expect(hlsInstance.autoLevelEnabled).toBe(true);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("steps down via nextAutoLevel so urgent downgrades preserve auto mode", async () => {
+  it("steps down via nextLoadLevel so urgent downgrades preserve auto mode", async () => {
     const video = makeVideo();
+    // 4s of forward buffer: below one 6s segment (downgrade) but above the
+    // 3s emergency line (single step, not double).
+    (video as unknown as { buffered: unknown }).buffered = {
+      length: 1,
+      start: () => 0,
+      end: () => 4,
+    };
     await attachHls(video, "/master.m3u8", capability, "h264-sdr");
     listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
 
@@ -179,7 +182,7 @@ describe("ABR upgrade guard", () => {
         stats: { total: 8000 },
       });
 
-    expect(hlsInstance.nextAutoLevel).toBe(2);
+    expect(hlsInstance.nextLoadLevel).toBe(2);
     expect(hlsInstance.nextLevel).toBe(-1);
     expect(hlsInstance.autoLevelEnabled).toBe(true);
   });

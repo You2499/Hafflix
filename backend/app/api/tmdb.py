@@ -36,6 +36,162 @@ def _tmdb_dir(asset_id: str) -> Path:
     return target
 
 
+@router.get("/search")
+def tmdb_search_global(
+    query: str = Query(min_length=1, max_length=200),
+    year: int | None = Query(default=None, ge=1900, le=2100),
+    limit: int = Query(default=8, ge=1, le=12),
+) -> list[dict[str, object]]:
+    """Catalog-agnostic TMDB search for the acquisition radar.
+
+    Returns full details per hit (genres, top cast, votes) plus whether the
+    tmdb_id already exists in the local catalog, so the admin UI can rank
+    candidates without extra round-trips. Read-only.
+    """
+    clean_query = query.strip()
+    try:
+        client = _client()
+        hits = client.search_movies(clean_query, year)
+    except TmdbError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    with SessionLocal() as session:
+        catalog_ids = {
+            row_tmdb_id
+            for (row_tmdb_id,) in session.execute(
+                select(Asset.tmdb_id).where(Asset.tmdb_id.is_not(None))
+            ).all()
+        }
+
+    results: list[dict[str, object]] = []
+    for hit in hits[:limit]:
+        try:
+            details = client.movie_details(hit.tmdb_id)
+        except TmdbError:
+            continue
+        directors = [m.name for m in details.crew if m.job == "Director"][:2]
+        results.append(
+            {
+                "tmdb_id": hit.tmdb_id,
+                "title": details.title or hit.title,
+                "release_date": details.release_date,
+                "release_year": int(details.release_date[:4]) if details.release_date and len(details.release_date) >= 4 else None,
+                "overview": details.overview or hit.overview,
+                "genres": details.genres,
+                "vote_average": details.vote_average,
+                "vote_count": details.vote_count,
+                "directors": directors,
+                "cast": [m.name for m in details.cast[:3]],
+                "poster_preview_url": image_url(details.poster_path or hit.poster_path, "w342"),
+                "backdrop_preview_url": image_url(details.backdrop_path or hit.backdrop_path, "w780"),
+                "in_catalog": hit.tmdb_id in catalog_ids,
+            }
+        )
+    return results
+
+
+@router.get("/opportunities")
+def tmdb_opportunities(
+    seed: list[str] = Query(default=[]),
+    genre: list[str] = Query(default=[]),
+    limit: int = Query(default=16, ge=1, le=24),
+) -> list[dict[str, object]]:
+    """Driver-based acquisition candidates (global, catalog-aware).
+
+    Query params (repeatable):
+      seed=<assetId>:<weight>:<label> — a catalog title driving demand, e.g.
+        `<id>:10:Finished 1x: Spider-Man`. Recommendations for its tmdb_id
+        inherit the weight as driver attribution.
+      genre=<name> — a gap genre to discover proven titles in.
+
+    Each candidate carries its drivers so the UI can rank and explain fit.
+    Read-only.
+    """
+    try:
+        client = _client()
+    except TmdbNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="TMDB is not configured") from exc
+
+    seed_specs: list[tuple[str, float, str]] = []
+    for raw in seed:
+        parts = raw.split(":", 2)
+        if len(parts) != 3:
+            continue
+        try:
+            weight = float(parts[1])
+        except ValueError:
+            continue
+        seed_specs.append((parts[0], weight, parts[2] or "Catalog demand"))
+
+    genre_names = [g.strip() for g in genre if g and g.strip()][:6]
+
+    with SessionLocal() as session:
+        asset_rows = session.execute(
+            select(Asset.id, Asset.tmdb_id)
+        ).all()
+        asset_to_tmdb = {row_id: row_tmdb for (row_id, row_tmdb) in asset_rows if row_tmdb}
+        catalog_ids = set(asset_to_tmdb.values())
+
+    genre_id_by_name = {name.lower(): gid for gid, name in client.genre_map().items()}
+
+    merged: dict[int, dict[str, object]] = {}
+
+    def _absorb(hits: list[dict[str, object]], driver: dict[str, object]) -> None:
+        for hit in hits:
+            if not isinstance(hit, dict) or not hit.get("tmdb_id"):
+                continue
+            tid = int(hit["tmdb_id"])
+            entry = merged.get(tid)
+            if entry is None:
+                entry = dict(hit)
+                entry["drivers"] = []
+                merged[tid] = entry
+            drivers = entry["drivers"]
+            if isinstance(drivers, list) and driver not in drivers:
+                drivers.append(driver)
+
+    for asset_id, weight, label in seed_specs[:6]:
+        tmdb_id = asset_to_tmdb.get(asset_id)
+        if not tmdb_id:
+            continue
+        _absorb(
+            client.recommendations(tmdb_id, limit=5),
+            {"kind": "seed", "label": label, "weight": weight},
+        )
+
+    for name in genre_names:
+        gid = genre_id_by_name.get(name.lower())
+        if not gid:
+            continue
+        _absorb(
+            client.discover_by_genres([gid], limit=6),
+            {"kind": "genre", "label": f"Fills {name}", "weight": 20.0},
+        )
+
+    genre_names_by_id = client.genre_map()
+    results: list[dict[str, object]] = []
+    for tid, entry in list(merged.items())[:limit]:
+        gids = entry.get("genre_ids") if isinstance(entry.get("genre_ids"), list) else []
+        genres = [genre_names_by_id[g] for g in gids if g in genre_names_by_id]
+        release_date = entry.get("release_date") if isinstance(entry.get("release_date"), str) else None
+        results.append(
+            {
+                "tmdb_id": tid,
+                "title": entry.get("title") or "",
+                "release_date": release_date,
+                "release_year": int(release_date[:4]) if release_date and len(release_date) >= 4 and release_date[:4].isdigit() else None,
+                "overview": entry.get("overview") or "",
+                "genres": genres,
+                "vote_average": entry.get("vote_average") or 0.0,
+                "vote_count": entry.get("vote_count") or 0,
+                "poster_preview_url": image_url(entry.get("poster_path") if isinstance(entry.get("poster_path"), str) else None, "w342"),
+                "in_catalog": tid in catalog_ids,
+                "drivers": entry.get("drivers") or [],
+            }
+        )
+    return results
+
+
 @router.get("/{asset_id}/tmdb/search")
 def tmdb_search(
     asset_id: str,

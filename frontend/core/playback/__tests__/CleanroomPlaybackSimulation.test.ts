@@ -146,13 +146,11 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
     });
 
     it("verifies evaluateBbaTransition immediately promotes to 4K on saturated buffer", () => {
-      // Under the screenshot's exact conditions:
-      // forwardBufferSeconds = 36.75s, segmentDuration = 8.0s
-      // lastDownloadRatio = 0.5 (downloading 2x faster than real-time playback)
+      // Under saturated buffer: forwardBufferSeconds = 36.75s on an 8.0s grid
+      // (>= 2.5 segments) promotes on buffer alone — no speed input.
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 36.75,
         segmentDuration: 8.0,
-        lastDownloadRatio: 0.5,
         currentLevel: 0,
         maxLevel: 1,
       });
@@ -186,12 +184,10 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
 
   describe("SCENARIO 3: Artificial Suppression & Network Starvation (Stall Protection)", () => {
     it("safely downgrades when forward buffer drops below 1 segment cushion", () => {
-      // Suppose network throttles to 600 kbps while playing 4K (Level 1).
       // Buffer drains to 7.0s on an 8.0s segment grid (< 1 segment).
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 7.0,
         segmentDuration: 8.0,
-        lastDownloadRatio: 1.5, // Draining 50% faster than playback
         currentLevel: 1,
         maxLevel: 1,
       });
@@ -204,7 +200,6 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 2.2,
         segmentDuration: 8.0,
-        lastDownloadRatio: 2.0,
         currentLevel: 1,
         maxLevel: 1,
       });
@@ -213,11 +208,10 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
     });
 
     it("holds current level when downloading near real-time rate without draining", () => {
-      // 14s buffer on 6s grid with ratio 0.95
+      // 14s buffer on a 6s grid sits in the dead zone (below 2.5 segments).
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 14.0,
         segmentDuration: 6.0,
-        lastDownloadRatio: 0.95,
         currentLevel: 1,
         maxLevel: 2,
       });
