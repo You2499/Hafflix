@@ -12,6 +12,13 @@ BACKEND_PORT="${BACKEND_PORT:-8000}"
 
 # Local development frontend
 FRONTEND_HOST="${FRONTEND_HOST:-::}"
+# curl/banner-safe probe host: a bare '::'/‘0.0.0.0’ bind-all address is not a
+# valid URL host (curl http://:::3000 always fails), so readiness probes and
+# printed URLs target loopback while the server itself listens everywhere.
+case "$FRONTEND_HOST" in
+  "::"|"0.0.0.0") PROBE_HOST="127.0.0.1" ;;
+  *) PROBE_HOST="$FRONTEND_HOST" ;;
+esac
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 
 # Production frontend exposed publicly (dual-stack IPv6/IPv4)
@@ -362,8 +369,8 @@ trap cleanup EXIT INT TERM
 
 printf 'Cinema v3 local development\n'
 printf '  Backend:         http://%s:%s\n' "$BACKEND_HOST" "$BACKEND_PORT"
-printf '  Frontend DEV:    http://%s:%s\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
-printf '  Frontend PUBLIC: http://%s:%s\n' "$FRONTEND_HOST" "$PUBLIC_FRONTEND_PORT"
+printf '  Frontend DEV:    http://%s:%s\n' "$PROBE_HOST" "$FRONTEND_PORT"
+printf '  Frontend PUBLIC: http://%s:%s\n' "$PROBE_HOST" "$PUBLIC_FRONTEND_PORT"
 printf '  Logs:            %s\n' "$LOG_DIR"
 
 if [[ "$WORKER_ENABLED" -eq 1 ]]; then
@@ -580,7 +587,7 @@ frontend_ready=0
 
 for i in {1..30}; do
   if curl -s \
-    "http://${FRONTEND_HOST}:${FRONTEND_PORT}" \
+    "http://${PROBE_HOST}:${FRONTEND_PORT}" \
     >/dev/null 2>&1
   then
     frontend_ready=1
@@ -610,7 +617,7 @@ public_frontend_ready=0
 
 for i in {1..30}; do
   if curl -s \
-    "http://${FRONTEND_HOST}:${PUBLIC_FRONTEND_PORT}" \
+    "http://${PROBE_HOST}:${PUBLIC_FRONTEND_PORT}" \
     >/dev/null 2>&1
   then
     public_frontend_ready=1
@@ -680,13 +687,13 @@ EOF
 printf '\033[0m'
 printf '\033[1;37m   C I N E M A   S T U D I O   M A S T E R I N G   P L A T F O R M\033[0m\n'
 printf '\033[38;2;115;115;115m   ─────────────────────────────────────────────────────────────\033[0m\n'
-printf '   \033[38;2;56;189;248m◈ Cinema Local Player:\033[0m   http://%s:%s\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
-printf '   \033[38;2;51;209;122m🚀 Public Cinema PWA:\033[0m     http://%s:%s\n' "$FRONTEND_HOST" "$PUBLIC_FRONTEND_PORT"
+printf '   \033[38;2;56;189;248m◈ Cinema Local Player:\033[0m   http://%s:%s\n' "$PROBE_HOST" "$FRONTEND_PORT"
+printf '   \033[38;2;51;209;122m🚀 Public Cinema PWA:\033[0m     http://%s:%s\n' "$PROBE_HOST" "$PUBLIC_FRONTEND_PORT"
 printf '   \033[38;2;0;209;255m⚡ Permanent Gateway:\033[0m     %s\n' "$CONVEX_GATEWAY_URL"
 if [[ -n "$tunnel_url" ]]; then
   printf '   \033[38;2;0;209;255m🌐 Direct Cloudflare Edge:\033[0m %s\n' "$tunnel_url"
 fi
-printf '   \033[38;2;245;158;11m⚙ Studio Admin / Ingest:\033[0m http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
+printf '   \033[38;2;245;158;11m⚙ Studio Admin / Ingest:\033[0m http://%s:%s/admin\n' "$PROBE_HOST" "$FRONTEND_PORT"
 printf '   \033[38;2;167;139;250m📡 REST API & OpenAPI:\033[0m   http://%s:%s/docs\n' "$BACKEND_HOST" "$BACKEND_PORT"
 printf '   \033[38;2;255;255;255m📊 Studio TUI Dashboard:\033[0m Attached (detach: q, stop: s)\n'
 printf '   \033[38;2;115;115;115m📜 Realtime Stream Logs:\033[0m tail -f %s/*.log\n' "$LOG_DIR"
@@ -912,7 +919,7 @@ if [[ "$dashboard_enabled" -eq 1 ]]; then
     fi
     printf '  ◈ Reattach TUI:   ./dashboard.sh\n'
     printf '  ■ Stop Stack:     ./stop.sh\n'
-    printf '  ⚙ Studio Admin:   http://%s:%s/admin\n' "$FRONTEND_HOST" "$FRONTEND_PORT"
+    printf '  ⚙ Studio Admin:   http://%s:%s/admin\n' "$PROBE_HOST" "$FRONTEND_PORT"
     exit 0
   fi
 
