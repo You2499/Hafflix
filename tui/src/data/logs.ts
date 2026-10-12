@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { adminUrl, playerUrl } from './lan.js';
 import type { FunnelLogEntry, NetworkLogEntry, ServeInfo, TunnelLogEntry } from './types.js';
 
 /** Same ~/... hardening as the DB layer: log dirs arrive from CLI/env. */
@@ -200,8 +201,8 @@ function detectServeAccessUncached(): ServeInfo {
     tailnet: null,
     nodeName: 'edge-anycast',
     nodeOnline: procAlive,
-    localDevUrl: 'http://127.0.0.1:3000',
-    adminUrl: 'http://127.0.0.1:3000/admin',
+    localDevUrl: playerUrl(3000),
+    adminUrl: adminUrl(3000),
     backendDocsUrl: 'http://127.0.0.1:8000/docs',
   };
 

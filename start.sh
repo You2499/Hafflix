@@ -11,7 +11,7 @@ BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
 BACKEND_PORT="${BACKEND_PORT:-8000}"
 
 # Local development frontend
-FRONTEND_HOST="${FRONTEND_HOST:-127.0.0.1}"
+FRONTEND_HOST="${FRONTEND_HOST:-::}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 
 # Production frontend exposed publicly (dual-stack IPv6/IPv4)

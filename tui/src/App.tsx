@@ -33,6 +33,7 @@ import {
   getLastDbError,
 } from './data/db.js';
 import { LogWatcher, detectServeAccess } from './data/logs.js';
+import { adminUrl, playerUrl } from './data/lan.js';
 import { extractLatestMetrics } from './data/metrics.js';
 import {
   checkBackendHealth,
@@ -108,8 +109,8 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
       tailnet: null,
       nodeName: null,
       nodeOnline: false,
-      localDevUrl: 'http://127.0.0.1:3000',
-      adminUrl: 'http://127.0.0.1:3000/admin',
+      localDevUrl: playerUrl(3000),
+      adminUrl: adminUrl(3000),
       backendDocsUrl: 'http://127.0.0.1:8000/docs',
     },
   });
