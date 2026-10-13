@@ -459,9 +459,15 @@ function attachHlsJs(
   };
 
   // THE Battery enforcement (hls.js path): every fragment decision is ours.
-  // Downgrades apply immediately; upgrades respect the dwell; holds pin the
-  // current rung via nextLoadLevel so the hls.js throughput estimator can
-  // never silently wander the level between our decisions.
+  // Downgrades fire immediately; upgrades respect the dwell.
+  //
+  // Hands-off law (read before touching): this function WRITES nextLoadLevel
+  // only to fire a downgrade or an upgrade. Holds, dwell-blocks, and grace
+  // windows write NOTHING — a hold-pin here would wipe a pending upgrade pin
+  // from an earlier fire, and on an idling player that wipe repeats forever
+  // (each enforcement re-pinning current while the upgrade waits for a load
+  // that never comes). hls-initiated moves are policed synchronously by the
+  // LEVEL_SWITCHING door instead, so silence here loses nothing.
   //
   // Flush discipline (the anti-seesaw rules — read before touching):
   // 1. MEMORY: flush only when the target rung exceeds every rung flushed
@@ -481,12 +487,10 @@ function attachHlsJs(
     if (levels.length < 2) return;
     const current = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
     if (current < 0) return;
+    // Seek grace: scrubbing empties the tank by definition. Suppress
+    // downgrade fires while seeking and briefly after (hands off entirely —
+    // see the law above); upgrades and holds need no help here either.
     if (video.seeking || Date.now() - lastSeekEndAt < 2500) {
-      try {
-        hls.nextLoadLevel = current;
-      } catch {
-        // ignore
-      }
       return;
     }
     const fwd = forwardBuffer();
@@ -510,12 +514,9 @@ function attachHlsJs(
     if (decision.action === "upgrade") {
       // Upgrades always arrive with a saturated buffer (>= 3.5 segments), so
       // the dwell is a flat anti-flap interval, not a buffer-scaled one.
+      // Dwell-blocked or dead-zone holds write NOTHING: touching nextLoadLevel
+      // here would wipe a pending upgrade pin from an earlier fire.
       if (Date.now() - lastSwitchAt < UPGRADE_DWELL_MS) {
-        try {
-          hls.nextLoadLevel = current;
-        } catch {
-          // ignore
-        }
         return;
       }
       lastSwitchAt = Date.now();
@@ -541,11 +542,8 @@ function attachHlsJs(
       }
       return;
     }
-    try {
-      hls.nextLoadLevel = current;
-    } catch {
-      // ignore
-    }
+    // Hold: hands off. The LEVEL_SWITCHING door polices foreign moves
+    // synchronously; writing here would only clobber a pending upgrade.
   };
 
   const handle: PlaybackHandle = {
@@ -793,8 +791,13 @@ function attachHlsJs(
     // fragment enforcement, or hls.js's own estimator), gets the Battery
     // verdict stamped synchronously before anything loads. There is no gap
     // between "hls.js decides" and "we correct it" anymore, because nothing
-    // loads unstamped. lastSwitchAt tracks real switches only (LEVEL_SWITCHED
-    // below), so blocked attempts never extend the dwell.
+    // loads unstamped.
+    //
+    // Hands-off law (same as enforcement): the ONLY writes here are (a) a
+    // battery-ordered downgrade, and (b) holding back a move the battery
+    // opposes. An aligned climb passes through UNTOUCHED — writing
+    // nextLoadLevel on every event would clobber a pending upgrade pin the
+    // same way the old hold-pins did.
     const levels = hls.levels ?? [];
     if (levels.length >= 2 && lastLevel >= 0) {
       const decision = evaluateBbaTransition({
@@ -803,30 +806,32 @@ function attachHlsJs(
         currentLevel: lastLevel,
         maxLevel: levels.length - 1,
       });
-      let stamped = lastLevel;
-      // Downgrades always pass (stall prevention outranks everything). An
-      // initiated climb proceeds ONLY if it matches what the Battery orders
-      // right now — this is what lets our own just-fired upgrade through
-      // while a dwell-blocked re-attempt can never veto it (the deadlock
-      // that pinned rung 2 forever). Dwell stays solely in the enforcement
-      // path, which spaces fresh climbs.
       if (decision.action === "downgrade") {
-        stamped = decision.targetLevel;
-      } else if (target === decision.targetLevel && target !== lastLevel) {
-        stamped = target;
-        if (stamped > lastLevel) lastSwitchAt = now;
+        // Stall risk outranks everything, including grace windows.
+        try {
+          hls.nextLoadLevel = decision.targetLevel;
+        } catch {
+          // ignore
+        }
+        lastLevel = decision.targetLevel;
+        return;
       }
-      try {
-        hls.nextLoadLevel = stamped;
-      } catch {
-        // ignore
+      if (target === decision.targetLevel && target !== lastLevel) {
+        // Genuine aligned climb (ours or foreign): let it through untouched
+        // and record it so the dwell spaces what follows.
+        const climbing = target > lastLevel;
+        lastLevel = target;
+        if (climbing) lastSwitchAt = now;
+        return;
       }
-      // NOTE: lastSwitchAt is deliberately NOT refreshed here. It measures
-      // real switches only (LEVEL_SWITCHED below + our own fired upgrades).
-      // Refreshing it on blocked attempts livelocks the dwell: every
-      // overruled re-attempt would extend the block it is waiting out, and
-      // the climb would never fire no matter how fat the buffer gets.
-      lastLevel = stamped;
+      if (target !== lastLevel) {
+        // Foreign move the battery opposes: stamp the hold rung back.
+        try {
+          hls.nextLoadLevel = lastLevel;
+        } catch {
+          // ignore
+        }
+      }
       return;
     }
     lastSwitchAt = now;

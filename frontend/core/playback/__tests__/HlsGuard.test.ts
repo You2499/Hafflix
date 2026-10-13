@@ -228,7 +228,9 @@ describe("ABR upgrade guard", () => {
     await attachHls(video, "/master.m3u8", capability, "h264-sdr");
     listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
 
-    // Mid-rung with a post-seek empty buffer: hold, never downgrade.
+    // Mid-rung with a post-seek empty buffer: the grace window writes
+    // nothing (hands off — pinning here is what used to wipe pending
+    // upgrades). nextLoadLevel stays exactly as it was.
     hlsInstance.loadLevel = 3;
     listeners
       .get(HlsMock.Events.FRAG_BUFFERED)?.(null, {
@@ -236,7 +238,7 @@ describe("ABR upgrade guard", () => {
         stats: { total: 8000 },
       });
 
-    expect(hlsInstance.nextLoadLevel).toBe(3);
+    expect(hlsInstance.nextLoadLevel).toBe(-1);
     expect(hlsInstance.autoLevelEnabled).toBe(true);
   });
 
