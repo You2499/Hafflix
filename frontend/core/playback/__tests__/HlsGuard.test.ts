@@ -52,6 +52,7 @@ const { hlsInstance, HlsMock, listeners } = vi.hoisted(() => {
     },
     _nextAutoLevel: -1,
     nextLoadLevel: -1,
+    config: { minAutoBitrate: 0 },
     trigger: vi.fn(),
     get nextAutoLevel() {
       return this._nextAutoLevel;
@@ -65,6 +66,7 @@ const { hlsInstance, HlsMock, listeners } = vi.hoisted(() => {
       instance._nextLevel = -1;
       instance._nextAutoLevel = -1;
       instance.nextLoadLevel = -1;
+      instance.config.minAutoBitrate = 0;
       instance.trigger.mockClear();
       instance.nextLoadLevel = -1;
       instance.autoLevelCapping = -1;
@@ -152,9 +154,11 @@ describe("ABR upgrade guard", () => {
       listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
 
       // hls.js's own estimator orders 2 -> 1 on stale memory. The Battery
-      // sees 40s of cushion and stamps the hold: still rung 3, still auto.
+      // sees 40s of cushion: no downgrade fires, and the door must not touch
+      // the pending upgrade pin sitting in nextLoadLevel either.
+      hlsInstance.nextLoadLevel = 4;
       listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 1 });
-      expect(hlsInstance.nextLoadLevel).toBe(2);
+      expect(hlsInstance.nextLoadLevel).toBe(4);
       expect(hlsInstance.nextLevel).toBe(-1);
       expect(hlsInstance.autoLevelEnabled).toBe(true);
     } finally {
@@ -182,12 +186,15 @@ describe("ABR upgrade guard", () => {
       listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 2 });
       listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
 
-      // A 2 -> 3 attempt with a dead-zone buffer must be held at 2.
+      // A 2 -> 3 attempt with a dead-zone buffer must be left alone: the
+      // door writes nothing on opposed moves, so a pending upgrade pin from
+      // an earlier fire survives. Simulate one sitting in nextLoadLevel.
       hlsInstance.bandwidthEstimate = 1_000_000;
+      hlsInstance.nextLoadLevel = 4;
       listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 3 });
 
-      // Held via nextLoadLevel; no cap written, still fully auto.
-      expect(hlsInstance.nextLoadLevel).toBe(2);
+      // Untouched pin, no cap, still fully auto.
+      expect(hlsInstance.nextLoadLevel).toBe(4);
       expect(hlsInstance.autoLevelCapping).toBe(-1);
       expect(hlsInstance.nextLevel).toBe(-1);
       expect(hlsInstance.autoLevelEnabled).toBe(true);
@@ -219,6 +226,41 @@ describe("ABR upgrade guard", () => {
 
     expect(hlsInstance.nextLoadLevel).toBe(2);
     expect(hlsInstance.nextLevel).toBe(-1);
+    expect(hlsInstance.autoLevelEnabled).toBe(true);
+  });
+
+  it("ratchets minAutoLevel on downgrades and real switches, releases on manual", async () => {
+    const video = makeVideo();
+    (video as unknown as { buffered: unknown }).buffered = {
+      length: 1,
+      start: () => 0,
+      end: () => 4,
+    };
+    await attachHls(video, "/master.m3u8", capability, "h264-sdr");
+    listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+
+    // Thin buffer on rung 4: battery downgrades and floors the ratchet.
+    hlsInstance.loadLevel = 3;
+    listeners
+      .get(HlsMock.Events.FRAG_BUFFERED)?.(null, {
+        frag: { duration: 6 },
+        stats: { total: 8000 },
+      });
+    expect(hlsInstance.nextLoadLevel).toBe(2);
+    expect(hlsInstance.config.minAutoBitrate).toBe(6_000_000);
+
+    // Real switches re-ratchet to reality.
+    listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
+    expect(hlsInstance.config.minAutoBitrate).toBe(6_000_000);
+
+    // Manual control (either direction) drops the ratchet entirely so a
+    // human pick below the floor is never vetoed.
+    const { getPlaybackHandle } = await import("../playbackHandle");
+    const handle = getPlaybackHandle(video);
+    handle?.setQualityLevel(0);
+    expect(hlsInstance.config.minAutoBitrate).toBe(0);
+    handle?.setQualityLevel(-1);
+    expect(hlsInstance.config.minAutoBitrate).toBe(0);
     expect(hlsInstance.autoLevelEnabled).toBe(true);
   });
 

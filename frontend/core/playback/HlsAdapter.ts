@@ -481,6 +481,22 @@ function attachHlsJs(
   let lastFlushedLevel = -1;
   // Minimum surviving cushion after any upgrade flush (seconds).
   const FLUSH_FLOOR_S = 20;
+  // Battery floor ratchet: hls.minAutoLevel is a getter-only computed
+  // property (assigning throws), but hls.config.minAutoBitrate is a live
+  // input to that computation — first rung whose peak reaches it becomes
+  // the floor. hls.js honors it on EVERY internal path (per-fragment
+  // picker, abandon, error recovery), so no foreign move can slide under
+  // the battery rung. 0 releases (constructor default).
+  const setRatchetFloor = (level: number) => {
+    try {
+      const levels = hls.levels ?? [];
+      const bitrate = levels[level]?.maxBitrate ?? levels[level]?.bitrate ?? 0;
+      hls.config.minAutoBitrate = Math.max(0, bitrate);
+    } catch {
+      // ignore
+    }
+  };
+
   const enforceBbaTarget = () => {
     if (!hls.autoLevelEnabled) return;
     const levels = hls.levels ?? [];
@@ -509,6 +525,7 @@ function attachHlsJs(
       } catch {
         // ignore
       }
+      setRatchetFloor(decision.targetLevel);
       return;
     }
     if (decision.action === "upgrade") {
@@ -558,8 +575,14 @@ function attachHlsJs(
         hls.autoLevelCapping = -1;
         hls.nextLevel = -1;
         hls.currentLevel = -1;
+        // Full manual freedom on return: the ratchet re-engages from reality
+        // on the next battery fire or real switch.
+        setRatchetFloor(-1);
       } else {
         pendingManualLevel = index;
+        // A human outranks the battery: drop the ratchet so manual picks
+        // below the floor are never vetoed.
+        setRatchetFloor(-1);
         const maxLevel = (hls.levels && hls.levels.length > 0) ? hls.levels.length - 1 : index;
         const clamped = Math.max(0, Math.min(index, maxLevel));
         // Approved UX (2026-10): manual picks jump NOW with a brief spin,
@@ -793,11 +816,13 @@ function attachHlsJs(
     // between "hls.js decides" and "we correct it" anymore, because nothing
     // loads unstamped.
     //
-    // Hands-off law (same as enforcement): the ONLY writes here are (a) a
-    // battery-ordered downgrade, and (b) holding back a move the battery
-    // opposes. An aligned climb passes through UNTOUCHED — writing
-    // nextLoadLevel on every event would clobber a pending upgrade pin the
-    // same way the old hold-pins did.
+    // Hands-off law (same as enforcement): the ONLY write here is a
+    // battery-ordered downgrade. Holds and aligned climbs pass through
+    // UNTOUCHED — writing nextLoadLevel on opposed moves clobbers pending
+    // upgrade pins (the pin-war that froze climbs at fat buffers). Downward
+    // protection below the battery floor comes from the minAutoLevel ratchet
+    // (set on every downgrade fire and real switch), which hls.js honors on
+    // ALL its internal paths — no per-event wrestling required.
     const levels = hls.levels ?? [];
     if (levels.length >= 2 && lastLevel >= 0) {
       const decision = evaluateBbaTransition({
@@ -817,21 +842,18 @@ function attachHlsJs(
         return;
       }
       if (target === decision.targetLevel && target !== lastLevel) {
-        // Genuine aligned climb (ours or foreign): let it through untouched
-        // and record it so the dwell spaces what follows.
+        // Genuine aligned climb (ours or foreign): record it so the dwell
+        // spaces what follows. Nothing is written: the pin (ours) or the
+        // initiator's value (theirs) already says the right rung.
         const climbing = target > lastLevel;
         lastLevel = target;
         if (climbing) lastSwitchAt = now;
         return;
       }
-      if (target !== lastLevel) {
-        // Foreign move the battery opposes: stamp the hold rung back.
-        try {
-          hls.nextLoadLevel = lastLevel;
-        } catch {
-          // ignore
-        }
-      }
+      // Opposed move: touch nothing. The ratchet floor bars anything below
+      // the battery rung inside hls.js itself, and the next enforcement
+      // corrects anything above within a fragment. Any write here risks
+      // wiping a pending upgrade pin.
       return;
     }
     lastSwitchAt = now;
@@ -842,6 +864,9 @@ function attachHlsJs(
     const level = hls.levels[data.level];
     lastSwitchAt = Date.now();
     lastLevel = data.level;
+    // Re-ratchet the floor on every real switch (up or down): the floor
+    // always equals the rung actually playing, never a stale guess.
+    setRatchetFloor(data.level);
     if (level) {
       emitLevelSwitched(video, {
         height: level.height,
