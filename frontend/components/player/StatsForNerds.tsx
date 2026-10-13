@@ -344,7 +344,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
         </button>
       </div>
 
-      <div className="custom-dark-scrollbar grid grid-cols-1 gap-x-6 overflow-y-auto px-3.5 pb-3 pt-2 md:grid-cols-3">
+      <div className="custom-dark-scrollbar grid grid-cols-1 gap-x-6 overflow-y-auto px-3.5 pb-3 pt-11 md:grid-cols-3">
       <Section t="Video">
         <Row k="Resolution" v={width > 0 && height > 0 ? `${width}×${height}` : "—"} />
         <Row k="Frame Rate" v={snap?.frameRate && snap.frameRate > 0 ? `${snap.frameRate.toFixed(3)} fps` : "—"} />

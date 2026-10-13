@@ -20,6 +20,7 @@ import { ErrorState } from "@/components/resilience/ErrorState";
 import { WatchlistModal } from "@/components/screenroom/WatchlistModal";
 import { ViewingHistoryModal } from "@/components/screenroom/ViewingHistoryModal";
 import { UserSettingsModal } from "@/components/screenroom/UserSettingsModal";
+import { TasteProfileModal } from "@/components/screenroom/TasteProfileModal";
 import { useLibraryData } from "@/hooks/useLibraryData";
 import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
 import { useContinueWatching, ContinueItem } from "@/hooks/useContinueWatching";
@@ -92,6 +93,7 @@ export default function HafflixPage() {
   const [watchlistOpen, setWatchlistOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tasteOpen, setTasteOpen] = useState(false);
   // Deep-link id from `?title=` while the library is still loading.
   // The dialog stays open in skeleton mode until the asset resolves.
   const [pendingTitleId, setPendingTitleId] = useState<string | null>(null);
@@ -242,24 +244,42 @@ export default function HafflixPage() {
   );
   // Persistent viewer taste vector: centroid of completed titles' 256d
   // EmbeddingGemma 2 embeddings from viewing history. Outlives library churn.
+  // Falls back to the live catalog by assetId: rows recorded before vectors
+  // existed (or while the movie doc was momentarily missing) still count.
   const viewerTasteVector = useMemo(() => {
     if (!historyList || historyList.length === 0) return undefined;
-    const completedWithVectors = historyList.filter(
-      (h) => h.completed && Array.isArray((h as { embedding?: number[] }).embedding) && (h as { embedding?: number[] }).embedding!.length > 0,
-    );
+    const movieEmbById = new Map<string, number[]>();
+    for (const m of publishedMovies ?? []) {
+      if (Array.isArray(m.embedding) && m.embedding.length > 0) {
+        movieEmbById.set(m.assetId, m.embedding);
+      }
+    }
+    const vecs: number[][] = [];
+    for (const h of historyList) {
+      if (!h.completed) continue;
+      const rowVec = (h as { embedding?: number[] }).embedding;
+      if (Array.isArray(rowVec) && rowVec.length > 0) {
+        vecs.push(rowVec);
+        continue;
+      }
+      const liveVec = movieEmbById.get(h.assetId);
+      if (liveVec) vecs.push(liveVec);
+    }
+    const completedWithVectors = vecs.filter((v) => v.length > 0);
     if (completedWithVectors.length === 0) return undefined;
 
-    const dim = (completedWithVectors[0] as { embedding: number[] }).embedding.length;
+    const dim = completedWithVectors[0].length;
+    const sameDim = completedWithVectors.filter((v) => v.length === dim);
+    if (sameDim.length === 0) return undefined;
     const centroid = new Array<number>(dim).fill(0);
-    for (const h of completedWithVectors) {
-      const vec = (h as { embedding: number[] }).embedding;
+    for (const vec of sameDim) {
       for (let i = 0; i < dim; i++) {
         centroid[i] += vec[i];
       }
     }
     let normSq = 0;
     for (let i = 0; i < dim; i++) {
-      centroid[i] /= completedWithVectors.length;
+      centroid[i] /= sameDim.length;
       normSq += centroid[i] * centroid[i];
     }
     const norm = Math.sqrt(normSq);
@@ -537,6 +557,7 @@ export default function HafflixPage() {
     setWatchlistOpen(false);
     setHistoryOpen(false);
     setSettingsOpen(false);
+    setTasteOpen(false);
   }, [viewerId]);
 
   // Record the displayed billboard pick per viewer (deduped per asset
@@ -901,6 +922,7 @@ export default function HafflixPage() {
         onOpenWatchlist={() => setWatchlistOpen(true)}
         onOpenHistory={() => setHistoryOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenTaste={() => setTasteOpen(true)}
         activeTab={tab}
         onTabChange={handleTabChange}
       />
@@ -1093,6 +1115,17 @@ export default function HafflixPage() {
       <UserSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <TasteProfileModal
+        open={tasteOpen}
+        onClose={() => setTasteOpen(false)}
+        library={effectiveLibrary}
+        tasteVector={viewerTasteVector}
+        completedIds={completedIds}
+        continueIds={new Set((continueItems ?? []).map((i) => i.asset_id))}
+        heroAsset={heroAsset}
+        spotlightCtx={spotlightCtx}
       />
 
       <ProcessingModal

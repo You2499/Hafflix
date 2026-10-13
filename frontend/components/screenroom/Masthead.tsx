@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Bookmark, History, LogOut, Search, Settings, X } from "lucide-react";
+import { Bookmark, History, LogOut, Search, Settings, Sparkles, X } from "lucide-react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
@@ -16,6 +16,7 @@ interface MastheadProps {
   onOpenWatchlist?: () => void;
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
+  onOpenTaste?: () => void;
   activeTab: GuideTab;
   onTabChange: (tab: GuideTab) => void;
 }
@@ -40,6 +41,7 @@ export function Masthead({
   onOpenWatchlist,
   onOpenHistory,
   onOpenSettings,
+  onOpenTaste,
   activeTab,
   onTabChange,
 }: MastheadProps) {
@@ -306,6 +308,18 @@ export function Masthead({
                   >
                     <Settings className="h-4 w-4 text-[#8E8E8E]" aria-hidden="true" />
                     Settings
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenTaste?.();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-[8px] px-3.5 py-2.5 text-left font-sans text-[13px] font-medium text-[#D4D4D4] transition-colors duration-150 ease-out outline-none hover:bg-[#1C1C1C] hover:text-white"
+                  >
+                    <Sparkles className="h-4 w-4 text-[#8E8E8E]" aria-hidden="true" />
+                    Hafflix Intelligence
                   </button>
                   <button
                     type="button"
