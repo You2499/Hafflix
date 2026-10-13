@@ -240,7 +240,7 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
   });
 
   describe("evaluateBbaTransition", () => {
-    it("upgrades when forward buffer is saturated (>= 18s) — no other input", () => {
+    it("upgrades when forward buffer is saturated (>= 3.5 segments) — no other input", () => {
       const result = evaluateBbaTransition({
         forwardBufferSeconds: 22,
         segmentDuration: 6.0,
@@ -248,6 +248,16 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
         maxLevel: 2,
       });
       expect(result).toEqual({ action: "upgrade", targetLevel: 1 });
+    });
+
+    it("holds at the old 2.5-segment bar (climbs launch from deep water now)", () => {
+      const result = evaluateBbaTransition({
+        forwardBufferSeconds: 20,
+        segmentDuration: 6.0,
+        currentLevel: 0,
+        maxLevel: 2,
+      });
+      expect(result).toEqual({ action: "hold", targetLevel: 0 });
     });
 
     it("holds below saturation even on a healthy buffer (dead zone, no flap)", () => {

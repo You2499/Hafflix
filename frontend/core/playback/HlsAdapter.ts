@@ -19,6 +19,7 @@ import {
 import { getProbedBandwidth, getRecentBandwidth, saveRecentBandwidth } from "../../lib/network-probe";
 import { fetchWithTimeout } from "../../lib/api-client";
 import { UP_BUFFER_S } from "./familySwitch";
+import { PLAYER_ABR_VERSION } from "./playbackVersion";
 
 // Manifest probe budget: attach must never hang forever behind a stalled
 // tunnel — a slow master delays first frame and burns the autoplay window.
@@ -153,7 +154,8 @@ function toQualityLevels(
 // opens on the bottom rung and climbs embarrassingly.
 // - Same-machine (localhost / .local): top rung, deterministically.
 // - Otherwise: resource-timing + NetworkInformation prior → highest rung
-//   with 1.4x headroom. No confident signal → -1 (engine auto decides).
+//   whose bitrate the measured goodput meets (0.95x, no extra headroom).
+//   No confident signal → -1 (engine auto decides).
 // ---------------------------------------------------------------------------
 function isLocalOrigin(): boolean {
   if (typeof window === "undefined" || !window.location) return false;
@@ -247,7 +249,8 @@ export interface BbaEvaluationResult {
  * no jitter, no headroom multipliers, no bitrate comparisons:
  * - Below 1 segment of cushion: step down one (stall prevention).
  * - Critically thin (below half a segment / 3s): step down two (emergency).
- * - At or above 2.5 segments of cushion: step up one (climb).
+ * - At or above 3.5 segments of cushion: step up one (climb from deep water,
+ *   so the post-upgrade tank survives the next stall without flinching).
  * - Everything between: hold (dead zone — no flapping).
  * Upgrade pacing (dwell) lives with the callers; this function is timeless.
  */
@@ -268,19 +271,19 @@ export function evaluateBbaTransition({
     return { action: "downgrade", targetLevel: currentLevel - 1 };
   }
 
-  // 3. Saturated buffer energy — climb one rung, unconditionally:
-  if (currentLevel < maxLevel && forwardBufferSeconds >= segDur * 2.5) {
+  // 3. Deep-water climb — one rung, unconditionally:
+  if (currentLevel < maxLevel && forwardBufferSeconds >= segDur * 3.5) {
     return { action: "upgrade", targetLevel: currentLevel + 1 };
   }
 
   return { action: "hold", targetLevel: currentLevel };
 }
 // ---------------------------------------------------------------------------
-// Upgrade pacing: minimum dwell between upward steps so a fat buffer cannot
-// flap between adjacent rungs. Downgrades are immediate (stall prevention).
-// Time-based only — never throughput-based.
+// Upgrade pacing: upgrades only ever fire from a saturated buffer (>=
+ // 3.5 segments), so a single flat anti-flap interval suffices. Downgrades
+// are immediate (stall prevention). Time-based only — never throughput-based.
 // ---------------------------------------------------------------------------
-const UPGRADE_DWELL_MS = 8000;
+const UPGRADE_DWELL_MS = 2000;
 
 /**
  * Calculates throughput jitter (coefficient of variation: stdDev / mean).
@@ -327,19 +330,22 @@ function attachHlsJs(
   startLevel: number,
   ticket?: string,
 ): () => void {
-  const resolvedTicket =
-    ticket ??
-    (() => {
-      try {
-        const aid = assetIdFromManifest(manifestUrl);
-        if (aid && typeof sessionStorage !== "undefined") {
-          return sessionStorage.getItem(`hafflix_ticket_${aid}`) ?? undefined;
-        }
-      } catch {
-        // ignore
+  // Tickets live 6h; a film plus pauses fits, but a stale attach-time copy
+  // would 401 mid-film after a rotation. Read fresh on every request so a
+  // refreshed ticket elsewhere takes effect without re-attaching.
+  const readTicket = (): string | undefined => {
+    if (ticket) return ticket;
+    try {
+      const aid = assetIdFromManifest(manifestUrl);
+      if (aid && typeof sessionStorage !== "undefined") {
+        return sessionStorage.getItem(`hafflix_ticket_${aid}`) ?? undefined;
       }
-      return undefined;
-    })();
+    } catch {
+      // ignore
+    }
+    return undefined;
+  };
+  const resolvedTicket = readTicket();
 
   const hls = new Hls({
     enableWorker: true,
@@ -349,9 +355,10 @@ function attachHlsJs(
     startLevel: -1,
     xhrSetup: (xhr) => {
       xhr.withCredentials = true;
-      if (resolvedTicket) {
-        xhr.setRequestHeader("Authorization", `Bearer ${resolvedTicket}`);
-        xhr.setRequestHeader("x-playback-ticket", resolvedTicket);
+      const liveTicket = readTicket();
+      if (liveTicket) {
+        xhr.setRequestHeader("Authorization", `Bearer ${liveTicket}`);
+        xhr.setRequestHeader("x-playback-ticket", liveTicket);
       }
     },
     // Start optimistic using persistent bandwidth memory or capable default
@@ -389,6 +396,14 @@ function attachHlsJs(
   let fragmentBitrate: number | null = null;
   let lastSwitchAt = 0;
   let lastLevel = -1;
+  // Seek grace: scrubbing empties the tank by definition. Hold the rung while
+  // seeking and briefly after, until the first post-seek fragment can land —
+  // otherwise every scrub reads as an emergency and walks to rung 0.
+  let lastSeekEndAt = 0;
+  let hlsDestroyed = false;
+  const onSeeked = () => {
+    lastSeekEndAt = Date.now();
+  };
   let fragmentsBufferedCount = 0;
   let pendingManualLevel: number | null = null;
   let lastFragBufferedAt = 0;
@@ -447,12 +462,33 @@ function attachHlsJs(
   // Downgrades apply immediately; upgrades respect the dwell; holds pin the
   // current rung via nextLoadLevel so the hls.js throughput estimator can
   // never silently wander the level between our decisions.
+  //
+  // Flush discipline (the anti-seesaw rules — read before touching):
+  // 1. MEMORY: flush only when the target rung exceeds every rung flushed
+  //    for before. A stale re-check of an in-flight upgrade must never dump
+  //    clean water that is already on its way.
+  // 2. FLOOR: never cut the tank below ~20s of cushion. Evicting down to a
+  //    puddle manufactures the next downgrade; the refill window is when the
+  //    line is most dangerous. Slower crispness, zero fragility.
+  // 3. Downgrades reset the memory: a real step down means the buffered
+  //    future genuinely is the wrong rung again, so the next climb may flush.
+  let lastFlushedLevel = -1;
+  // Minimum surviving cushion after any upgrade flush (seconds).
+  const FLUSH_FLOOR_S = 20;
   const enforceBbaTarget = () => {
     if (!hls.autoLevelEnabled) return;
     const levels = hls.levels ?? [];
     if (levels.length < 2) return;
     const current = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel;
     if (current < 0) return;
+    if (video.seeking || Date.now() - lastSeekEndAt < 2500) {
+      try {
+        hls.nextLoadLevel = current;
+      } catch {
+        // ignore
+      }
+      return;
+    }
     const fwd = forwardBuffer();
     const segDur = getSegmentDuration();
     const decision = evaluateBbaTransition({
@@ -463,6 +499,7 @@ function attachHlsJs(
     });
     if (decision.action === "downgrade") {
       lastSwitchAt = Date.now();
+      lastFlushedLevel = decision.targetLevel;
       try {
         hls.nextLoadLevel = decision.targetLevel;
       } catch {
@@ -471,9 +508,9 @@ function attachHlsJs(
       return;
     }
     if (decision.action === "upgrade") {
-      // Saturated buffer shortens dwell (fast climb on fat cushion).
-      const minDwell = fwd >= segDur * 2.5 ? 2000 : UPGRADE_DWELL_MS;
-      if (Date.now() - lastSwitchAt < minDwell) {
+      // Upgrades always arrive with a saturated buffer (>= 3.5 segments), so
+      // the dwell is a flat anti-flap interval, not a buffer-scaled one.
+      if (Date.now() - lastSwitchAt < UPGRADE_DWELL_MS) {
         try {
           hls.nextLoadLevel = current;
         } catch {
@@ -487,12 +524,14 @@ function attachHlsJs(
       } catch {
         // ignore
       }
-      // Flush already-buffered lower-rung segments ahead so the player
-      // fetches the crisp rung immediately instead of chewing stale buffer.
-      if (fwd >= segDur * 2.5) {
+      // Guarded flush: only on a genuine rung change past everything flushed
+      // before, and never below the cushion floor. Stale re-checks of an
+      // in-flight upgrade change nothing and dump nothing.
+      if (decision.targetLevel > lastFlushedLevel && fwd > FLUSH_FLOOR_S) {
+        lastFlushedLevel = decision.targetLevel;
         try {
           hls.trigger(Hls.Events.BUFFER_FLUSHING, {
-            startOffset: video.currentTime + segDur * 1.5,
+            startOffset: video.currentTime + Math.max(segDur * 1.5, FLUSH_FLOOR_S),
             endOffset: Number.POSITIVE_INFINITY,
             type: "video",
           });
@@ -584,6 +623,11 @@ function attachHlsJs(
       return {
         engine: "hls.js",
         engineLabel,
+        playerVersion: PLAYER_ABR_VERSION,
+        gitSha:
+          typeof process !== "undefined" && process.env.NEXT_PUBLIC_GIT_SHA
+            ? process.env.NEXT_PUBLIC_GIT_SHA
+            : null,
         family,
         autoEnabled: hls.autoLevelEnabled,
         currentLevel: hls.currentLevel,
@@ -607,8 +651,8 @@ function attachHlsJs(
         videoRange: attr("VIDEO-RANGE"),
         supplementalCodecs: attr("SUPPLEMENTAL-CODECS"),
         variantUri: first(active?.url) ?? manifestUrl,
-        droppedFrames: null,
-        decodedFrames: null,
+        droppedFrames: lastDroppedFrames,
+        decodedFrames: lastDecodedFrames,
         bandwidthEstimate:
           typeof hls.bandwidthEstimate === "number" && hls.bandwidthEstimate > 0
             ? Math.round(hls.bandwidthEstimate)
@@ -628,20 +672,43 @@ function attachHlsJs(
       };
     },
     destroy() {
+      // Idempotent: fatal paths and React cleanup both land here. Clearing
+      // the interval and the handle registry inside (mirroring native)
+      // means a second call is a no-op instead of a use-after-destroy.
+      if (hlsDestroyed) return;
+      hlsDestroyed = true;
+      try {
+        if (unstickTimer) clearInterval(unstickTimer);
+      } catch {
+        // ignore
+      }
+      clearPlaybackHandle(video);
       delete (video as unknown as { _hls?: Hls })._hls;
+      try {
+        video.pause();
+      } catch {
+        // ignore
+      }
       try {
         hls.stopLoad();
         hls.detachMedia();
       } catch {
         // ignore
       }
-      hls.destroy();
+      try {
+        hls.destroy();
+      } catch {
+        // hls.js destroy is not guaranteed safe twice; already guarded above
+      }
     },
   };
 
   setPlaybackHandle(video, handle);
-  hls.attachMedia(video);
+  // Register before attach: attachMedia fires MEDIA_ATTACHED synchronously in
+  // hls.js, so registering after risks missing the only load trigger.
   hls.on(Hls.Events.MEDIA_ATTACHED, () => hls.loadSource(manifestUrl));
+  hls.attachMedia(video);
+  video.addEventListener("seeked", onSeeked);
 
   const selectDefaultAudioTrack = () => {
     if (!hls.audioTracks || hls.audioTracks.length === 0) return;
@@ -722,21 +789,41 @@ function attachHlsJs(
       lastLevel = target;
       return;
     }
-    if (lastLevel >= 0 && target > lastLevel) {
-      const buf = forwardBuffer();
-      const segDur = getSegmentDuration();
-      // Battery hold: below saturation (< 2.5 segments) an upward switch is
-      // held at the current rung via nextLoadLevel — never via
-      // autoLevelCapping (stale caps pin the session) and never via
-      // nextLevel/currentLevel (those engage manual mode). The next
-      // fragment decision re-evaluates from the live buffer anyway.
-      if (buf < segDur * 2.5) {
-        try {
-          hls.nextLoadLevel = lastLevel;
-        } catch {
-          // ignore
-        }
+    // THE single door: EVERY rung change, whoever ordered it (our timer, our
+    // fragment enforcement, or hls.js's own estimator), gets the Battery
+    // verdict stamped synchronously before anything loads. There is no gap
+    // between "hls.js decides" and "we correct it" anymore, because nothing
+    // loads unstamped. lastSwitchAt tracks real switches only (LEVEL_SWITCHED
+    // below), so blocked attempts never extend the dwell.
+    const levels = hls.levels ?? [];
+    if (levels.length >= 2 && lastLevel >= 0) {
+      const decision = evaluateBbaTransition({
+        forwardBufferSeconds: forwardBuffer(),
+        segmentDuration: getSegmentDuration(),
+        currentLevel: lastLevel,
+        maxLevel: levels.length - 1,
+      });
+      let stamped = lastLevel;
+      if (decision.action === "downgrade") {
+        stamped = decision.targetLevel;
+      } else if (
+        decision.action === "upgrade" &&
+        now - lastSwitchAt >= UPGRADE_DWELL_MS
+      ) {
+        stamped = decision.targetLevel;
       }
+      try {
+        hls.nextLoadLevel = stamped;
+      } catch {
+        // ignore
+      }
+      lastLevel = stamped;
+      if (stamped !== target) {
+        // We overruled the initiator: treat as a switch for dwell purposes so
+        // a nervous estimator cannot re-fire every fragment.
+        lastSwitchAt = now;
+      }
+      return;
     }
     lastSwitchAt = now;
     lastLevel = target;
@@ -884,6 +971,11 @@ function attachHlsJs(
           detail.includes("bufferAppendError");
         if (!isStallLoop) {
           hls.recoverMediaError();
+        } else {
+          // A fatal stall loop never self-heals: surface playback-fatal so
+          // family-fallback and UI react instead of freezing silently.
+          handle.destroy();
+          video.dispatchEvent(new CustomEvent("playback-fatal"));
         }
         break;
       }
@@ -895,14 +987,8 @@ function attachHlsJs(
   });
 
   return () => {
-    try {
-      if (unstickTimer) clearInterval(unstickTimer);
-    } catch {
-      // ignore
-    }
+    video.removeEventListener("seeked", onSeeked);
     handle.destroy();
-    clearPlaybackHandle(video);
-    video.pause();
   };
 }
 
@@ -917,6 +1003,12 @@ function attachNativeHls(
   let selectedIndex = -1;
   let targetIdx = startIndex >= 0 && variants[startIndex] ? startIndex : 0;
   let lastSwitchAt = Date.now();
+  // Seek grace (mirrors the hls.js path): scrubbing empties the tank by
+  // definition — hold the rung while seeking and briefly after.
+  let lastSeekEndAt = 0;
+  const onNativeSeeked = () => {
+    lastSeekEndAt = Date.now();
+  };
   let startupCapActive = false;
   let destroyed = false;
   let lastEmittedHeight = 0;
@@ -1095,10 +1187,13 @@ function attachNativeHls(
       recordThroughputSample(measuredBw);
     }
 
-    // 5. If manually locked, do not run Auto BBA promotions
+    // 5. If manually locked, seeking, or freshly seeked, do not run Auto BBA.
+    // A post-seek tank reads ~0 by definition; deciding from it walks to
+    // rung 0 while the first post-seek fragment is still in flight.
     if (selectedIndex >= 0) return;
     if (variants.length < 2) return;
     if (video.paused) return;
+    if (video.seeking || Date.now() - lastSeekEndAt < 2500) return;
 
     // 6. THE Battery (buffer-only): forward buffer alone picks the rung.
     // Downgrades apply immediately (stall prevention); upgrades respect a
@@ -1118,8 +1213,8 @@ function attachNativeHls(
       lastSwitchAt = nowMs;
       applyPeakBitRate(targetIdx);
     } else if (decision.action === "upgrade") {
-      const minDwell = fwd >= 15.0 ? 2000 : UPGRADE_DWELL_MS;
-      if (timeSinceSwitch >= minDwell) {
+      // Upgrades only fire from a saturated buffer, so the flat dwell applies.
+      if (timeSinceSwitch >= UPGRADE_DWELL_MS) {
         targetIdx = decision.targetLevel;
         lastSwitchAt = nowMs;
         applyPeakBitRate(targetIdx);
@@ -1260,15 +1355,18 @@ function attachNativeHls(
       const segDur = 6.0;
       const dynamicHeadroom = calculateDynamicUpgradeHeadroom(jitter, fwd, segDur);
 
-      const maxAuto = variants.length > 0
-        ? (fpsDropNoted && targetIdx < variants.length - 1 ? targetIdx : variants.length - 1)
-        : null;
+      const maxAuto = variants.length > 0 ? variants.length - 1 : null;
 
       const nextLevel = auto ? targetIdx : selectedIndex;
 
       return {
         engine: "native",
         engineLabel,
+        playerVersion: PLAYER_ABR_VERSION,
+        gitSha:
+          typeof process !== "undefined" && process.env.NEXT_PUBLIC_GIT_SHA
+            ? process.env.NEXT_PUBLIC_GIT_SHA
+            : null,
         family,
         autoEnabled: auto,
         currentLevel: selectedIndex,
@@ -1289,11 +1387,14 @@ function attachNativeHls(
         videoRange: matched?.videoRange ?? null,
         supplementalCodecs: matched?.supplementalCodecs ?? null,
         variantUri: manifestUrl,
-        droppedFrames: null,
-        decodedFrames: null,
+        droppedFrames: lastDroppedFrames,
+        decodedFrames: lastDecodedFrames,
         bandwidthEstimate: measuredBw,
         ttfbEstimate: null,
-        autoLevelCapping: fpsDropNoted ? targetIdx : null,
+        // Native steers an advisory bitrate ceiling, never rung caps: there
+        // is no autoLevelCapping concept here, so report none (previously this
+        // echoed a phantom cap whenever fpsDropNoted was set).
+        autoLevelCapping: null,
         maxAutoLevel: maxAuto,
         lastFragAgeMs: segAge,
         fpsDropNoted,
@@ -1325,6 +1426,7 @@ function attachNativeHls(
   video.addEventListener("resize", runNativeAbrTick);
   video.addEventListener("timeupdate", onThrottledTick);
   video.addEventListener("progress", onThrottledTick);
+  video.addEventListener("seeked", onNativeSeeked);
   video.addEventListener("error", onNativeError);
 
   // Always load master manifest so demuxed audio tracks are attached
@@ -1351,6 +1453,7 @@ function attachNativeHls(
     video.removeEventListener("resize", runNativeAbrTick);
     video.removeEventListener("timeupdate", onThrottledTick);
     video.removeEventListener("progress", onThrottledTick);
+    video.removeEventListener("seeked", onNativeSeeked);
     video.removeEventListener("error", onNativeError);
     handle.destroy();
     clearPlaybackHandle(video);
@@ -1371,6 +1474,7 @@ async function probeFamilyStartIndex(
   signal: AbortSignal,
   ticket?: string,
   capability?: BrowserCapability | null,
+  onAuthExpired?: () => void,
 ): Promise<number> {
   if (seed.length === 0) return -1;
   // Seed variants arrive bandwidth-ascending: index 0 is the cheapest rung.
@@ -1400,9 +1504,8 @@ async function probeFamilyStartIndex(
       signal,
     });
     if (playlistRes.status === 401) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
-      }
+      // Single-bell auth: report up; the caller rings once and aborts.
+      onAuthExpired?.();
       return -1;
     }
     if (!playlistRes.ok) return -1;
@@ -1423,9 +1526,8 @@ async function probeFamilyStartIndex(
       signal,
     });
     if (segRes.status === 401) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
-      }
+      // Single-bell auth: report up; the caller rings once and aborts.
+      onAuthExpired?.();
       return -1;
     }
     if (!segRes.ok && segRes.status !== 206) return -1;
@@ -1493,6 +1595,12 @@ export async function attachHls(
   // Probe the master BEFORE attaching so both engines open on the right
   // rung instead of the bottom one.
   let seed: ParsedVariant[] = [];
+  // Single-bell auth: the first 401 anywhere below rings once and aborts the
+  // attach — the probe and the engine must not 401 (and ring) again after it.
+  let authFailed = false;
+  const markAuthFailed = () => {
+    authFailed = true;
+  };
   try {
     const authHeaders: Record<string, string> = resolvedTicket
       ? { Authorization: `Bearer ${resolvedTicket}`, "x-playback-ticket": resolvedTicket }
@@ -1508,6 +1616,7 @@ export async function attachHls(
         window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
       }
       video.dispatchEvent(new CustomEvent("playback-auth-expired"));
+      markAuthFailed();
       throw new Error("Playback authentication expired (401)");
     }
     if (response.ok) {
@@ -1518,8 +1627,14 @@ export async function attachHls(
         if (filtered.length > 0) seed = filtered;
       }
     }
-  } catch {
+  } catch (err) {
     seed = [];
+    if (authFailed) {
+      // Auth is already evicted above: attach nothing further (no second or
+      // third 401 from the probe or the engine) and hand back a no-op
+      // teardown so callers keep a valid cleanup handle.
+      throw err;
+    }
   }
   const startIndex = probeStartIndex(seed, assetIdFromManifest(manifestUrl), capability);
   // Promote-only pre-play probe: Range-fetch the first ~512KB of the lowest
@@ -1533,13 +1648,25 @@ export async function attachHls(
     const controller = new AbortController();
     try {
       const probed = await Promise.race([
-        probeFamilyStartIndex(seed, manifestUrl, controller.signal, resolvedTicket, capability),
+        probeFamilyStartIndex(seed, manifestUrl, controller.signal, resolvedTicket, capability, markAuthFailed),
         new Promise<number>((resolve) =>
           setTimeout(() => resolve(-1), PROBE_BUDGET_MS),
         ),
       ]);
+      if (authFailed) {
+        // Probe hit 401 after a good manifest (ticket died mid-attach):
+        // ring the single bell here and attach nothing further, so neither
+        // the engine nor hls.js rings it a second time.
+        console.warn("[Playback] HTTP 401 during startup probe. Triggering auth eviction.");
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("hafflix-auth-expired"));
+        }
+        video.dispatchEvent(new CustomEvent("playback-auth-expired"));
+        throw new Error("Playback authentication expired (401)");
+      }
       if (probed > effectiveStart) effectiveStart = probed;
-    } catch {
+    } catch (err) {
+      if (authFailed) throw err;
       // fall back to the safe pick
     } finally {
       controller.abort();

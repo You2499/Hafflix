@@ -6,6 +6,8 @@ export type PlaybackEngineKind = "hls.js" | "native";
 export type PlaybackSnapshot = {
   engine: PlaybackEngineKind;
   engineLabel: string;
+  playerVersion: string | null;
+  gitSha: string | null;
   family: string | null;
   autoEnabled: boolean;
   currentLevel: number;

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { History, Bookmark, PlayCircle, Settings2, LayoutGrid, X, Shield, User as UserIcon } from "lucide-react";
+import { History, Bookmark, PlayCircle, Settings2, LayoutGrid, X, Shield, User as UserIcon, Radio } from "lucide-react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -12,15 +12,17 @@ import { UserOverviewTab } from "./UserOverviewTab";
 import { UserContinueTab } from "./UserContinueTab";
 import { UserHistoryTab } from "./UserHistoryTab";
 import { UserWatchlistTab } from "./UserWatchlistTab";
+import { UserLiveTab } from "./UserLiveTab";
 import { UserManageTab } from "./UserManageTab";
 
-type TabId = "overview" | "continue" | "history" | "watchlist" | "manage";
+type TabId = "overview" | "continue" | "history" | "watchlist" | "live" | "manage";
 
 const TABS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
   { id: "overview", label: "Overview", icon: <LayoutGrid className="h-3.5 w-3.5" /> },
   { id: "continue", label: "Continue", icon: <PlayCircle className="h-3.5 w-3.5" /> },
   { id: "history", label: "History", icon: <History className="h-3.5 w-3.5" /> },
   { id: "watchlist", label: "Watchlist", icon: <Bookmark className="h-3.5 w-3.5" /> },
+  { id: "live", label: "Live", icon: <Radio className="h-3.5 w-3.5" /> },
   { id: "manage", label: "Manage", icon: <Settings2 className="h-3.5 w-3.5" /> },
 ];
 
@@ -146,6 +148,7 @@ export function UserDetailDrawer({ userId, onClose, onResetPassword, onDelete, o
               {tab === "continue" && <UserContinueTab userId={userId} detail={detail} onActionDone={onActionDone} />}
               {tab === "history" && <UserHistoryTab userId={userId} detail={detail} onActionDone={onActionDone} />}
               {tab === "watchlist" && <UserWatchlistTab userId={userId} detail={detail} onActionDone={onActionDone} />}
+              {tab === "live" && userId && <UserLiveTab userId={userId} />}
               {tab === "manage" && (
                 <UserManageTab
                   userId={userId}

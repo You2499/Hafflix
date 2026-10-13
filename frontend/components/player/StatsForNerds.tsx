@@ -30,6 +30,10 @@ function Row({ k, v, warn }: { k: string; v: string; warn?: boolean }) {
   );
 }
 
+// Shared with the admin live-troubleshoot view so a pulled snapshot renders
+// word-for-word like the on-device panel.
+export { Row as StatsTableRow };
+
 function Section({ t, children }: { t: string; children: React.ReactNode }) {
   return (
     <div className="mb-2 last:mb-0">
@@ -40,6 +44,8 @@ function Section({ t, children }: { t: string; children: React.ReactNode }) {
     </div>
   );
 }
+
+export { Section as StatsTableSection };
 
 export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNerdsProps) {
   const [, setTick] = useState(0);
@@ -242,12 +248,12 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       `Data Rate: ${activeIdx >= 0 ? rungCost(levels[activeIdx]) : "—"}`,
       `Next Rung: ${nextIdx >= 0 && levels[nextIdx] ? `${rungLabel(levels[nextIdx])} · ${bps(levels[nextIdx]?.bitrate ?? null)}` : "—"}`,
       `Throughput Jitter: ${snap?.throughputJitter != null ? `${(snap.throughputJitter * 100).toFixed(1)}% (${snap.throughputJitter < 0.12 ? "stable" : snap.throughputJitter <= 0.25 ? "normal" : "volatile"})` : "—"}`,
-      `Dynamic Headroom Required: ${snap?.dynamicHeadroom != null ? `${snap.dynamicHeadroom.toFixed(2)}x` : "—"}`,
+      `Dynamic Headroom: ${snap?.dynamicHeadroom != null ? `${snap.dynamicHeadroom.toFixed(2)}x` : "—"} (telemetry — gates nothing)`,
       `Auto Level Capping: ${snap?.autoLevelCapping != null && snap.autoLevelCapping >= 0 ? `${snap.autoLevelCapping + 1} of ${levels.length}` : "uncapped"}`,
       `Max Auto Level: ${snap?.maxAutoLevel != null ? `${snap.maxAutoLevel + 1} of ${levels.length}` : "—"}`,
       `Peak Cap (webkitPreferredPeakBitRate): ${peakCapLabel}`,
       `Fragment Age: ${snap?.lastFragAgeMs != null ? `${(snap.lastFragAgeMs / 1000).toFixed(1)}s` : "—"}`,
-      `FPS Cap: ${snap?.fpsDropNoted ? "held (drop noted)" : "no"}`,
+      `FPS Drops Noted: ${snap?.fpsDropNoted ? "yes (telemetry — never steers the rung)" : "no"}`,
       "",
       "--- Buffer ---",
       `Forward Buffer: ${fwd.toFixed(2)}s (${segCount} segments)`,
@@ -258,7 +264,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       "--- Decoder Health ---",
       `Decoded Frames: ${decoded}`,
       `Dropped Frames: ${dropped} (${dropPct})`,
-      `FPS Cap Active: ${snap?.fpsDropNoted ? "yes (drop noted)" : "no"}`,
+      `FPS Drops Noted: ${snap?.fpsDropNoted ? "yes (telemetry — never steers the rung)" : "no"}`,
       "",
       "--- Engine & Media Family ---",
       `Engine: ${snap?.engineLabel || modeLabel}`,
@@ -395,7 +401,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
           />
         ) : null}
         {snap?.dynamicHeadroom != null ? (
-          <Row k="Headroom" v={`${snap.dynamicHeadroom.toFixed(2)}× required`} />
+          <Row             k="Headroom" v={`${snap.dynamicHeadroom.toFixed(2)}× (telemetry)`} />
         ) : null}
         {snap?.autoLevelCapping != null && snap.autoLevelCapping >= 0 ? (
           <Row k="Cap" v={`${snap.autoLevelCapping + 1} of ${levels.length}`} warn />
@@ -481,6 +487,14 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
 
       <Section t="Engine">
         <Row k="Engine" v={snap?.engineLabel || modeLabel} />
+        <Row
+          k="Player"
+          v={
+            snap?.playerVersion
+              ? `v${snap.playerVersion}${snap?.gitSha ? ` (${snap.gitSha})` : process.env.NEXT_PUBLIC_GIT_SHA ? ` (${process.env.NEXT_PUBLIC_GIT_SHA})` : ""}`
+              : "—"
+          }
+        />
         <Row k="Playhead" v={fmtTc(video.currentTime)} />
         <Row k="Duration" v={fmtTc(video.duration)} />
       </Section>

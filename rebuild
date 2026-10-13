@@ -155,9 +155,12 @@ log_ok "Preconditions verified: Port listener confirmed."
 # --- 2. Staging build (live server completely untouched) ---
 log_step "Phase 2: Compiling Production Bundle in Staging (live :3001 untouched)"
 rm -rf "$STAGE_DIR"
+# Bake the git SHA into the bundle so Stats-for-Nerds (local + admin pull)
+# always proves which code is live. Falls back to "dev" when git is absent.
+GIT_SHA="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)"
 (
   cd "$FRONTEND_DIR"
-  BACKEND_ORIGIN="$BACKEND_ORIGIN" NEXT_DIST_DIR=".next-prod-next" npm run build
+  BACKEND_ORIGIN="$BACKEND_ORIGIN" NEXT_DIST_DIR=".next-prod-next" NEXT_PUBLIC_GIT_SHA="$GIT_SHA" npm run build
 ) >>"$LOG_DIR/public-frontend-build.log" 2>&1 || fail "Staging build failed! Live server left untouched. See logs at backend/cinema/logs/public-frontend-build.log"
 log_ok "Staging production bundle successfully compiled."
 

@@ -224,4 +224,24 @@ export default defineSchema({
     .index("by_flag_user", ["flagKey", "userId"])
     .index("by_flag", ["flagKey"])
     .index("by_user", ["userId"]),
+
+  // 13. Live troubleshooting pulls (admin-initiated, viewer-streamed).
+  // An admin "pulls" a viewer's Stats-for-Nerds: a short-lived pull session
+  // is created, the viewer's player streams snapshots ONLY while a session
+  // is active (never periodic background telemetry), and the admin releases
+  // it when done. Snapshots are JSON strings (opaque to the index).
+  stats_pulls: defineTable({
+    userId: v.string(),
+    adminId: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    active: v.boolean(),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_active", ["userId", "active"]),
+  viewer_stats: defineTable({
+    userId: v.string(),
+    payload: v.string(),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
 });

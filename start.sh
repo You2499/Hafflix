@@ -533,6 +533,7 @@ printf 'start.sh: building production frontend for port %s...\n' "$PUBLIC_FRONTE
   env \
     BACKEND_ORIGIN="$BACKEND_ORIGIN" \
     NEXT_DIST_DIR=".next-prod" \
+    NEXT_PUBLIC_GIT_SHA="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)" \
     npm run build
 
 ) >"$LOG_DIR/public-frontend-build.log" 2>&1 || {

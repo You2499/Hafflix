@@ -38,6 +38,7 @@ import { StatsForNerds } from "./StatsForNerds";
 import { PostPlaybackOutro } from "./PostPlaybackOutro";
 import { Maximize2 } from "lucide-react";
 import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
+import { useLiveStatsPublish } from "@/hooks/useLiveStatsPublish";
 
 const SAVE_INTERVAL_SECONDS = 20;
 
@@ -190,6 +191,9 @@ export function PlayerShell({
   const pendingReadyRef = useRef<(() => void) | null>(null);
   const [mode, setMode] = useState("Detecting playback capability…");
   const [isPlaying, setIsPlaying] = useState(false);
+  // Admin troubleshooting pulls: stream Stats-for-Nerds snapshots only while
+  // an admin pull session is live (hook no-ops otherwise — zero traffic).
+  useLiveStatsPublish(viewerId, videoRef, isPlaying);
   const [isOsdVisible, setIsOsdVisible] = useState(true);
   const [showStats, setShowStats] = useState(false);
   // Autoplay recovery: the click gesture usually decays during navigation +

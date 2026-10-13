@@ -97,7 +97,7 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
         hasBackdrop ? (
           <motion.div
             initial={{ scale: 1.06, opacity: 0 }}
-            animate={{ scale: 1, opacity: 0.75 }}
+            animate={{ scale: 1, opacity: 1 }}
             transition={{ duration: 1.3, ease: [0.16, 1, 0.3, 1] }}
             className="absolute inset-0 z-0 pointer-events-none"
           >
@@ -127,24 +127,25 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
         )
       )}
 
-      {/* Layer 1: Ambient Backdrop Scrims */}
+      {/* Layer 1: Ambient Backdrop Scrims (kept light so the cover shows;
+          top shields the brand bar, bottom carries the action buttons) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-b from-black/85 via-black/50 to-[#0A0A0A]"
+        className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-b from-black/60 via-black/20 to-black/60"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-10 bg-[#0A0A0A]/40 backdrop-blur-[2px]"
+        className="pointer-events-none absolute inset-0 z-10 bg-[#0A0A0A]/15"
       />
 
       {/* Layer 2A: Dramatic Rising Curtain Wash derived from Spotlight Tint */}
       {effectiveTint && (
         <motion.div
           initial={{ y: "100%", opacity: 0 }}
-          animate={{ y: "0%", opacity: 0.85 }}
+          animate={{ y: "0%", opacity: 0.5 }}
           transition={{ duration: 0.95, ease: [0.16, 1, 0.3, 1] }}
           style={{
-            background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.9)} 0%, ${colorWithAlpha(effectiveTint, 0.55)} 35%, ${colorWithAlpha(effectiveTint, 0.15)} 70%, transparent 100%)`,
+            background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.5)} 0%, ${colorWithAlpha(effectiveTint, 0.28)} 35%, ${colorWithAlpha(effectiveTint, 0.08)} 70%, transparent 100%)`,
           }}
           className="pointer-events-none absolute inset-x-0 bottom-0 h-[85%] z-20 mix-blend-screen will-change-transform"
           aria-hidden="true"
@@ -155,10 +156,10 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
       {effectiveTint && (
         <motion.div
           initial={{ scaleY: 0.4, opacity: 0, y: "40%" }}
-          animate={{ scaleY: 1, opacity: 0.6, y: "0%" }}
+          animate={{ scaleY: 1, opacity: 0.35, y: "0%" }}
           transition={{ duration: 1.15, ease: [0.16, 1, 0.3, 1], delay: 0.05 }}
           style={{
-            background: `radial-gradient(ellipse 110% 80% at 50% 90%, ${colorWithAlpha(effectiveTint, 0.85)} 0%, ${colorWithAlpha(effectiveTint, 0.3)} 50%, transparent 80%)`,
+            background: `radial-gradient(ellipse 110% 80% at 50% 90%, ${colorWithAlpha(effectiveTint, 0.45)} 0%, ${colorWithAlpha(effectiveTint, 0.18)} 50%, transparent 80%)`,
           }}
           className="pointer-events-none absolute inset-0 z-20 mix-blend-screen will-change-transform"
           aria-hidden="true"
@@ -169,10 +170,10 @@ export function PostPlaybackOutro({ movie, onReplay }: PostPlaybackOutroProps) {
       {effectiveTint && (
         <motion.div
           initial={{ opacity: 0 }}
-          animate={{ opacity: 0.35 }}
+          animate={{ opacity: 0.2 }}
           transition={{ duration: 1.3, delay: 0.15, ease: "easeOut" }}
           style={{
-            background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.6)} 0%, transparent 50%)`,
+            background: `linear-gradient(to top, ${colorWithAlpha(effectiveTint, 0.35)} 0%, transparent 50%)`,
           }}
           className="pointer-events-none absolute inset-0 z-20 mix-blend-screen"
           aria-hidden="true"

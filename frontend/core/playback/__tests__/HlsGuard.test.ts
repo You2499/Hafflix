@@ -52,6 +52,7 @@ const { hlsInstance, HlsMock, listeners } = vi.hoisted(() => {
     },
     _nextAutoLevel: -1,
     nextLoadLevel: -1,
+    trigger: vi.fn(),
     get nextAutoLevel() {
       return this._nextAutoLevel;
     },
@@ -64,6 +65,7 @@ const { hlsInstance, HlsMock, listeners } = vi.hoisted(() => {
       instance._nextLevel = -1;
       instance._nextAutoLevel = -1;
       instance.nextLoadLevel = -1;
+      instance.trigger.mockClear();
       instance.nextLoadLevel = -1;
       instance.autoLevelCapping = -1;
       instance.startLevel = -1;
@@ -133,10 +135,44 @@ describe("ABR upgrade guard", () => {
     HlsMock.mockImplementation(() => hlsInstance);
   });
 
+  it("overrules a foreign downgrade while the buffer is healthy", async () => {
+    vi.useFakeTimers();
+    try {
+      const video = makeVideo();
+      // Saturated buffer: 40s ahead. Nothing about the tank justifies
+      // stepping down, no matter who ordered it.
+      (video as unknown as { buffered: unknown }).buffered = {
+        length: 1,
+        start: () => 0,
+        end: () => 40,
+      };
+      await attachHls(video, "/master.m3u8", capability, "h264-sdr");
+      listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+      listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 2 });
+      listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
+
+      // hls.js's own estimator orders 2 -> 1 on stale memory. The Battery
+      // sees 40s of cushion and stamps the hold: still rung 3, still auto.
+      listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 1 });
+      expect(hlsInstance.nextLoadLevel).toBe(2);
+      expect(hlsInstance.nextLevel).toBe(-1);
+      expect(hlsInstance.autoLevelEnabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("holds a premature upgrade via nextLoadLevel with no caps and no manual mode", async () => {
     vi.useFakeTimers();
     try {
       const video = makeVideo();
+      // 12s ahead on a 6s grid: dead zone (no downgrade, no climb) — the
+      // only correct answer here is "hold at 2".
+      (video as unknown as { buffered: unknown }).buffered = {
+        length: 1,
+        start: () => 0,
+        end: () => 12,
+      };
       await attachHls(video, "/master.m3u8", capability, "h264-sdr");
 
       listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
@@ -146,8 +182,7 @@ describe("ABR upgrade guard", () => {
       listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 2 });
       listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
 
-      // Buffer is empty (mock video has no buffered ranges): the 2 -> 3
-      // attempt must be held at the current rung without caps or mode flips.
+      // A 2 -> 3 attempt with a dead-zone buffer must be held at 2.
       hlsInstance.bandwidthEstimate = 1_000_000;
       listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 3 });
 
@@ -185,6 +220,99 @@ describe("ABR upgrade guard", () => {
     expect(hlsInstance.nextLoadLevel).toBe(2);
     expect(hlsInstance.nextLevel).toBe(-1);
     expect(hlsInstance.autoLevelEnabled).toBe(true);
+  });
+
+  it("holds the rung while seeking instead of panic-downgrading an empty tank", async () => {
+    const video = makeVideo();
+    (video as unknown as { seeking: boolean }).seeking = true;
+    await attachHls(video, "/master.m3u8", capability, "h264-sdr");
+    listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+
+    // Mid-rung with a post-seek empty buffer: hold, never downgrade.
+    hlsInstance.loadLevel = 3;
+    listeners
+      .get(HlsMock.Events.FRAG_BUFFERED)?.(null, {
+        frag: { duration: 6 },
+        stats: { total: 8000 },
+      });
+
+    expect(hlsInstance.nextLoadLevel).toBe(3);
+    expect(hlsInstance.autoLevelEnabled).toBe(true);
+  });
+
+  it("rings the 401 auth bell exactly once instead of per fetch layer", async () => {
+    const video = makeVideo();
+    const dispatched: string[] = [];
+    (video as unknown as { dispatchEvent: (e: Event) => void }).dispatchEvent = ((
+      e: Event,
+    ) => {
+      dispatched.push(e.type);
+    }) as typeof video.dispatchEvent;
+    const windowDispatched: string[] = [];
+    vi.stubGlobal("window", {
+      dispatchEvent: (e: Event) => {
+        windowDispatched.push(e.type);
+      },
+    });
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve({ status: 401, ok: false } as Response),
+    );
+    try {
+      await expect(
+        attachHls(video, "/media/aid/master.m3u8", capability, "h264-sdr"),
+      ).rejects.toThrow("401");
+      expect(
+        dispatched.filter((t) => t === "playback-auth-expired"),
+      ).toHaveLength(1);
+      expect(
+        windowDispatched.filter((t) => t === "hafflix-auth-expired"),
+      ).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("flushes once per genuine rung change and never below the cushion floor", async () => {
+    vi.useFakeTimers();
+    try {
+      const video = makeVideo();
+      // Fat buffer: 40s ahead on a 6s grid — above the 3.5-segment climb bar.
+      (video as unknown as { buffered: unknown }).buffered = {
+        length: 1,
+        start: () => 0,
+        end: () => 40,
+      };
+      await attachHls(video, "/master.m3u8", capability, "h264-sdr");
+      listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+
+      // Playing rung 2 (index 1) of 5: first upgrade to rung 3 flushes once,
+      // starting at or beyond the ~20s cushion floor (currentTime 0).
+      hlsInstance.loadLevel = 1;
+      const fragEvent = { frag: { duration: 6 }, stats: { total: 8000 } };
+      listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, fragEvent);
+      expect(hlsInstance.nextLoadLevel).toBe(2);
+      expect(hlsInstance.trigger).toHaveBeenCalledTimes(1);
+      const flushArgs = (hlsInstance.trigger as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][1] as {
+        startOffset: number;
+      };
+      expect(flushArgs.startOffset).toBeGreaterThanOrEqual(20);
+
+      // Dwell passes, switch still pending (load level lags): same target
+      // again — rung moves, nothing dumps (memory, not dwell, blocks it).
+      await vi.advanceTimersByTimeAsync(2500);
+      listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, fragEvent);
+      expect(hlsInstance.nextLoadLevel).toBe(2);
+      expect(hlsInstance.trigger).toHaveBeenCalledTimes(1);
+
+      // Genuine new rung (switch completed, climbing again): dumps once more.
+      hlsInstance.loadLevel = 2;
+      await vi.advanceTimersByTimeAsync(2500);
+      listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, fragEvent);
+      expect(hlsInstance.nextLoadLevel).toBe(3);
+      expect(hlsInstance.trigger).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

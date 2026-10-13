@@ -14,6 +14,7 @@ import type * as crypto from "../crypto.js";
 import type * as featureFlags from "../featureFlags.js";
 import type * as history from "../history.js";
 import type * as http from "../http.js";
+import type * as liveStats from "../liveStats.js";
 import type * as movies from "../movies.js";
 import type * as playback from "../playback.js";
 import type * as spotlight from "../spotlight.js";
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   featureFlags: typeof featureFlags;
   history: typeof history;
   http: typeof http;
+  liveStats: typeof liveStats;
   movies: typeof movies;
   playback: typeof playback;
   spotlight: typeof spotlight;
