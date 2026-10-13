@@ -804,13 +804,17 @@ function attachHlsJs(
         maxLevel: levels.length - 1,
       });
       let stamped = lastLevel;
+      // Downgrades always pass (stall prevention outranks everything). An
+      // initiated climb proceeds ONLY if it matches what the Battery orders
+      // right now — this is what lets our own just-fired upgrade through
+      // while a dwell-blocked re-attempt can never veto it (the deadlock
+      // that pinned rung 2 forever). Dwell stays solely in the enforcement
+      // path, which spaces fresh climbs.
       if (decision.action === "downgrade") {
         stamped = decision.targetLevel;
-      } else if (
-        decision.action === "upgrade" &&
-        now - lastSwitchAt >= UPGRADE_DWELL_MS
-      ) {
-        stamped = decision.targetLevel;
+      } else if (target === decision.targetLevel && target !== lastLevel) {
+        stamped = target;
+        if (stamped > lastLevel) lastSwitchAt = now;
       }
       try {
         hls.nextLoadLevel = stamped;
