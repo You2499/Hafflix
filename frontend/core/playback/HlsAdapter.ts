@@ -817,12 +817,12 @@ function attachHlsJs(
       } catch {
         // ignore
       }
+      // NOTE: lastSwitchAt is deliberately NOT refreshed here. It measures
+      // real switches only (LEVEL_SWITCHED below + our own fired upgrades).
+      // Refreshing it on blocked attempts livelocks the dwell: every
+      // overruled re-attempt would extend the block it is waiting out, and
+      // the climb would never fire no matter how fat the buffer gets.
       lastLevel = stamped;
-      if (stamped !== target) {
-        // We overruled the initiator: treat as a switch for dwell purposes so
-        // a nervous estimator cannot re-fire every fragment.
-        lastSwitchAt = now;
-      }
       return;
     }
     lastSwitchAt = now;
