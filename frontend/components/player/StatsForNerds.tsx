@@ -310,40 +310,38 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       aria-label="Stats for nerds"
     >
       <div
-        className="terminal flex max-h-full w-[min(1060px,96%)] flex-col overflow-hidden rounded-[14px] border border-[#2C2C2C] bg-[#141414] shadow-[0_20px_50px_rgba(0,0,0,0.95)]"
+        className="terminal relative flex max-h-full w-[min(1060px,96%)] flex-col overflow-hidden rounded-[14px] border border-[#2C2C2C] bg-[#141414] shadow-[0_20px_50px_rgba(0,0,0,0.95)]"
         onClick={(e) => e.stopPropagation()}
       >
-      <div className="flex items-center justify-between border-b border-[#262626] px-3.5 pb-1.5 pt-2.5">
-        <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#8E8E8E]">Stats For Nerds</span>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={copyDiagnostics}
-            aria-label="Copy diagnostics to clipboard"
-            title="Copy diagnostics to clipboard"
-            className="sr-focusable flex h-7 items-center gap-1 rounded-[6px] px-2.5 border border-[#2C2C2C] bg-[#1A1A1A] text-[10px] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
-          >
-            {copied ? (
-              <>
-                <Check className="h-3 w-3 text-[#33D17A]" aria-hidden="true" />
-                <span className="text-[#33D17A]">Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3 w-3" aria-hidden="true" />
-                <span>Copy</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close stats"
-            className="sr-focusable flex h-7 w-7 items-center justify-center rounded-[6px] border border-[#2C2C2C] bg-[#1A1A1A] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+      {/* Floating controls — no title bar (Watchlist language): content starts immediately. */}
+      <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={copyDiagnostics}
+          aria-label="Copy diagnostics to clipboard"
+          title="Copy diagnostics to clipboard"
+          className="sr-focusable flex h-7 items-center gap-1 rounded-[6px] border border-[#2C2C2C] bg-[#1A1A1A]/90 px-2.5 text-[10px] text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-[#33D17A]" aria-hidden="true" />
+              <span className="text-[#33D17A]">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" aria-hidden="true" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close stats"
+          className="sr-focusable flex h-7 w-7 items-center justify-center rounded-[6px] border border-[#2C2C2C] bg-[#1A1A1A]/90 text-white/70 transition-colors duration-150 ease-out hover:border-[#383838] hover:bg-[#222222] hover:text-white"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>
 
       <div className="custom-dark-scrollbar grid grid-cols-1 gap-x-6 overflow-y-auto px-3.5 pb-3 pt-2 md:grid-cols-3">

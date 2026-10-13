@@ -150,15 +150,22 @@ export function IntelligenceManager() {
   );
   const [profileId, setProfileId] = useState<string | null>(null);
 
-  const history = useQuery(api.history.list, profileId ? { userId: profileId } : "skip");
-  const watchlist = useQuery(api.watchlist.list, profileId ? { userId: profileId } : "skip");
+  // The topmost directory entry is the default selection — resolve it ONCE
+  // here so every downstream query (history, watchlist, continue, picks)
+  // follows the same profile the dropdown displays. Keying queries off the
+  // raw `profileId` state left them skipped while the UI showed a viewer.
+  const viewersList = useMemo(() => directory ?? [], [directory]);
+  const resolvedProfileId = profileId ?? viewersList[0]?._id ?? null;
+
+  const history = useQuery(api.history.list, resolvedProfileId ? { userId: resolvedProfileId } : "skip");
+  const watchlist = useQuery(api.watchlist.list, resolvedProfileId ? { userId: resolvedProfileId } : "skip");
   const continueRows = useQuery(
     api.continueWatching.list,
-    profileId ? { userId: profileId } : "skip",
+    resolvedProfileId ? { userId: resolvedProfileId } : "skip",
   );
   const picks = useQuery(
     api.spotlight.recentPicks,
-    profileId ? { limit: 14, userId: profileId } : "skip",
+    resolvedProfileId ? { limit: 14, userId: resolvedProfileId } : "skip",
   );
   const overview = useQuery(api.adminUsers.overview, token ? { authToken: token } : "skip");
 
@@ -249,8 +256,8 @@ export function IntelligenceManager() {
   }, [library]);
 
   // ── Per-profile taste lab ──
-  const viewers = useMemo(() => directory ?? [], [directory]);
-  const activeProfile = profileId ?? viewers[0]?._id ?? null;
+  const viewers = viewersList;
+  const activeProfile = resolvedProfileId;
   const completed = useMemo(
     () => (history ?? []).filter((h) => h.completed),
     [history],
