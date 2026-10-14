@@ -106,7 +106,18 @@ function FlipNumber({ value }: { value: number }) {
 }
 
 function ProviderLogos({ providers }: { providers: TunerProvider[] }) {
-  const visible = (providers ?? []).filter((p) => p.logo_preview_url).slice(0, 5);
+  // One badge per service: the same provider often appears in several
+  // monetization lists (flatrate + ads + free) — dedupe or keys collide.
+  const seen = new Set<number | string>();
+  const visible = (providers ?? [])
+    .filter((p) => p.logo_preview_url)
+    .filter((p) => {
+      const id = p.provider_id ?? p.provider_name ?? "";
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .slice(0, 5);
   if (visible.length === 0) return null;
   return (
     <span className="flex items-center -space-x-1.5" aria-hidden="true">
