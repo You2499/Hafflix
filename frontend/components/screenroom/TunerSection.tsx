@@ -10,7 +10,7 @@ import {
   type Variants,
 } from "framer-motion";
 import { useMutation, useQuery } from "convex/react";
-import { ExternalLink, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ExternalLink, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
 import { apiFetch } from "@/lib/api-client";
@@ -169,11 +169,20 @@ function TopTunerCard({
   // Runtime slot reserves width while details load (invisible placeholder,
   // tabular numerals) so the late arrival never reflows the title.
   const runtimeLabel = details?.runtime_min ? `${details.runtime_min}m` : null;
-  const meta: Array<string | { text: string; hidden: boolean }> = [
-    ...(card.release_year ? [String(card.release_year)] : []),
-    { text: runtimeLabel ?? "100m", hidden: runtimeLabel === null },
-    ...(card.vote_average > 0 ? [`★ ${card.vote_average.toFixed(1)}`] : []),
-  ];
+  const metaBits: React.ReactNode[] = [];
+  if (card.release_year) metaBits.push(<span key="y">{card.release_year}</span>);
+  metaBits.push(
+    <span key="r" className={runtimeLabel === null ? "invisible" : undefined}>
+      {runtimeLabel ?? "100m"}
+    </span>,
+  );
+  if (card.vote_average > 0) {
+    metaBits.push(
+      <span key="v" className="inline-flex items-center gap-0.5">
+        <Star className="h-3 w-3" aria-hidden="true" /> {card.vote_average.toFixed(1)}
+      </span>,
+    );
+  }
 
   return (
     <motion.div
@@ -250,16 +259,12 @@ function TopTunerCard({
               {card.title}
             </h4>
             <span className="tnum shrink-0 pt-0.5 font-sans text-xs text-[#888888]">
-              {meta.length > 0 ? (
+              {metaBits.length > 0 ? (
                 <>
-                  {meta.map((part, i) => (
+                  {metaBits.map((bit, i) => (
                     <span key={i}>
                       {i > 0 && " · "}
-                      {typeof part === "string" ? (
-                        part
-                      ) : (
-                        <span className={part.hidden ? "invisible" : undefined}>{part.text}</span>
-                      )}
+                      {bit}
                     </span>
                   ))}
                 </>

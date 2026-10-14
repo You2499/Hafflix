@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { Check, ChevronRight, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -103,7 +104,7 @@ function TunerRadarRowCard({
               )}
               {fresh && !processing && (
                 <span className="ml-2 inline-flex items-center gap-1 rounded-[6px] bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                  ✓ just ranked
+                  <Check className="h-3 w-3" aria-hidden="true" /> just ranked
                 </span>
               )}
             </p>
@@ -127,8 +128,15 @@ function TunerRadarRowCard({
               <span className="flex items-center gap-1 rounded-[6px] bg-[#1E1E1E] px-2 py-1 text-[#B0B0B0]">
                 New to catalog <AnimatedNumber value={row.novelty.toFixed(2)} />
               </span>
-              <span className="flex items-center gap-1 rounded-[6px] bg-[#1E1E1E] px-2 py-1 text-[#B0B0B0]">
-                <AnimatedNumber value={row.likes} />↑ <AnimatedNumber value={row.nots} />↓
+              <span className="flex items-center gap-2 rounded-[6px] bg-[#1E1E1E] px-2 py-1 text-[#B0B0B0]">
+                <span className="inline-flex items-center gap-1">
+                  <ThumbsUp className="h-3 w-3" aria-hidden="true" />
+                  <AnimatedNumber value={row.likes} />
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <ThumbsDown className="h-3 w-3" aria-hidden="true" />
+                  <AnimatedNumber value={row.nots} />
+                </span>
               </span>
             </div>
           )}
@@ -142,7 +150,10 @@ function TunerRadarRowCard({
               </span>
             ))}
           </div>
-          <p className="mt-2 text-[11px] text-[#666666]">Add it via Admin → Ingest → TMDB import.</p>
+          <p className="mt-2 inline-flex items-center gap-0.5 text-[11px] text-[#666666]">
+            Add it via Admin <ChevronRight className="h-3 w-3" aria-hidden="true" /> Ingest{" "}
+            <ChevronRight className="h-3 w-3" aria-hidden="true" /> TMDB import.
+          </p>
         </div>
       </div>
     </div>
@@ -163,7 +174,7 @@ function CandidateSkeletonGrid() {
   );
 }
 
-function StatTile({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function StatTile({ label, value, sub }: { label: string; value: string; sub?: React.ReactNode }) {
   return (
     <div className="rounded-[12px] border border-[#282828] bg-[#1A1A1A] px-4 py-3">
       <p className="text-[10px] font-semibold uppercase tracking-wider text-[#777777]">{label}</p>
@@ -722,7 +733,15 @@ export function IntelligenceManager() {
           <StatTile
             label="Hook collisions"
             value={String(globalStats.dupes)}
-            sub={globalStats.dupes === 0 ? "catalog-unique ✓" : "needs re-roll"}
+            sub={
+              globalStats.dupes === 0 ? (
+                <span className="inline-flex items-center gap-1">
+                  catalog-unique <Check className="h-3 w-3" aria-hidden="true" />
+                </span>
+              ) : (
+                "needs re-roll"
+              )
+            }
           />
           <StatTile
             label="Taste weight"
