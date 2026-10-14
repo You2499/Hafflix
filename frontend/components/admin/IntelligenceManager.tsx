@@ -341,18 +341,20 @@ export function IntelligenceManager() {
     setRadarError(null);
     try {
       const users: Record<string, { liked: number[]; disliked: number[] }> = {};
+      const titles: Record<number, string> = {};
       for (const v of tunerVotesAll) {
         const entry = users[v.userId] ?? { liked: [], disliked: [] };
         if (v.signal === "like") entry.liked.push(v.tmdbId);
         else entry.disliked.push(v.tmdbId);
         users[v.userId] = entry;
+        if (v.title) titles[v.tmdbId] = v.title;
       }
       const rows = await apiFetch<TunerRadarRow[]>(
         "/api/v3/assets/radar/tuner",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ users }),
+          body: JSON.stringify({ users, titles }),
           cache: "no-store",
         },
         1,

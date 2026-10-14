@@ -101,6 +101,8 @@ class TunerRankRequest(BaseModel):
 class RadarVotesRequest(BaseModel):
     # Per-user votes: {user_id: {liked: [tmdb], disliked: [tmdb]}}
     users: dict[str, dict[str, list[int]]] = Field(default_factory=dict)
+    # Client-known titles for pool-missing ids (counts-only rows): {tmdb_id: title}
+    titles: dict[int, str] = Field(default_factory=dict)
 
 
 def _shape_providers_for_region(raw: dict, region: str) -> dict[str, object]:
@@ -325,7 +327,6 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
     from app.db import Asset, SessionLocal, TunerTitle
     from app.tuner.service import (
         ensure_harvest_async,
-        ensure_tuner_title,
         explore_split,
         pool_vectors,
         rocchio_scores,
@@ -338,18 +339,10 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
     limit = max(1, min(48, req.limit or 12))
 
     # Pool vectors (embedded only). Kick off async harvest when thin.
+    # Never block deck ranking on model load — cold start returns feed order.
     vecs = pool_vectors()
     if len(vecs) < limit * 2:
         ensure_harvest_async(limit=60)
-    if not vecs:
-        # Cold start: harvest synchronously a small seed so the deck is never empty.
-        try:
-            from app.tuner.service import harvest_pool
-
-            harvest_pool(limit=12)
-            vecs = pool_vectors()
-        except Exception:
-            pass
 
     # Catalog exclusion (read-only id set — no catalog scoring).
     try:
@@ -363,17 +356,11 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
 
     liked_vecs = [vecs[t] for t in liked if t in vecs]
     disliked_vecs = [vecs[t] for t in disliked if t in vecs]
-    # Embed-on-demand for voted ids missing from pool (small N, bounded).
-    for tid in [*liked, *disliked]:
-        if tid not in vecs:
-            try:
-                row = ensure_tuner_title(tid)
-                if row and isinstance(row.get("embedding"), list):
-                    vecs[tid] = row["embedding"]
-            except Exception:
-                continue
-    liked_vecs = [vecs[t] for t in liked if t in vecs]
-    disliked_vecs = [vecs[t] for t in disliked if t in vecs]
+    # Never block the request on model load: missing voted ids are queued
+    # for async harvest and simply don't contribute vectors this round.
+    missing_voted = [t for t in [*liked, *disliked] if t not in vecs]
+    if missing_voted:
+        ensure_harvest_async(limit=60)
 
     scores = rocchio_scores(vecs, liked_vecs, disliked_vecs)
     n_votes = len(liked) + len(disliked)
@@ -410,7 +397,14 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
     from sqlalchemy import select
 
     from app.db import SessionLocal, TunerTitle
-    from app.tuner.service import _cos, _centroid, catalog_vectors, pool_vectors, wilson_lower
+    from app.tuner.service import (
+        _cos,
+        _centroid,
+        catalog_vectors,
+        ensure_harvest_async,
+        pool_vectors,
+        wilson_lower,
+    )
 
     users = req.users or {}
     # Collect all voted ids across users.
@@ -425,18 +419,10 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
         return []
 
     vecs = pool_vectors(sorted(all_ids))
-    # Embed-on-demand missing voted ids (bounded by voter set).
+    # Never block radar on model load: unembedded voted ids get counts-only
+    # rows below; async harvest backfills their vectors for next round.
     if len(vecs) < len(all_ids):
-        from app.tuner.service import ensure_tuner_title
-
-        for tid in sorted(all_ids):
-            if tid not in vecs:
-                try:
-                    row = ensure_tuner_title(tid)
-                    if row and isinstance(row.get("embedding"), list):
-                        vecs[tid] = row["embedding"]
-                except Exception:
-                    continue
+        ensure_harvest_async(limit=60)
 
     # Per-user preference vectors (Rocchio centroids).
     pref: dict[str, list[float] | None] = {}
@@ -459,7 +445,7 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
     cat_list = list(catalog.values())
 
     # Dynamic credibility: median total votes across candidates.
-    totals = {tid: sum(1 for _, (l, d) in per_user.items() if tid in l or tid in d) for tid in all_ids if tid in vecs}
+    totals = {tid: sum(1 for _, (l, d) in per_user.items() if tid in l or tid in d) for tid in all_ids}
     med = sorted(totals.values())[len(totals) // 2] if totals else 1
 
     # Titles/meta for candidates.
@@ -471,22 +457,26 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
         ).all()
     meta = {int(tid): (title, dossier) for tid, title, dossier in rows}
 
+    # Client-known titles for pool-missing ids (counts-only rows stay informative).
+    client_titles = {int(k): str(v) for k, v in (req.titles or {}).items()}
+
     out: list[dict[str, object]] = []
     for tid in sorted(all_ids):
-        if tid not in vecs:
-            continue
         likes = sum(1 for _, (l, _) in per_user.items() if tid in l)
         nots = sum(1 for _, (_, d) in per_user.items() if tid in d)
         total = likes + nots
-        # Predicted affinity: mean cosine to each voting user's preference vector.
-        sims = [_cos(vecs[tid], p) for p in pref.values() if p is not None]
-        affinity = sum(sims) / len(sims) if sims else 0.0
+        if tid in vecs:
+            # Predicted affinity: mean cosine to each voting user's preference vector.
+            sims = [_cos(vecs[tid], p) for p in pref.values() if p is not None]
+            affinity = sum(sims) / len(sims) if sims else 0.0
+            # Novelty: max distance to catalog + nearest catalog id unknown here (title-level only).
+            nov = 1.0 - max([_cos(vecs[tid], c) for c in cat_list] or [0.0])
+        else:
+            affinity, nov = 0.0, 0.0
         demand = likes - nots
         conf = wilson_lower(likes, total)
         credibility = total / (total + med) if (total + med) > 0 else 0.0
-        # Novelty: max distance to catalog + nearest catalog id unknown here (title-level only).
-        nov = 1.0 - max([_cos(vecs[tid], c) for c in cat_list] or [0.0])
-        title, dossier = meta.get(tid, (f"TMDB {tid}", "{}"))
+        title, dossier = meta.get(tid, (client_titles.get(tid) or f"TMDB {tid}", "{}"))
         out.append(
             {
                 "tmdb_id": tid,
