@@ -1,14 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api-client";
+import { AnimatedNumber } from "@/components/primitives/AnimatedNumber";
 import { SkeletonTable } from "@/components/primitives/Skeleton";
 import { Dropdown } from "@/components/primitives/Dropdown";
 import { renderChipIcon } from "@/lib/chip-icons";
-import { scoreTunerRow, type TunerRadarRow } from "@/lib/acquisition";
+import { scoreTunerRow, type CatalogVersion, type TunerRadarRow } from "@/lib/acquisition";
 import {
   pickSpotlightSlate,
   scoreSpotlightCandidate,
@@ -58,23 +60,41 @@ function TunerCandidateCard({
             {row.title}
           </p>
           <p className="tnum text-xs text-[#888888]">TMDB {row.tmdb_id}</p>
-          <p className="tnum mt-1 text-sm font-bold text-emerald-300">
-            Net {row.demand >= 0 ? "+" : ""}
-            {row.demand} · {(row.wilson * 100).toFixed(0)}% sure
-          </p>
+          {row.status === "ranked" ? (
+            <p className="mt-1 flex items-center gap-1 text-sm font-bold text-emerald-300">
+              Net{" "}
+              <AnimatedNumber
+                value={`${row.demand >= 0 ? "+" : ""}${row.demand}`}
+                digitClassName="text-emerald-300"
+              />{" "}
+              · <AnimatedNumber value={(row.wilson * 100).toFixed(0)} digitClassName="text-emerald-300" />
+              % sure
+            </p>
+          ) : (
+            <p className="mt-1 text-sm font-bold text-amber-300">
+              {row.likes} {row.likes === 1 ? "like" : "likes"} · {row.nots}{" "}
+              {row.nots === 1 ? "pass" : "passes"} · waiting to rank
+            </p>
+          )}
         </div>
       </div>
-      <div className="tnum mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
-        <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
-          Taste match {row.affinity.toFixed(2)}
-        </span>
-        <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
-          New to catalog {row.novelty.toFixed(2)}
-        </span>
-        <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
-          {row.likes}↑ {row.nots}↓
-        </span>
-      </div>
+      {row.status === "ranked" ? (
+        <div className="tnum mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
+          <span className="flex items-center justify-center gap-1 rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
+            Taste match <AnimatedNumber value={row.affinity.toFixed(2)} />
+          </span>
+          <span className="flex items-center justify-center gap-1 rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
+            New to catalog <AnimatedNumber value={row.novelty.toFixed(2)} />
+          </span>
+          <span className="flex items-center justify-center gap-1 rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
+            <AnimatedNumber value={row.likes} />↑ <AnimatedNumber value={row.nots} />↓
+          </span>
+        </div>
+      ) : (
+        <p className="mt-2 rounded-[6px] border border-amber-500/25 bg-amber-500/10 px-2 py-1.5 text-center text-[11px] font-medium text-amber-300">
+          Ranking pending — press Run embeddings above
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap gap-1.5">
         {fit.reasons.map((r, i) => (
           <span
@@ -439,10 +459,16 @@ export function IntelligenceManager() {
     }
   }, [refreshPool]);
 
+  const [acquiredCount, setAcquiredCount] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState<CatalogVersion | null>(null);
+  const [radarTab, setRadarTab] = useState<"ranked" | "pending">("ranked");
+  const [reevalNote, setReevalNote] = useState<string | null>(null);
+
   const runRadarV2 = useCallback(async () => {
     if (radarLoading) return;
     if (!tunerVotesAll || tunerVotesAll.length === 0) {
       setRadarRows([]);
+      setAcquiredCount(0);
       return;
     }
     setRadarLoading(true);
@@ -457,7 +483,11 @@ export function IntelligenceManager() {
         users[v.userId] = entry;
         if (v.title) titles[v.tmdbId] = v.title;
       }
-      const rows = await apiFetch<TunerRadarRow[]>(
+      const res = await apiFetch<{
+        rows: TunerRadarRow[];
+        acquired: number;
+        catalog_version: CatalogVersion;
+      }>(
         "/api/v3/assets/radar/tuner",
         {
           method: "POST",
@@ -469,7 +499,9 @@ export function IntelligenceManager() {
         400,
         60_000,
       );
-      setRadarRows(Array.isArray(rows) ? rows : []);
+      setRadarRows(Array.isArray(res.rows) ? res.rows : []);
+      setAcquiredCount(res.acquired ?? 0);
+      setCatalogVersion(res.catalog_version ?? null);
     } catch (e) {
       setRadarError(e instanceof Error ? e.message : "Radar failed");
       setRadarRows(null);
@@ -483,16 +515,81 @@ export function IntelligenceManager() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tunerVotesAll]);
 
+  // Catalog-change watch: when ingest lands new READY titles, stored scores
+  // (novelty especially) are stale. Re-rank is a fast recompute — no model.
+  // Debounced by version stability: only refire after the version settles.
+  useEffect(() => {
+    if (tunerVotesAll === undefined || (tunerVotesAll?.length ?? 0) === 0) return;
+    let cancelled = false;
+    let lastSeen: string | null = null;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const v = await apiFetch<CatalogVersion>(
+          "/api/v3/library/version",
+          { cache: "no-store" },
+          0,
+          0,
+          10_000,
+        );
+        if (cancelled) return;
+        if (catalogVersion && v.etag !== catalogVersion.etag) {
+          if (lastSeen === v.etag) {
+            // Stable across two polls → ingest wave settled, re-evaluate.
+            const before = catalogVersion.count;
+            const gained = v.count - before;
+            setReevalNote(
+              gained > 0
+                ? `${gained} new ${gained === 1 ? "movie" : "movies"} landed — scores re-checked`
+                : "Catalog changed — scores re-checked",
+            );
+            await runRadarV2();
+            if (!cancelled) {
+              setTimeout(() => !cancelled && setReevalNote(null), 8000);
+            }
+            lastSeen = null;
+          } else {
+            lastSeen = v.etag;
+          }
+        } else if (!catalogVersion && v.etag) {
+          setCatalogVersion(v);
+        } else {
+          lastSeen = null;
+        }
+      } catch {
+        // Version probe is best-effort; radar still refreshes on votes/jobs.
+      }
+    };
+    const id = setInterval(() => void tick(), 10000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      if (settleTimer) clearTimeout(settleTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tunerVotesAll, catalogVersion]);
+
   const rankedRadarV2 = useMemo(() => {
     if (!radarRows) return null;
-    const rows = [...radarRows].sort((a, b) => {
-      if (radarSort === "wilson") return b.wilson - a.wilson;
-      if (radarSort === "affinity") return b.affinity - a.affinity;
-      if (radarSort === "novelty") return b.novelty - a.novelty;
-      return b.demand - a.demand || b.wilson - a.wilson;
-    });
+    const rows = radarRows
+      .filter((r) => r.status === "ranked")
+      .sort((a, b) => {
+        if (radarSort === "wilson") return b.wilson - a.wilson;
+        if (radarSort === "affinity") return b.affinity - a.affinity;
+        if (radarSort === "novelty") return b.novelty - a.novelty;
+        return b.demand - a.demand || b.wilson - a.wilson;
+      });
     return rows.map((row) => ({ row, fit: scoreTunerRow(row) }));
   }, [radarRows, radarSort]);
+
+  const pendingRadarV2 = useMemo(() => {
+    if (!radarRows) return null;
+    return radarRows
+      .filter((r) => r.status === "pending")
+      .sort((a, b) => b.voters - a.voters || b.demand - a.demand)
+      .map((row) => ({ row, fit: scoreTunerRow(row) }));
+  }, [radarRows]);
 
   if (movies === undefined) {
     return <SkeletonTable rows={6} label="Loading intelligence" />;
@@ -754,10 +851,15 @@ export function IntelligenceManager() {
         {/* Model controls: votes save instantly in Tuner; embeddings run ONLY here, on demand. */}
         <div className="mb-4 rounded-[10px] border border-[#282828] bg-[#1A1A1A] p-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="tnum mr-auto font-sans text-[12px] text-[#A8A8A8]">
-              {pool
-                ? `${pool.embedded}/${pool.total} ranked · model ${pool.model_loaded ? "IN RAM" : "unloaded"}`
-                : "Pool status…"}
+            <p className="mr-auto flex items-center gap-1 font-sans text-[12px] text-[#A8A8A8]">
+              {pool ? (
+                <>
+                  <AnimatedNumber value={pool.embedded} />/<AnimatedNumber value={pool.total} />
+                  <span>ranked · model {pool.model_loaded ? "IN RAM" : "unloaded"}</span>
+                </>
+              ) : (
+                "Pool status…"
+              )}
             </p>
             <button
               type="button"
@@ -777,6 +879,58 @@ export function IntelligenceManager() {
           </div>
           {embedMsg && <p className="tnum mt-2 font-sans text-[11px] text-[#888888]">{embedMsg}</p>}
         </div>
+        <AnimatePresence initial={false}>
+          {reevalNote && (
+            <motion.p
+              key="reeval"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+              className="mb-4 rounded-[10px] border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 font-sans text-[12px] font-medium text-emerald-300"
+              aria-live="polite"
+            >
+              {reevalNote}
+            </motion.p>
+          )}
+        </AnimatePresence>
+        {acquiredCount > 0 && (
+          <p className="mb-4 font-sans text-[12px] text-[#888888]">
+            {acquiredCount} voted {acquiredCount === 1 ? "title" : "titles"} already in the catalog — kept
+            out of the grid.
+          </p>
+        )}
+        <div className="mb-4 inline-flex h-10 items-center gap-1 rounded-[12px] border border-[#2C2C2C] bg-[#121212] p-1 shadow-sm">
+          {(
+            [
+              ["ranked", "Ranked"],
+              ["pending", "Pending"],
+            ] as const
+          ).map(([id, label]) => {
+            const active = radarTab === id;
+            const count = id === "ranked" ? (rankedRadarV2?.length ?? null) : (pendingRadarV2?.length ?? null);
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setRadarTab(id)}
+                className={`flex h-full items-center justify-center gap-1.5 rounded-[8px] px-3.5 font-sans text-xs transition-all duration-150 ${
+                  active
+                    ? "bg-[#282828] font-semibold text-white shadow-sm"
+                    : "font-medium text-[#888888] hover:bg-white/[0.04] hover:text-white"
+                }`}
+              >
+                <span>{label}</span>
+                {count !== null && (
+                  <span className="tnum rounded-[4px] bg-white/10 px-1.5 py-0.5 text-[10px] text-white/80">
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {radarTab === "ranked" && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           {(
             [
@@ -808,27 +962,69 @@ export function IntelligenceManager() {
             {radarLoading ? "Ranking…" : "Refresh"}
           </button>
         </div>
+        )}
         {radarLoading ? (
           <CandidateSkeletonGrid />
         ) : radarError ? (
           <p className="text-[13px] text-rose-300">Radar failed: {radarError}</p>
         ) : !tunerVotesAll ? (
           <p className="text-[13px] text-[#666666]">Loading tuner votes…</p>
-        ) : !rankedRadarV2 || rankedRadarV2.length === 0 ? (
+        ) : !rankedRadarV2 || !pendingRadarV2 || (rankedRadarV2.length === 0 && pendingRadarV2.length === 0) ? (
           <p className="text-[13px] text-[#888888]">
             No Tuner votes yet — rate streaming titles in Hafflix Intelligence → Tuner to build acquisition demand.
           </p>
+        ) : radarTab === "ranked" ? (
+          rankedRadarV2.length === 0 ? (
+            <p className="text-[13px] text-[#888888]">
+              Nothing ranked yet — everything voted is waiting in Pending. Press Run embeddings above.
+            </p>
+          ) : (
+            <motion.div layout className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <AnimatePresence initial={false} mode="popLayout">
+                {rankedRadarV2.map(({ row, fit }) => (
+                  <motion.div
+                    key={row.tmdb_id}
+                    layout
+                    initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.98 }}
+                    transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                  >
+                    <TunerCandidateCard
+                      row={row}
+                      fit={fit}
+                      posterUrl={(tunerVotesAll ?? []).find((v) => v.tmdbId === row.tmdb_id)?.posterUrl ?? null}
+                    />
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </motion.div>
+          )
+        ) : pendingRadarV2.length === 0 ? (
+          <p className="text-[13px] text-[#888888]">
+            Nothing waiting — every voted title is ranked. New votes land here until the next embed run.
+          </p>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {rankedRadarV2.map(({ row, fit }) => (
-              <TunerCandidateCard
-                key={row.tmdb_id}
-                row={row}
-                fit={fit}
-                posterUrl={(tunerVotesAll ?? []).find((v) => v.tmdbId === row.tmdb_id)?.posterUrl ?? null}
-              />
-            ))}
-          </div>
+          <motion.div layout className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <AnimatePresence initial={false} mode="popLayout">
+              {pendingRadarV2.map(({ row, fit }) => (
+                <motion.div
+                  key={row.tmdb_id}
+                  layout
+                  initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.98 }}
+                  transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <TunerCandidateCard
+                    row={row}
+                    fit={fit}
+                    posterUrl={(tunerVotesAll ?? []).find((v) => v.tmdbId === row.tmdb_id)?.posterUrl ?? null}
+                  />
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </motion.div>
         )}
       </Section>
     </div>

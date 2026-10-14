@@ -255,6 +255,32 @@ def library(request: Request = None, response: Response = None) -> list[LibraryA
         return result
 
 
+@router.get("/version")
+def library_version() -> dict[str, object]:
+    """Cheap catalog fingerprint: READY count + max touch + etag.
+
+    One indexed aggregate — no JSON, no joins, no disk walk. The Tuner radar
+    polls this to detect ingest landings and re-evaluate (fast re-rank, never
+    a model rerun).
+    """
+    import hashlib
+
+    from sqlalchemy import func, select
+
+    from app.db import Asset, SessionLocal
+
+    with SessionLocal() as session:
+        count, max_updated = session.execute(
+            select(func.count(Asset.id), func.max(Asset.updated_at)).where(Asset.state == "READY")
+        ).one()
+    version = {
+        "count": int(count or 0),
+        "max_updated_at": max_updated.isoformat() if max_updated else None,
+    }
+    version["etag"] = hashlib.sha256(f"{version['count']}|{version['max_updated_at']}".encode()).hexdigest()[:16]
+    return version
+
+
 @router.get("/spotlight", response_model=SpotlightStatus)
 def get_spotlight() -> SpotlightStatus:
     storage = LibraryStorage(settings.library_root)

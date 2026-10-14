@@ -420,19 +420,25 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
 
 
 @router.post("/radar/tuner")
-def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
+def radar_tuner(req: RadarVotesRequest) -> dict[str, object]:
     """Acquisition Radar v2 — Tuner votes ONLY. No catalog seeds, no fixed weights.
 
     Per-user Rocchio affinity averaged across voting users (dynamic), direct
     evidence (likes−nots) with Wilson lower-bound confidence (dynamic median
     credibility), novelty = max cosine distance to catalog (dynamic nearest
     neighbor). Returns sortable columns, never one blended hardcoded score.
+
+    Rows carry status ranked|pending (vector or not). Voted titles that have
+    since been ingested are dropped and counted as acquired. The response
+    carries the catalog fingerprint so the panel can detect ingest landings
+    and re-evaluate without any model rerun.
     """
+    import hashlib
     import json as _json
 
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
-    from app.db import SessionLocal, TunerTitle
+    from app.db import Asset, SessionLocal, TunerTitle
     from app.tuner.service import _cos, _centroid, catalog_vectors, pool_vectors, wilson_lower
 
     users = req.users or {}
@@ -444,10 +450,30 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
         disliked = [int(t) for t in (v.get("disliked") or []) if int(t) > 0][:200]
         per_user[uid] = (liked, disliked)
         all_ids |= set(liked) | set(disliked)
-    if not all_ids:
-        return []
 
-    vecs = pool_vectors(sorted(all_ids))
+    with SessionLocal() as session:
+        catalog_mark = session.execute(
+            select(func.count(Asset.id), func.max(Asset.updated_at)).where(Asset.state == "READY")
+        ).one()
+        catalog_ids = {
+            int(tid)
+            for (tid,) in session.execute(select(Asset.tmdb_id).where(Asset.tmdb_id.is_not(None))).all()
+            if tid
+        }
+    catalog_version = {
+        "count": int(catalog_mark[0] or 0),
+        "max_updated_at": catalog_mark[1].isoformat() if catalog_mark[1] else None,
+    }
+    catalog_version["etag"] = hashlib.sha256(
+        f"{catalog_version['count']}|{catalog_version['max_updated_at']}".encode()
+    ).hexdigest()[:16]
+
+    acquired = sorted(all_ids & catalog_ids)
+    open_ids = all_ids - catalog_ids
+    if not open_ids:
+        return {"rows": [], "acquired": len(acquired), "catalog_version": catalog_version}
+
+    vecs = pool_vectors(sorted(open_ids))
     # Never block radar on model load: unembedded voted ids get counts-only
     # rows below. Vectors land via explicit admin embed runs only.
 
@@ -472,14 +498,14 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
     cat_list = list(catalog.values())
 
     # Dynamic credibility: median total votes across candidates.
-    totals = {tid: sum(1 for _, (l, d) in per_user.items() if tid in l or tid in d) for tid in all_ids}
+    totals = {tid: sum(1 for _, (l, d) in per_user.items() if tid in l or tid in d) for tid in open_ids}
     med = sorted(totals.values())[len(totals) // 2] if totals else 1
 
     # Titles/meta for candidates.
     with SessionLocal() as session:
         rows = session.execute(
             select(TunerTitle.tmdb_id, TunerTitle.title, TunerTitle.dossier_json).where(
-                TunerTitle.tmdb_id.in_(sorted(all_ids))
+                TunerTitle.tmdb_id.in_(sorted(open_ids))
             )
         ).all()
     meta = {int(tid): (title, dossier) for tid, title, dossier in rows}
@@ -488,11 +514,12 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
     client_titles = {int(k): str(v) for k, v in (req.titles or {}).items()}
 
     out: list[dict[str, object]] = []
-    for tid in sorted(all_ids):
+    for tid in sorted(open_ids):
         likes = sum(1 for _, (l, _) in per_user.items() if tid in l)
         nots = sum(1 for _, (_, d) in per_user.items() if tid in d)
         total = likes + nots
-        if tid in vecs:
+        ranked = tid in vecs
+        if ranked:
             # Predicted affinity: mean cosine to each voting user's preference vector.
             sims = [_cos(vecs[tid], p) for p in pref.values() if p is not None]
             affinity = sum(sims) / len(sims) if sims else 0.0
@@ -508,6 +535,7 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
             {
                 "tmdb_id": tid,
                 "title": title,
+                "status": "ranked" if ranked else "pending",
                 "likes": likes,
                 "nots": nots,
                 "demand": demand,
@@ -520,7 +548,7 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
         )
     # Default order: demand desc, then wilson, then affinity — UI columns re-sort freely.
     out.sort(key=lambda r: (r["demand"], r["wilson"], r["affinity"]), reverse=True)
-    return out
+    return {"rows": out, "acquired": len(acquired), "catalog_version": catalog_version}
 
 
 @router.get("/{asset_id}/tmdb/search")

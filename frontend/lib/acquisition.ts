@@ -27,6 +27,8 @@ export interface AcquisitionCandidate {
 export interface TunerRadarRow {
   tmdb_id: number;
   title: string;
+  /** ranked = has a 256d vector; pending = voted, awaiting embed. */
+  status: "ranked" | "pending";
   likes: number;
   nots: number;
   demand: number;
@@ -35,6 +37,12 @@ export interface TunerRadarRow {
   credibility: number;
   novelty: number;
   voters: number;
+}
+
+export interface CatalogVersion {
+  count: number;
+  max_updated_at: string | null;
+  etag: string;
 }
 
 export interface AcquisitionFit {

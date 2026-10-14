@@ -89,12 +89,14 @@ export function formatStingerCountdownText(
   return `${prefix}${timeStr}`;
 }
 
-interface AnimatedDigitProps {
+export interface AnimatedDigitProps {
   char: string;
   order?: number;
+  /** Overrides the default white glyph (e.g. emerald stat text). */
+  className?: string;
 }
 
-export function AnimatedDigit({ char, order = 0 }: AnimatedDigitProps) {
+export function AnimatedDigit({ char, order = 0, className }: AnimatedDigitProps) {
   return (
     <span
       style={{ perspective: 300 }}
@@ -111,7 +113,7 @@ export function AnimatedDigit({ char, order = 0 }: AnimatedDigitProps) {
             delay: order * 0.04,
             ease: [0.22, 1, 0.36, 1],
           }}
-          className="inline-block font-mono font-semibold text-white tnum"
+          className={`inline-block font-mono font-semibold tnum ${className ?? "text-white"}`}
         >
           {char}
         </motion.span>

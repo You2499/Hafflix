@@ -10,6 +10,7 @@ function row(overrides: Partial<TunerRadarRow> = {}): TunerRadarRow {
   return {
     tmdb_id: 1,
     title: "Test Film",
+    status: "ranked",
     likes: 3,
     nots: 1,
     demand: 2,
