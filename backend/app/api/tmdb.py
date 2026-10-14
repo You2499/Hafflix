@@ -346,6 +346,46 @@ def tuner_embed_job(job_id: str) -> dict[str, object]:
     return job_status(job_id)
 
 
+@router.delete("/tuner/embeddings/{tmdb_id}")
+def tuner_embedding_clear_one(tmdb_id: int) -> dict[str, object]:
+    """Clear one title's vector (advanced). The dossier/title stay, so the
+    next radar fetch lists it as pending again. Votes (Convex) are untouched —
+    demand signal is independent of vectors."""
+    from app.db import SessionLocal, TunerTitle
+
+    with SessionLocal() as session:
+        row = session.get(TunerTitle, tmdb_id)
+        if row is None or not row.embedding_json:
+            return {"tmdb_id": tmdb_id, "cleared": False, "reason": "no vector stored"}
+        row.embedding_json = None
+        row.embedded_at = None
+        row.updated_at = utc_now()
+        session.commit()
+    return {"tmdb_id": tmdb_id, "cleared": True}
+
+
+@router.delete("/tuner/embeddings")
+def tuner_embeddings_wipe_all() -> dict[str, object]:
+    """Complete wipe: NULL every stored vector. Dossiers/titles stay, so ALL
+    voted titles return to Pending on next radar fetch. Votes (Convex)
+    untouched. Model is NOT loaded by this call."""
+    from sqlalchemy import func, select, update
+
+    from app.db import SessionLocal, TunerTitle
+
+    with SessionLocal() as session:
+        cleared = session.execute(
+            select(func.count()).select_from(TunerTitle).where(TunerTitle.embedding_json.is_not(None))
+        ).scalar() or 0
+        session.execute(
+            update(TunerTitle)
+            .where(TunerTitle.embedding_json.is_not(None))
+            .values(embedding_json=None, embedded_at=None, updated_at=utc_now())
+        )
+        session.commit()
+    return {"cleared": int(cleared)}
+
+
 @router.post("/tuner/embed/kill")
 def tuner_embed_kill() -> dict[str, object]:
     """Hard kill: stop any embed run after the current title, unload the model now.

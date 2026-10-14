@@ -7,6 +7,7 @@ import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api-client";
 import { AnimatedNumber } from "@/components/primitives/AnimatedNumber";
+import { TunerClearModal } from "@/components/admin/TunerClearModal";
 import { SkeletonTable } from "@/components/primitives/Skeleton";
 import { Dropdown } from "@/components/primitives/Dropdown";
 import { renderChipIcon } from "@/lib/chip-icons";
@@ -391,6 +392,7 @@ export function IntelligenceManager() {
   } | null>(null);
   const [embedRunning, setEmbedRunning] = useState(false);
   const [embedMsg, setEmbedMsg] = useState<string | null>(null);
+  const [clearOpen, setClearOpen] = useState(false);
 
   const refreshPool = useCallback(async () => {
     try {
@@ -996,6 +998,14 @@ export function IntelligenceManager() {
             >
               Kill model
             </button>
+            <button
+              type="button"
+              onClick={() => setClearOpen(true)}
+              className="h-8 rounded-[8px] border border-[#333333] bg-[#1A1A1A] px-3 text-[12px] font-medium text-[#A8A8A8] transition-colors hover:text-white disabled:opacity-40"
+              disabled={!rankedRadarV2 || rankedRadarV2.length === 0}
+            >
+              Clear…
+            </button>
           </div>
           {embedMsg && <p className="tnum mt-2 font-sans text-[11px] text-[#888888]">{embedMsg}</p>}
           {(embedRunning || embedLog.length > 0) && (
@@ -1051,6 +1061,18 @@ export function IntelligenceManager() {
             out of the grid.
           </p>
         )}
+        <TunerClearModal
+          open={clearOpen}
+          onClose={() => setClearOpen(false)}
+          ranked={(rankedRadarV2 ?? []).map(({ row }) => ({ tmdb_id: row.tmdb_id, title: row.title }))}
+          onCleared={() => {
+            // Backend vectors changed → re-derive everything. Convex votes
+            // are live (useQuery) and untouched by clears, so Pending
+            // repopulates from the same demand signal on refresh.
+            void refreshPool();
+            void runRadarV2();
+          }}
+        />
         <div className="mb-4 inline-flex h-10 items-center gap-1 rounded-[12px] border border-[#2C2C2C] bg-[#121212] p-1 shadow-sm">
           {(
             [
