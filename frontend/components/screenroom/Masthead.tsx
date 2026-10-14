@@ -9,6 +9,7 @@ import { api } from "@/convex/_generated/api";
 import { getViewerId } from "@/core/playback/watchState";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { getAvatarInitial, getAvatarPalette } from "@/components/auth/ProfileAvatar";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 
 interface MastheadProps {
   searchQuery: string;
@@ -58,6 +59,9 @@ export function Masthead({
 
   const username = session?.username ?? "";
   const avatarPalette = getAvatarPalette(username || "?");
+  // Hafflix Intelligence flag (Flags tab → hafflix-intelligence, realtime).
+  // Default true while loading so the entry never flickers for enabled profiles.
+  const intelligenceEnabled = useFeatureFlag("hafflix-intelligence", true);
   const avatarInitial = getAvatarInitial(username || "?");
   const liveUser = session
     ? users?.find(
@@ -309,18 +313,20 @@ export function Masthead({
                     <Settings className="h-4 w-4 text-[#8E8E8E]" aria-hidden="true" />
                     Settings
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenTaste?.();
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-[8px] px-3.5 py-2.5 text-left font-sans text-[13px] font-medium text-[#D4D4D4] transition-colors duration-150 ease-out outline-none hover:bg-[#1C1C1C] hover:text-white"
-                  >
-                    <Sparkles className="h-4 w-4 text-[#8E8E8E]" aria-hidden="true" />
-                    Hafflix Intelligence
-                  </button>
+                  {intelligenceEnabled && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenTaste?.();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-[8px] px-3.5 py-2.5 text-left font-sans text-[13px] font-medium text-[#D4D4D4] transition-colors duration-150 ease-out outline-none hover:bg-[#1C1C1C] hover:text-white"
+                    >
+                      <Sparkles className="h-4 w-4 text-[#8E8E8E]" aria-hidden="true" />
+                      Hafflix Intelligence
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"

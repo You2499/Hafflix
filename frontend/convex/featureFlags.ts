@@ -23,6 +23,13 @@ const FLAG_DEFS = [
       "Shows an enabled quality button in the player so the viewer can pick a rung manually. Off (default): the button stays visible but disabled and Auto ABR owns the ladder.",
     defaultEnabled: false,
   },
+  {
+    key: "hafflix-intelligence",
+    name: "Hafflix Intelligence",
+    description:
+      "Shows the Hafflix Intelligence entry in the profile menu and enables its modal (taste profile, top matches, Tuner). Off: the menu entry is removed entirely.",
+    defaultEnabled: true,
+  },
 ] as const;
 
 type FlagKey = (typeof FLAG_DEFS)[number]["key"];

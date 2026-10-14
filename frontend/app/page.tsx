@@ -25,6 +25,7 @@ import { useLibraryData } from "@/hooks/useLibraryData";
 import { useAdaptiveTint } from "@/hooks/useAdaptiveTint";
 import { useContinueWatching, ContinueItem } from "@/hooks/useContinueWatching";
 import { useCatalog } from "@/hooks/useCatalog";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { useDialogReturn } from "@/hooks/useDialogReturn";
 import { useCompletionSwap } from "@/hooks/useCompletionSwap";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -94,6 +95,9 @@ export default function HafflixPage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tasteOpen, setTasteOpen] = useState(false);
+  // Hafflix Intelligence flag — modal (and its menu entry in Masthead)
+  // unmount entirely when off. Default true while loading: no flicker.
+  const intelligenceEnabled = useFeatureFlag("hafflix-intelligence", true);
   // Deep-link id from `?title=` while the library is still loading.
   // The dialog stays open in skeleton mode until the asset resolves.
   const [pendingTitleId, setPendingTitleId] = useState<string | null>(null);
@@ -1119,7 +1123,7 @@ export default function HafflixPage() {
       />
 
       <TasteProfileModal
-        open={tasteOpen}
+        open={tasteOpen && intelligenceEnabled}
         onClose={() => setTasteOpen(false)}
         library={effectiveLibrary}
         tasteVector={viewerTasteVector}
