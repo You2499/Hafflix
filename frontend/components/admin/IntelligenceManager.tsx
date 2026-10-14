@@ -546,6 +546,9 @@ export function IntelligenceManager() {
           stage: job.stage ?? null,
         });
         setJobCurrent(job.current ?? null);
+        // Live glide: finished titles move Pending → Ranked mid-run.
+        // Quiet = no skeleton flash, list stays put.
+        if (i % 5 === 4) await runRadarV2(true);
         setEmbedMsg(
           `Job ${jobId.slice(0, 6)} · ${finished}/${job.total} ranked` +
             (job.failed > 0 ? ` · ${job.failed} failed` : "") +
@@ -595,14 +598,16 @@ export function IntelligenceManager() {
   const [radarTab, setRadarTab] = useState<"ranked" | "pending">("ranked");
   const [reevalNote, setReevalNote] = useState<string | null>(null);
 
-  const runRadarV2 = useCallback(async () => {
+  const runRadarV2 = useCallback(async (quiet?: boolean) => {
     if (radarLoading) return;
     if (!tunerVotesAll || tunerVotesAll.length === 0) {
       setRadarRows([]);
       setAcquiredCount(0);
       return;
     }
-    setRadarLoading(true);
+    // Quiet refresh keeps the stale list on screen (no skeleton flash) —
+    // used for live Pending → Ranked movement mid-run.
+    if (!quiet) setRadarLoading(true);
     setRadarError(null);
     try {
       const users: Record<string, { liked: number[]; disliked: number[] }> = {};
@@ -635,7 +640,7 @@ export function IntelligenceManager() {
       setCatalogVersion(res.catalog_version ?? null);
     } catch (e) {
       setRadarError(e instanceof Error ? e.message : "Radar failed");
-      setRadarRows(null);
+      if (!quiet) setRadarRows(null);
     } finally {
       setRadarLoading(false);
     }
