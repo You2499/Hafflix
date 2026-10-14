@@ -29,6 +29,10 @@ export interface TunerRadarRow {
   title: string;
   /** ranked = has a 256d vector; pending = voted, awaiting embed. */
   status: "ranked" | "pending";
+  overview?: string | null;
+  release_date?: string | null;
+  release_year?: string | number | null;
+  genres?: string[];
   likes: number;
   nots: number;
   demand: number;

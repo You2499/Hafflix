@@ -501,14 +501,30 @@ def radar_tuner(req: RadarVotesRequest) -> dict[str, object]:
     totals = {tid: sum(1 for _, (l, d) in per_user.items() if tid in l or tid in d) for tid in open_ids}
     med = sorted(totals.values())[len(totals) // 2] if totals else 1
 
-    # Titles/meta for candidates.
+    # Titles/meta for candidates (dossier carries overview/date/genres for the list).
     with SessionLocal() as session:
         rows = session.execute(
             select(TunerTitle.tmdb_id, TunerTitle.title, TunerTitle.dossier_json).where(
                 TunerTitle.tmdb_id.in_(sorted(open_ids))
             )
         ).all()
-    meta = {int(tid): (title, dossier) for tid, title, dossier in rows}
+    meta: dict[int, dict[str, object]] = {}
+    for tid, title, dossier_json in rows:
+        try:
+            dossier = _json.loads(dossier_json or "{}")
+            if not isinstance(dossier, dict):
+                dossier = {}
+        except Exception:
+            dossier = {}
+        meta[int(tid)] = {
+            "title": title,
+            "overview": dossier.get("overview") if isinstance(dossier.get("overview"), str) else None,
+            "release_date": dossier.get("release_date") if isinstance(dossier.get("release_date"), str) else None,
+            "release_year": dossier.get("year") or None,
+            "genres": [str(g) for g in (dossier.get("genres") or []) if g][:6]
+            if isinstance(dossier.get("genres"), list)
+            else [],
+        }
 
     # Client-known titles for pool-missing ids (counts-only rows stay informative).
     client_titles = {int(k): str(v) for k, v in (req.titles or {}).items()}
@@ -530,11 +546,16 @@ def radar_tuner(req: RadarVotesRequest) -> dict[str, object]:
         demand = likes - nots
         conf = wilson_lower(likes, total)
         credibility = total / (total + med) if (total + med) > 0 else 0.0
-        title, dossier = meta.get(tid, (client_titles.get(tid) or f"TMDB {tid}", "{}"))
+        info = meta.get(tid)
+        title = info["title"] if info else (client_titles.get(tid) or f"TMDB {tid}")
         out.append(
             {
                 "tmdb_id": tid,
                 "title": title,
+                "overview": (info["overview"] if info else None),
+                "release_date": (info["release_date"] if info else None),
+                "release_year": (info["release_year"] if info else None),
+                "genres": (info["genres"] if info else []),
                 "status": "ranked" if ranked else "pending",
                 "likes": likes,
                 "nots": nots,

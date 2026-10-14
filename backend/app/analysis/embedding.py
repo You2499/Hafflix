@@ -441,6 +441,8 @@ def build_tuner_document(enriched: dict[str, Any]) -> tuple[str, dict[str, Any]]
     dossier = {
         "tmdb_id": enriched.get("id"),
         "title": title,
+        "overview": overview,
+        "release_date": release_date,
         "year": year,
         "runtime_min": runtime if isinstance(runtime, int) else None,
         "cert": cert,

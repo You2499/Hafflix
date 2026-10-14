@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -30,38 +30,61 @@ function dot(a: number[], b: number[]): number {
   return s;
 }
 
-function TunerCandidateCard({
+function TunerRadarRowCard({
   row,
   fit,
   posterUrl,
+  processing,
 }: {
   row: TunerRadarRow;
   fit: { score: number; reasons: string[]; excluded: boolean };
   posterUrl?: string | null;
+  processing?: boolean;
 }) {
+  const meta: string[] = [];
+  if (row.release_year) meta.push(String(row.release_year));
+  if (row.release_date && row.release_date.length >= 7) meta.push(row.release_date.slice(0, 7));
+  if ((row.genres ?? []).length > 0) meta.push((row.genres ?? []).join(" · "));
   return (
-    <div className="rounded-[12px] border border-[#2A2A2A] bg-[#181818] p-3">
-      <div className="flex gap-3">
+    <div
+      id={`tuner-row-${row.tmdb_id}`}
+      className={`rounded-[12px] border bg-[#181818] p-3.5 transition-colors ${
+        processing ? "border-emerald-500/50" : "border-[#2A2A2A]"
+      }`}
+    >
+      <div className="flex gap-3.5">
         {posterUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={posterUrl}
             alt={`${row.title} poster`}
             loading="lazy"
-            className="aspect-[2/3] w-16 shrink-0 rounded-[8px] border border-[#2A2A2A] object-cover"
+            className="aspect-[2/3] w-20 shrink-0 self-start rounded-[8px] border border-[#2A2A2A] object-cover"
           />
         ) : (
-          <div className="flex aspect-[2/3] w-16 shrink-0 items-center justify-center rounded-[8px] border border-[#2A2A2A] bg-[#222222] text-[10px] text-[#777777]">
+          <div className="flex aspect-[2/3] w-20 shrink-0 items-center justify-center self-start rounded-[8px] border border-[#2A2A2A] bg-[#222222] text-[10px] text-[#777777]">
             No art
           </div>
         )}
-        <div className="min-w-0">
-          <p className="truncate text-[13px] font-semibold text-white" title={row.title}>
-            {row.title}
-          </p>
-          <p className="tnum text-xs text-[#888888]">TMDB {row.tmdb_id}</p>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="break-words text-[14px] font-semibold text-white">{row.title}</p>
+            <span className="tnum shrink-0 text-[11px] text-[#666666]">TMDB {row.tmdb_id}</span>
+          </div>
+          {meta.length > 0 && (
+            <p className="mt-0.5 truncate font-sans text-[11px] text-[#777777]">{meta.join(" · ")}</p>
+          )}
+          {row.overview ? (
+            <p className="mt-1.5 break-words font-sans text-[13px] leading-relaxed text-[#A8A8A8]">
+              {row.overview}
+            </p>
+          ) : (
+            <p className="mt-1.5 font-sans text-[12px] italic text-[#666666]">
+              Synopsis arrives with the next embed run.
+            </p>
+          )}
           {row.status === "ranked" ? (
-            <p className="mt-1 flex items-center gap-1 text-sm font-bold text-emerald-300">
+            <p className="mt-2 flex items-center gap-1 text-sm font-bold text-emerald-300">
               Net{" "}
               <AnimatedNumber
                 value={`${row.demand >= 0 ? "+" : ""}${row.demand}`}
@@ -69,43 +92,51 @@ function TunerCandidateCard({
               />{" "}
               · <AnimatedNumber value={(row.wilson * 100).toFixed(0)} digitClassName="text-emerald-300" />
               % sure
+              {processing && (
+                <span className="ml-2 inline-flex items-center gap-1 rounded-[6px] bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  processing now
+                </span>
+              )}
             </p>
           ) : (
-            <p className="mt-1 text-sm font-bold text-amber-300">
+            <p className="mt-2 text-sm font-bold text-amber-300">
               {row.likes} {row.likes === 1 ? "like" : "likes"} · {row.nots}{" "}
               {row.nots === 1 ? "pass" : "passes"} · waiting to rank
+              {processing && (
+                <span className="ml-2 inline-flex items-center gap-1 rounded-[6px] bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  processing now
+                </span>
+              )}
             </p>
           )}
+          {row.status === "ranked" && (
+            <div className="tnum mt-2 flex flex-wrap gap-1.5 text-[11px]">
+              <span className="flex items-center gap-1 rounded-[6px] bg-[#1E1E1E] px-2 py-1 text-[#B0B0B0]">
+                Taste match <AnimatedNumber value={row.affinity.toFixed(2)} />
+              </span>
+              <span className="flex items-center gap-1 rounded-[6px] bg-[#1E1E1E] px-2 py-1 text-[#B0B0B0]">
+                New to catalog <AnimatedNumber value={row.novelty.toFixed(2)} />
+              </span>
+              <span className="flex items-center gap-1 rounded-[6px] bg-[#1E1E1E] px-2 py-1 text-[#B0B0B0]">
+                <AnimatedNumber value={row.likes} />↑ <AnimatedNumber value={row.nots} />↓
+              </span>
+            </div>
+          )}
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {fit.reasons.map((r, i) => (
+              <span
+                key={`${i}-${r.slice(0, 12)}`}
+                className="rounded-[6px] border border-[#2A2A2A] bg-[#1E1E1E] px-1.5 py-0.5 text-[11px] text-[#B0B0B0]"
+              >
+                {r}
+              </span>
+            ))}
+          </div>
+          <p className="mt-2 text-[11px] text-[#666666]">Add it via Admin → Ingest → TMDB import.</p>
         </div>
       </div>
-      {row.status === "ranked" ? (
-        <div className="tnum mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
-          <span className="flex items-center justify-center gap-1 rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
-            Taste match <AnimatedNumber value={row.affinity.toFixed(2)} />
-          </span>
-          <span className="flex items-center justify-center gap-1 rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
-            New to catalog <AnimatedNumber value={row.novelty.toFixed(2)} />
-          </span>
-          <span className="flex items-center justify-center gap-1 rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
-            <AnimatedNumber value={row.likes} />↑ <AnimatedNumber value={row.nots} />↓
-          </span>
-        </div>
-      ) : (
-        <p className="mt-2 rounded-[6px] border border-amber-500/25 bg-amber-500/10 px-2 py-1.5 text-center text-[11px] font-medium text-amber-300">
-          Ranking pending — press Run embeddings above
-        </p>
-      )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {fit.reasons.map((r, i) => (
-          <span
-            key={`${i}-${r.slice(0, 12)}`}
-            className="rounded-[6px] border border-[#2A2A2A] bg-[#1E1E1E] px-1.5 py-0.5 text-[11px] text-[#B0B0B0]"
-          >
-            {r}
-          </span>
-        ))}
-      </div>
-      <p className="mt-2 text-[11px] text-[#666666]">Add it via Admin → Ingest → TMDB import.</p>
     </div>
   );
 }
@@ -351,7 +382,7 @@ export function IntelligenceManager() {
   const [radarRows, setRadarRows] = useState<TunerRadarRow[] | null>(null);
   const [radarLoading, setRadarLoading] = useState(false);
   const [radarError, setRadarError] = useState<string | null>(null);
-  const [radarSort, setRadarSort] = useState<"demand" | "wilson" | "affinity" | "novelty">("demand");
+  const [radarSort, setRadarSort] = useState<"demand" | "wilson" | "affinity">("demand");
   const [pool, setPool] = useState<{
     total: number;
     embedded: number;
@@ -379,12 +410,81 @@ export function IntelligenceManager() {
     void refreshPool();
   }, [refreshPool]);
 
+  const [jobProgress, setJobProgress] = useState<{
+    done: number;
+    total: number;
+    failed: number;
+    current: number | null;
+    stage: string | null;
+  } | null>(null);
+  const [jobCurrent, setJobCurrent] = useState<number | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  // Follow mode: while a job runs, keep the title being processed in view.
+  // Otherwise the list is free-scroll — nothing ever yanks it.
+  useEffect(() => {
+    if (!embedRunning || jobCurrent == null) return;
+    const el = document.getElementById(`tuner-row-${jobCurrent}`);
+    if (el && listRef.current?.contains(el)) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [embedRunning, jobCurrent]);
+  const [embedLog, setEmbedLog] = useState<string[]>([]);
+  const logRef = useRef<HTMLDivElement | null>(null);
+
+  const pushLog = useCallback((line: string) => {
+    setEmbedLog((prev) => [...prev.slice(-49), line]);
+  }, []);
+
+  useEffect(() => {
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
+  }, [embedLog.length]);
+
+  const titleOf = useCallback(
+    (tmdbId: number) => {
+      const hit = (tunerVotesAll ?? []).find((v) => v.tmdbId === tmdbId);
+      return hit?.title ?? `TMDB ${tmdbId}`;
+    },
+    [tunerVotesAll],
+  );
+
+  const rankedRadarV2 = useMemo(() => {
+    if (!radarRows) return null;
+    const rows = radarRows
+      .filter((r) => r.status === "ranked")
+      .sort((a, b) => {
+        if (radarSort === "wilson") return b.wilson - a.wilson;
+        if (radarSort === "affinity") return b.affinity - a.affinity;
+        return b.demand - a.demand || b.wilson - a.wilson;
+      });
+    return rows.map((row) => ({ row, fit: scoreTunerRow(row) }));
+  }, [radarRows, radarSort]);
+
+  const pendingRadarV2 = useMemo(() => {
+    if (!radarRows) return null;
+    return radarRows
+      .filter((r) => r.status === "pending")
+      .sort((a, b) => b.voters - a.voters || b.demand - a.demand)
+      .map((row) => ({ row, fit: scoreTunerRow(row) }));
+  }, [radarRows]);
+
+  // Display order = processing order: ranked in current sort, then pending.
+  // The embed job chews this exact queue first-to-last so the panel can
+  // follow which title is being processed right now.
+  const displayQueue = useMemo(() => {
+    const ids: number[] = [];
+    for (const { row } of rankedRadarV2 ?? []) ids.push(row.tmdb_id);
+    for (const { row } of pendingRadarV2 ?? []) ids.push(row.tmdb_id);
+    return [...new Set(ids)];
+  }, [rankedRadarV2, pendingRadarV2]);
+
   const runEmbeddings = useCallback(async () => {
-    if (embedRunning || !tunerVotesAll || tunerVotesAll.length === 0) return;
+    if (embedRunning || displayQueue.length === 0) return;
     setEmbedRunning(true);
     setEmbedMsg(null);
+    setJobProgress({ done: 0, total: displayQueue.length, failed: 0, current: null, stage: "starting" });
     try {
-      const ids = [...new Set(tunerVotesAll.map((v) => v.tmdbId))];
+      const ids = displayQueue;
       // Start is instant — the model runs in a background job (first run
       // loads 1.4G, takes minutes). Poll for progress below.
       const started = await apiFetch<{ job_id: string }>(
@@ -400,8 +500,11 @@ export function IntelligenceManager() {
         30_000,
       );
       const jobId = started.job_id;
-      setEmbedMsg(`Job ${jobId.slice(0, 6)} started · 0/${ids.length} ranked…`);
-      for (let i = 0; i < 600; i++) {
+      pushLog(`Job ${jobId.slice(0, 6)} started · ${ids.length} titles in display order`);
+      let lastDone = 0;
+      let lastFailed = 0;
+      let lastStage: string | null = null;
+      for (let i = 0; i < 1200; i++) {
         await new Promise((r) => setTimeout(r, 3000));
         const job = await apiFetch<{
           state: string;
@@ -421,26 +524,49 @@ export function IntelligenceManager() {
           15_000,
         );
         const finished = job.done + job.failed;
+        if (job.stage && job.stage !== lastStage) {
+          lastStage = job.stage;
+          if (/loading model/i.test(job.stage)) pushLog("Loading model into RAM…");
+        }
+        if (job.done > lastDone) {
+          for (let k = lastDone; k < job.done; k++) pushLog(`✓ ranked (${job.done}/${job.total})`);
+          lastDone = job.done;
+        }
+        if (job.failed > lastFailed) {
+          pushLog(`✗ ${job.failed - lastFailed} failed`);
+          lastFailed = job.failed;
+        }
+        setJobProgress({
+          done: job.done,
+          total: job.total,
+          failed: job.failed,
+          current: job.current,
+          stage: job.stage ?? null,
+        });
+        setJobCurrent(job.current ?? null);
         setEmbedMsg(
           `Job ${jobId.slice(0, 6)} · ${finished}/${job.total} ranked` +
-            (job.stage && job.state === "running" ? ` · ${job.stage}` : "") +
             (job.failed > 0 ? ` · ${job.failed} failed` : "") +
             (job.error ? ` · ${job.error}` : ""),
         );
         await refreshPool();
         if (job.state !== "running") {
-          if (job.state === "stopped") setEmbedMsg((m) => `${m} · stopped — model flushed next.`);
+          if (job.state === "stopped") pushLog("Stopped by admin — model flushed.");
+          else pushLog(job.failed > 0 ? `Done with ${job.failed} failures.` : "Done — refreshing scores…");
           break;
         }
       }
       await runRadarV2();
     } catch (e) {
-      setEmbedMsg(e instanceof Error ? `Embed run failed: ${e.message}` : "Embed run failed");
+      const msg = e instanceof Error ? `Embed run failed: ${e.message}` : "Embed run failed";
+      setEmbedMsg(msg);
+      pushLog(msg);
     } finally {
       setEmbedRunning(false);
+      setJobCurrent(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [embedRunning, tunerVotesAll, refreshPool]);
+  }, [embedRunning, displayQueue, refreshPool, pushLog]);
 
   const killModel = useCallback(async () => {
     try {
@@ -452,12 +578,15 @@ export function IntelligenceManager() {
         30_000,
       );
       setEmbedMsg("Model flushed from RAM.");
+      pushLog("Kill pressed — model flushed from RAM.");
     } catch (e) {
-      setEmbedMsg(e instanceof Error ? `Kill failed: ${e.message}` : "Kill failed");
+      const msg = e instanceof Error ? `Kill failed: ${e.message}` : "Kill failed";
+      setEmbedMsg(msg);
+      pushLog(msg);
     } finally {
       await refreshPool();
     }
-  }, [refreshPool]);
+  }, [refreshPool, pushLog]);
 
   const [acquiredCount, setAcquiredCount] = useState(0);
   const [catalogVersion, setCatalogVersion] = useState<CatalogVersion | null>(null);
@@ -569,27 +698,6 @@ export function IntelligenceManager() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tunerVotesAll, catalogVersion]);
-
-  const rankedRadarV2 = useMemo(() => {
-    if (!radarRows) return null;
-    const rows = radarRows
-      .filter((r) => r.status === "ranked")
-      .sort((a, b) => {
-        if (radarSort === "wilson") return b.wilson - a.wilson;
-        if (radarSort === "affinity") return b.affinity - a.affinity;
-        if (radarSort === "novelty") return b.novelty - a.novelty;
-        return b.demand - a.demand || b.wilson - a.wilson;
-      });
-    return rows.map((row) => ({ row, fit: scoreTunerRow(row) }));
-  }, [radarRows, radarSort]);
-
-  const pendingRadarV2 = useMemo(() => {
-    if (!radarRows) return null;
-    return radarRows
-      .filter((r) => r.status === "pending")
-      .sort((a, b) => b.voters - a.voters || b.demand - a.demand)
-      .map((row) => ({ row, fit: scoreTunerRow(row) }));
-  }, [radarRows]);
 
   if (movies === undefined) {
     return <SkeletonTable rows={6} label="Loading intelligence" />;
@@ -864,10 +972,22 @@ export function IntelligenceManager() {
             <button
               type="button"
               onClick={() => void runEmbeddings()}
-              disabled={embedRunning || !tunerVotesAll || tunerVotesAll.length === 0}
-              className="h-8 rounded-[8px] bg-white px-3 text-[12px] font-semibold text-black transition-opacity disabled:opacity-40"
+              disabled={embedRunning || !pendingRadarV2 || pendingRadarV2.length === 0}
+              title={
+                pendingRadarV2 && pendingRadarV2.length === 0
+                  ? "Nothing waiting to rank — button stays off so the model never loads for no reason"
+                  : "Rank every waiting title, top to bottom of the list"
+              }
+              className="flex h-8 items-center gap-1 rounded-[8px] bg-white px-3 text-[12px] font-semibold text-black transition-opacity disabled:opacity-40"
             >
-              {embedRunning ? "Embedding… (minutes)" : "Run embeddings"}
+              {embedRunning && jobProgress ? (
+                <>
+                  Embedding <AnimatedNumber value={jobProgress.done + jobProgress.failed} />
+                  /<AnimatedNumber value={jobProgress.total} />
+                </>
+              ) : (
+                "Run embeddings"
+              )}
             </button>
             <button
               type="button"
@@ -878,6 +998,37 @@ export function IntelligenceManager() {
             </button>
           </div>
           {embedMsg && <p className="tnum mt-2 font-sans text-[11px] text-[#888888]">{embedMsg}</p>}
+          {(embedRunning || embedLog.length > 0) && (
+            <div className="mt-3">
+              <div className="h-1.5 overflow-hidden rounded-full bg-[#242424]">
+                <motion.div
+                  className="h-full rounded-full bg-emerald-500/80"
+                  initial={false}
+                  animate={{
+                    width: `${
+                      jobProgress && jobProgress.total > 0
+                        ? Math.round(
+                            ((jobProgress.done + jobProgress.failed) / jobProgress.total) * 100,
+                          )
+                        : 0
+                    }%`,
+                  }}
+                  transition={{ duration: 0.5, ease: "easeOut" }}
+                />
+              </div>
+              <div
+                ref={logRef}
+                aria-live="polite"
+                className="scrollbar-none mt-2 max-h-32 overflow-y-auto rounded-[8px] border border-[#242424] bg-[#101010] p-2.5 font-sans text-[11px] leading-relaxed text-[#A8A8A8]"
+              >
+                {embedLog.length === 0 ? (
+                  <p className="text-[#666666]">Starting…</p>
+                ) : (
+                  embedLog.map((line, i) => <p key={`${i}-${line.slice(0, 16)}`}>{line}</p>)
+                )}
+              </div>
+            </div>
+          )}
         </div>
         <AnimatePresence initial={false}>
           {reevalNote && (
@@ -937,7 +1088,6 @@ export function IntelligenceManager() {
               ["demand", "Net likes"],
               ["wilson", "Confidence"],
               ["affinity", "Taste match"],
-              ["novelty", "New to catalog"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -953,14 +1103,6 @@ export function IntelligenceManager() {
               {label}
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => void runRadarV2()}
-            disabled={radarLoading}
-            className="ml-auto h-8 rounded-[8px] border border-[#333333] bg-[#1A1A1A] px-3 text-[12px] font-medium text-white hover:border-[#555555] disabled:opacity-40"
-          >
-            {radarLoading ? "Ranking…" : "Refresh"}
-          </button>
         </div>
         )}
         {radarLoading ? (
@@ -979,7 +1121,7 @@ export function IntelligenceManager() {
               Nothing ranked yet — everything voted is waiting in Pending. Press Run embeddings above.
             </p>
           ) : (
-            <motion.div layout className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div ref={listRef} className="scrollbar-none max-h-[560px] space-y-3 overflow-y-auto pr-1">
               <AnimatePresence initial={false} mode="popLayout">
                 {rankedRadarV2.map(({ row, fit }) => (
                   <motion.div
@@ -990,22 +1132,23 @@ export function IntelligenceManager() {
                     exit={{ opacity: 0, scale: 0.98 }}
                     transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
                   >
-                    <TunerCandidateCard
+                    <TunerRadarRowCard
                       row={row}
                       fit={fit}
                       posterUrl={(tunerVotesAll ?? []).find((v) => v.tmdbId === row.tmdb_id)?.posterUrl ?? null}
+                      processing={embedRunning && jobCurrent === row.tmdb_id}
                     />
                   </motion.div>
                 ))}
               </AnimatePresence>
-            </motion.div>
+            </div>
           )
         ) : pendingRadarV2.length === 0 ? (
           <p className="text-[13px] text-[#888888]">
             Nothing waiting — every voted title is ranked. New votes land here until the next embed run.
           </p>
         ) : (
-          <motion.div layout className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div ref={listRef} className="scrollbar-none max-h-[560px] space-y-3 overflow-y-auto pr-1">
             <AnimatePresence initial={false} mode="popLayout">
               {pendingRadarV2.map(({ row, fit }) => (
                 <motion.div
@@ -1016,15 +1159,16 @@ export function IntelligenceManager() {
                   exit={{ opacity: 0, scale: 0.98 }}
                   transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
                 >
-                  <TunerCandidateCard
+                  <TunerRadarRowCard
                     row={row}
                     fit={fit}
                     posterUrl={(tunerVotesAll ?? []).find((v) => v.tmdbId === row.tmdb_id)?.posterUrl ?? null}
+                    processing={embedRunning && jobCurrent === row.tmdb_id}
                   />
                 </motion.div>
               ))}
             </AnimatePresence>
-          </motion.div>
+          </div>
         )}
       </Section>
     </div>
