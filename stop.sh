@@ -120,6 +120,7 @@ repo_scoped_pids() {
 }
 
 kill_pids "Supervisor Daemon" $(collect_pids "start\.sh") || failed=1
+kill_pids "Tuner Embed Workers" $(repo_scoped_pids "spawn_main") || failed=1
 kill_pids "Backend (:8000 Listen)" $(port_pids "$BACKEND_PORT") || failed=1
 kill_pids "Uvicorn Engine" $(collect_pids "uvicorn app.main") || failed=1
 kill_pids "Dev Frontend (:3000)" $(port_pids "$FRONTEND_PORT") || failed=1

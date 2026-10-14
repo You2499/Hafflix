@@ -40,16 +40,36 @@ def model_loaded() -> bool:
 
 
 def kill_embeddings() -> dict[str, object]:
-    """Hard kill: stop any harvest after the current title, unload the model now.
+    """Hard kill: TERMINATE the worker process mid-encode if needed, unload.
 
-    Frees the ~1.4G weights + GPU cache immediately. Safe to call anytime;
-    the next explicit embed run reloads lazily.
+    Frees the ~1.4G weights + GPU cache immediately, even mid-title. Safe to
+    call anytime; the next explicit embed run spawns fresh.
     """
     _HARVEST_STOP.set()
     with _EMBED_JOBS_LOCK:
         for job in _EMBED_JOBS.values():
-            if job["state"] == "running":
-                job["state"] = "stopping"
+            proc = job.get("proc")
+            status = job.get("status")
+            try:
+                if status is not None:
+                    status["state"] = "stopped"
+            except Exception:
+                pass
+            job["state"] = "stopped"
+            if proc is not None and proc.is_alive():
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+        for job in _EMBED_JOBS.values():
+            proc = job.get("proc")
+            if proc is not None and proc.is_alive():
+                proc.join(timeout=10)
+                if proc.is_alive():
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
     try:
         from app.analysis.embedding import embedding_engine
 
@@ -375,14 +395,158 @@ def ensure_harvest_async(limit: int = 60) -> None:
 
 
 # Explicit admin embed jobs: POST returns instantly with a job id; the model
-# (1.4G first load + per-title enrich/encode) runs in a daemon thread while
-# the panel polls for progress. Kill stops after the current title.
+# (1.4G first load + per-title enrich/encode) runs in a SPAWNED CHILD PROCESS
+# while the panel polls for progress. Threads can never be force-stopped, so
+# a wedged encode would wedge the job forever — a child process can always be
+# terminated, which is what makes Kill a REAL hard kill. The API process
+# itself never loads torch, so the laptop stays lean.
 _EMBED_JOBS: dict[str, dict[str, Any]] = {}
 _EMBED_JOBS_LOCK = threading.Lock()
 
 
+def _embed_job_child(queue: list[int], status: Any, stop_ev: Any) -> None:
+    """Child-process entry: load the model once, embed every queued title.
+
+    Fresh interpreter (spawn): own engine, own DB connections, own locks.
+    Reports a heartbeat per stage so a wedge is diagnosable, never silent.
+    """
+    import time as _t
+
+    def beat(stage: str, current: int | None) -> None:
+        try:
+            status["stage"] = stage
+            status["current"] = current
+            status["beat"] = _t.monotonic()
+        except Exception:
+            pass
+
+    try:
+        from sqlalchemy import select
+
+        from app.db import SessionLocal, TunerTitle
+
+        # Skip titles that already have vectors BEFORE loading the 1.4G model —
+        # a fully-ranked rerun exits in milliseconds without touching RAM.
+        with SessionLocal() as session:
+            have = {
+                int(r[0])
+                for r in session.execute(
+                    select(TunerTitle.tmdb_id).where(
+                        TunerTitle.tmdb_id.in_(queue), TunerTitle.embedding_json.is_not(None)
+                    )
+                ).all()
+            }
+        queue = [t for t in queue if t not in have]
+        status["total"] = len(queue)
+        if not queue:
+            status["state"] = "done"
+            return
+
+        from app.analysis.embedding import build_tuner_document, embedding_engine
+        from app.config import settings
+        from app.tmdb.client import TmdbClient
+
+        beat("loading model", None)
+        _ = embedding_engine.model  # 1.4G, ~15-60s first time
+        beat("model ready", None)
+        try:
+            client = TmdbClient(settings.tmdb_read_token)
+        except Exception as exc:
+            status["state"] = "error"
+            status["error"] = f"TMDB not configured: {exc}"
+            return
+        for tid in queue:
+            if stop_ev.is_set():
+                status["state"] = "stopped"
+                break
+            beat(f"fetching TMDB {tid}", tid)
+            try:
+                enriched = client.tuner_enriched(tid)
+            except Exception as exc:
+                status["failed"] += 1
+                status["failed_ids"] = [*status["failed_ids"], tid][:50]
+                log.warning("[TUNER] job enrich %s failed: %s", tid, exc)
+                continue
+            if not enriched or not enriched.get("title"):
+                status["failed"] += 1
+                status["failed_ids"] = [*status["failed_ids"], tid][:50]
+                continue
+            doc, dossier = build_tuner_document(enriched)
+            beat(f"fetching art {tid}", tid)
+            images = fetch_poster_images(
+                dossier.get("poster_path") if isinstance(dossier.get("poster_path"), str) else None,
+                dossier.get("backdrop_paths") if isinstance(dossier.get("backdrop_paths"), list) else [],
+            )
+            if stop_ev.is_set():
+                for im in images:
+                    try:
+                        im.close()
+                    except Exception:
+                        pass
+                status["state"] = "stopped"
+                break
+            beat(f"encoding {tid}", tid)
+            try:
+                vec = embedding_engine.embed_tuner_title(doc, images)
+            except Exception as exc:
+                status["failed"] += 1
+                status["failed_ids"] = [*status["failed_ids"], tid][:50]
+                log.warning("[TUNER] job encode %s failed: %s", tid, exc)
+                continue
+            finally:
+                for im in images:
+                    try:
+                        im.close()
+                    except Exception:
+                        pass
+            beat(f"saving {tid}", tid)
+            try:
+                import json as _json
+
+                from app.db import SessionLocal, TunerTitle, utc_now
+
+                with SessionLocal() as session:
+                    row = session.get(TunerTitle, tid)
+                    payload = {
+                        "title": str(enriched.get("title") or ""),
+                        "doc_text": doc,
+                        "dossier_json": _json.dumps(dossier),
+                        "embedding_json": _json.dumps(vec),
+                        "model_id": embedding_engine.model_id,
+                        "sources_json": _json.dumps([]),
+                        "popularity": float(enriched.get("popularity") or 0.0)
+                        if isinstance(enriched.get("popularity"), (int, float))
+                        else None,
+                        "embedded_at": utc_now(),
+                        "updated_at": utc_now(),
+                    }
+                    if row is None:
+                        session.add(TunerTitle(tmdb_id=tid, **payload))
+                    else:
+                        for k, v in payload.items():
+                            setattr(row, k, v)
+                    session.commit()
+                status["done"] += 1
+            except Exception as exc:
+                status["failed"] += 1
+                status["failed_ids"] = [*status["failed_ids"], tid][:50]
+                log.warning("[TUNER] job save %s failed: %s", tid, exc)
+        else:
+            status["state"] = "done"
+    except Exception as exc:
+        status["state"] = "error"
+        status["error"] = str(exc)
+    finally:
+        try:
+            status["current"] = None
+            status["beat"] = _t.monotonic()
+        except Exception:
+            pass
+
+
 def start_embed_job(tmdb_ids: list[int]) -> dict[str, Any]:
     """Start one embed job (single-flight — a running job is returned as-is)."""
+    import multiprocessing as _mp
     import uuid
 
     _HARVEST_STOP.clear()
@@ -392,64 +556,70 @@ def start_embed_job(tmdb_ids: list[int]) -> dict[str, Any]:
     queue = [t for t in wanted if not (t in seen or seen.add(t))]
     with _EMBED_JOBS_LOCK:
         for job_id, job in _EMBED_JOBS.items():
-            if job["state"] == "running":
+            proc = job.get("proc")
+            if job["state"] == "running" and proc is not None and proc.is_alive():
                 return {"job_id": job_id, **job_status(job_id)}
+            if job["state"] == "running":
+                # Process gone without updating status (crash/kill): reconcile.
+                job["state"] = "error"
+                job["error"] = job.get("error") or "worker process exited unexpectedly"
         job_id = uuid.uuid4().hex[:12]
-        _EMBED_JOBS[job_id] = {
-            "state": "running",
-            "queue": queue,
-            "done": 0,
-            "failed": 0,
-            "failed_ids": [],
-            "current": None,
-            "error": None,
-        }
-
-    def _run() -> None:
-        job = _EMBED_JOBS[job_id]
-        try:
-            for tid in queue:
-                if _HARVEST_STOP.is_set():
-                    job["state"] = "stopped"
-                    break
-                job["current"] = tid
-                try:
-                    if ensure_tuner_title(tid):
-                        job["done"] += 1
-                    else:
-                        job["failed"] += 1
-                        job["failed_ids"].append(tid)
-                except Exception as exc:
-                    log.warning("[TUNER] embed job %s title %s failed: %s", job_id, tid, exc)
-                    job["failed"] += 1
-                    job["failed_ids"].append(tid)
-            else:
-                job["state"] = "done"
-        except Exception as exc:
-            job["state"] = "error"
-            job["error"] = str(exc)
-        finally:
-            job["current"] = None
-
-    threading.Thread(target=_run, name=f"tuner-embed-{job_id}", daemon=True).start()
-    return {"job_id": job_id, **job_status(job_id)}
+        ctx = _mp.get_context("spawn")
+        manager = ctx.Manager()
+        status = manager.dict(
+            {
+                "state": "running",
+                "done": 0,
+                "failed": 0,
+                "failed_ids": [],
+                "total": len(queue),
+                "current": None,
+                "stage": "starting",
+                "beat": time.monotonic(),
+                "error": None,
+            }
+        )
+        stop_ev = ctx.Event()
+        proc = ctx.Process(
+            target=_embed_job_child, args=(queue, status, stop_ev), name=f"tuner-embed-{job_id}", daemon=True
+        )
+        proc.start()
+        _EMBED_JOBS[job_id] = {"state": "running", "proc": proc, "status": status, "stop": stop_ev}
+        return {"job_id": job_id, **job_status(job_id)}
 
 
 def job_status(job_id: str) -> dict[str, Any]:
     job = _EMBED_JOBS.get(job_id)
     if job is None:
         return {"state": "unknown", "done": 0, "failed": 0, "total": 0, "pending": 0}
-    total = len(job["queue"])
-    finished = job["done"] + job["failed"]
+    proc = job.get("proc")
+    try:
+        s = dict(job["status"])
+    except Exception:
+        s = {}
+    state = s.get("state", "running")
+    if state == "running" and proc is not None and not proc.is_alive():
+        # Child exited without a final state (crash or SIGTERM): say so.
+        if proc.exitcode not in (0, None):
+            state = "error"
+            s["error"] = f"worker exited (code {proc.exitcode})"
+        else:
+            state = s.get("state", "done")
+    total = int(s.get("total", 0))
+    done = int(s.get("done", 0))
+    failed = int(s.get("failed", 0))
+    beat = float(s.get("beat", 0.0) or 0.0)
     return {
-        "state": job["state"],
-        "done": job["done"],
-        "failed": job["failed"],
-        "failed_ids": list(job["failed_ids"])[:12],
+        "state": state,
+        "done": done,
+        "failed": failed,
+        "failed_ids": list(s.get("failed_ids") or [])[:12],
         "total": total,
-        "pending": max(0, total - finished),
-        "current": job["current"],
-        "error": job["error"],
+        "pending": max(0, total - done - failed),
+        "current": s.get("current"),
+        "stage": s.get("stage") or ("starting" if state == "running" else state),
+        "stuck_seconds": round(max(0.0, time.monotonic() - beat), 1) if state == "running" and beat else 0.0,
+        "error": s.get("error"),
     }
 
 

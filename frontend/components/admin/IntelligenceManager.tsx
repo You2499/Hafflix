@@ -390,6 +390,9 @@ export function IntelligenceManager() {
           total: number;
           pending: number;
           current: number | null;
+          stage?: string | null;
+          stuck_seconds?: number;
+          error?: string | null;
         }>(
           `/api/v3/assets/tuner/embed/job/${jobId}`,
           { cache: "no-store" },
@@ -400,8 +403,9 @@ export function IntelligenceManager() {
         const finished = job.done + job.failed;
         setEmbedMsg(
           `Job ${jobId.slice(0, 6)} · ${finished}/${job.total} ranked` +
-            (job.current ? ` · on TMDB ${job.current}` : "") +
-            (job.failed > 0 ? ` · ${job.failed} failed` : ""),
+            (job.stage && job.state === "running" ? ` · ${job.stage}` : "") +
+            (job.failed > 0 ? ` · ${job.failed} failed` : "") +
+            (job.error ? ` · ${job.error}` : ""),
         );
         await refreshPool();
         if (job.state !== "running") {
