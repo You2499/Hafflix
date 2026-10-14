@@ -231,20 +231,20 @@ function TopTunerCard({
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-4">
-          <div className="flex items-baseline justify-between gap-2">
-            <h4 className="truncate font-sans text-[15px] font-semibold text-white" title={card.title}>
+          <div className="flex items-start justify-between gap-2">
+            <h4 className="min-w-0 flex-1 break-words font-sans text-[15px] font-semibold leading-snug text-white">
               {card.title}
             </h4>
-            <span className="tnum shrink-0 font-sans text-xs text-[#888888]">
+            <span className="tnum shrink-0 pt-0.5 font-sans text-xs text-[#888888]">
               {meta.length > 0 ? meta.join(" · ") : "—"}
             </span>
           </div>
           {(card.genres ?? []).length > 0 && (
-            <p className="truncate font-sans text-[11px] text-[#777777]">
+            <p className="break-words font-sans text-[11px] leading-snug text-[#777777]">
               {(card.genres ?? []).join(" · ")}
             </p>
           )}
-          <p className="line-clamp-3 font-sans text-[13px] leading-relaxed text-[#A8A8A8]">
+          <p className="scrollbar-none min-h-0 overflow-y-auto font-sans text-[13px] leading-relaxed text-[#A8A8A8]">
             {card.overview || details?.tagline || "No synopsis."}
           </p>
 
@@ -612,10 +612,6 @@ export function TunerSection() {
               Like
             </button>
           </div>
-
-          <p className="mt-2 text-center font-sans text-[11px] text-[#666666]">
-            Drag, tap, or use ← → to rate
-          </p>
         </div>
       )}
     </div>

@@ -53,20 +53,24 @@ export function wilsonLowerBound(likes: number, total: number, z = 1.96): number
   return Math.max(0, (center - margin) / denom);
 }
 
-/** Human-readable audit trail from Tuner columns — no weights, just evidence. */
+/** Plain-word audit trail from Tuner columns — no weights, no jargon, just evidence. */
 export function tunerReasons(row: TunerRadarRow): string[] {
   const reasons: string[] = [];
-  reasons.push(
-    row.demand > 0
-      ? `Tuner demand: ${row.likes} like · ${row.nots} pass`
-      : row.demand < 0
-        ? `Tuner lean: ${row.nots} pass · ${row.likes} like`
-        : `Tuner split: ${row.likes} like · ${row.nots} pass`,
-  );
-  reasons.push(`Confidence ${(row.wilson * 100).toFixed(0)}% Wilson`);
-  if (row.voters > 0) reasons.push(`${row.voters} voters · credibility ${(row.credibility * 100).toFixed(0)}%`);
-  if (row.affinity !== 0) reasons.push(`Affinity ${row.affinity >= 0 ? "+" : ""}${row.affinity.toFixed(2)} Rocchio`);
-  reasons.push(`Novelty ${row.novelty.toFixed(2)} vs catalog`);
+  const likeWord = row.likes === 1 ? "like" : "likes";
+  const passWord = row.nots === 1 ? "pass" : "passes";
+  reasons.push(`${row.likes} ${likeWord} · ${row.nots} ${passWord}`);
+  const voteWord = row.voters === 1 ? "vote" : "votes";
+  reasons.push(`${(row.wilson * 100).toFixed(0)}% sure · ${row.voters} ${voteWord}`);
+  if (row.affinity !== 0) {
+    reasons.push(`Matches viewer taste ${row.affinity >= 0 ? "+" : ""}${row.affinity.toFixed(2)}`);
+  } else {
+    reasons.push("Taste ranking pending");
+  }
+  if (row.novelty !== 0) {
+    reasons.push(`New to our catalog ${row.novelty.toFixed(2)}`);
+  } else {
+    reasons.push("Catalog check pending");
+  }
   return reasons;
 }
 

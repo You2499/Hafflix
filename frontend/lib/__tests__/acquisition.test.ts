@@ -27,9 +27,9 @@ describe("acquisition v2 (tuner-only)", () => {
     const fit = scoreTunerRow(row());
     expect(fit.excluded).toBe(false);
     expect(fit.score).toBe(2);
-    expect(fit.reasons.some((r) => r.includes("3 like"))).toBe(true);
-    expect(fit.reasons.some((r) => r.includes("Wilson"))).toBe(true);
-    expect(fit.reasons.some((r) => r.includes("Rocchio"))).toBe(true);
+    expect(fit.reasons.some((r) => r.includes("3 likes"))).toBe(true);
+    expect(fit.reasons.some((r) => r.includes("sure"))).toBe(true);
+    expect(fit.reasons.some((r) => r.includes("taste"))).toBe(true);
   });
 
   it("wilson bounds confidence without priors", () => {
@@ -41,9 +41,9 @@ describe("acquisition v2 (tuner-only)", () => {
     expect(many).toBeLessThanOrEqual(1);
   });
 
-  it("handles negative demand as lean-against", () => {
+  it("handles negative demand as more passes than likes", () => {
     const fit = scoreTunerRow(row({ likes: 1, nots: 4, demand: -3 }));
     expect(fit.score).toBe(-3);
-    expect(fit.reasons.some((r) => r.includes("lean"))).toBe(true);
+    expect(fit.reasons.some((r) => r.includes("4 passes"))).toBe(true);
   });
 });

@@ -59,17 +59,17 @@ function TunerCandidateCard({
           </p>
           <p className="tnum text-xs text-[#888888]">TMDB {row.tmdb_id}</p>
           <p className="tnum mt-1 text-sm font-bold text-emerald-300">
-            Demand {row.demand >= 0 ? "+" : ""}
-            {row.demand} · Wilson {(row.wilson * 100).toFixed(0)}%
+            Net {row.demand >= 0 ? "+" : ""}
+            {row.demand} · {(row.wilson * 100).toFixed(0)}% sure
           </p>
         </div>
       </div>
       <div className="tnum mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
         <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
-          Affinity {row.affinity.toFixed(2)}
+          Taste match {row.affinity.toFixed(2)}
         </span>
         <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
-          Novelty {row.novelty.toFixed(2)}
+          New to catalog {row.novelty.toFixed(2)}
         </span>
         <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
           {row.likes}↑ {row.nots}↓
@@ -641,21 +641,28 @@ export function IntelligenceManager() {
       {/* Global acquisition radar */}
       <Section
         title="Acquisition radar · Tuner-only"
-        desc="EmbeddingGemma 256d Rocchio affinity + direct Tuner votes. No catalog seeds, no fixed weights — sortable columns from live data."
+        desc="Direct Tuner votes from viewers. Sort by what's wanted, what's certain, what matches taste, or what's new to us."
       >
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          {(["demand", "wilson", "affinity", "novelty"] as const).map((key) => (
+          {(
+            [
+              ["demand", "Net likes"],
+              ["wilson", "Confidence"],
+              ["affinity", "Taste match"],
+              ["novelty", "New to catalog"],
+            ] as const
+          ).map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setRadarSort(key)}
-              className={`h-8 rounded-[8px] border px-3 text-[12px] font-medium capitalize transition-colors ${
+              className={`h-8 rounded-[8px] border px-3 text-[12px] font-medium transition-colors ${
                 radarSort === key
                   ? "border-white/40 bg-white text-black"
                   : "border-[#333333] bg-[#1A1A1A] text-[#A8A8A8] hover:text-white"
               }`}
             >
-              {key}
+              {label}
             </button>
           ))}
           <button
