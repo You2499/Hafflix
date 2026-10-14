@@ -36,11 +36,13 @@ function TunerRadarRowCard({
   fit,
   posterUrl,
   processing,
+  fresh,
 }: {
   row: TunerRadarRow;
   fit: { score: number; reasons: string[]; excluded: boolean };
   posterUrl?: string | null;
   processing?: boolean;
+  fresh?: boolean;
 }) {
   const meta: string[] = [];
   if (row.release_year) meta.push(String(row.release_year));
@@ -97,6 +99,11 @@ function TunerRadarRowCard({
                 <span className="ml-2 inline-flex items-center gap-1 rounded-[6px] bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                   processing now
+                </span>
+              )}
+              {fresh && !processing && (
+                <span className="ml-2 inline-flex items-center gap-1 rounded-[6px] bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  ✓ just ranked
                 </span>
               )}
             </p>
@@ -431,24 +438,10 @@ export function IntelligenceManager() {
       el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }, [embedRunning, jobCurrent]);
-  const [embedLog, setEmbedLog] = useState<string[]>([]);
-  const logRef = useRef<HTMLDivElement | null>(null);
-
-  const pushLog = useCallback((line: string) => {
-    setEmbedLog((prev) => [...prev.slice(-49), line]);
-  }, []);
-
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
-  }, [embedLog.length]);
-
-  const titleOf = useCallback(
-    (tmdbId: number) => {
-      const hit = (tunerVotesAll ?? []).find((v) => v.tmdbId === tmdbId);
-      return hit?.title ?? `TMDB ${tmdbId}`;
-    },
-    [tunerVotesAll],
-  );
+  // Titles pending when the current run started. Completed ones keep
+  // showing INSIDE Pending with live numbers until the run ends — that's the
+  // whole point of the flip animations. Cleared on finish/stop/error.
+  const [runBaseline, setRunBaseline] = useState<number[] | null>(null);
 
   const rankedRadarV2 = useMemo(() => {
     if (!radarRows) return null;
@@ -469,6 +462,24 @@ export function IntelligenceManager() {
       .sort((a, b) => b.voters - a.voters || b.demand - a.demand)
       .map((row) => ({ row, fit: scoreTunerRow(row) }));
   }, [radarRows]);
+
+  // Just-ranked this run: finished titles stay visible inside Pending with
+  // their fresh numbers (animated) instead of vanishing to Ranked mid-read.
+  const justRankedV2 = useMemo(() => {
+    if (!radarRows || !runBaseline) return [];
+    const base = new Set(runBaseline);
+    return radarRows
+      .filter((r) => r.status === "ranked" && base.has(r.tmdb_id))
+      .sort((a, b) => b.demand - a.demand || b.wilson - a.wilson)
+      .map((row) => ({ row, fit: scoreTunerRow(row) }));
+  }, [radarRows, runBaseline]);
+
+  const justRankedIds = useMemo(() => new Set(justRankedV2.map(({ row }) => row.tmdb_id)), [justRankedV2]);
+
+  const visibleRankedV2 = useMemo(
+    () => (rankedRadarV2 ?? []).filter(({ row }) => !justRankedIds.has(row.tmdb_id)),
+    [rankedRadarV2, justRankedIds],
+  );
 
   // Display order = processing order: ranked in current sort, then pending.
   // The embed job chews this exact queue first-to-last so the panel can
@@ -502,10 +513,7 @@ export function IntelligenceManager() {
         30_000,
       );
       const jobId = started.job_id;
-      pushLog(`Job ${jobId.slice(0, 6)} started · ${ids.length} titles in display order`);
-      let lastDone = 0;
-      let lastFailed = 0;
-      let lastStage: string | null = null;
+      setRunBaseline(ids.filter((id) => (pendingRadarV2 ?? []).some(({ row }) => row.tmdb_id === id)));
       for (let i = 0; i < 1200; i++) {
         await new Promise((r) => setTimeout(r, 3000));
         const job = await apiFetch<{
@@ -526,18 +534,6 @@ export function IntelligenceManager() {
           15_000,
         );
         const finished = job.done + job.failed;
-        if (job.stage && job.stage !== lastStage) {
-          lastStage = job.stage;
-          if (/loading model/i.test(job.stage)) pushLog("Loading model into RAM…");
-        }
-        if (job.done > lastDone) {
-          for (let k = lastDone; k < job.done; k++) pushLog(`✓ ranked (${job.done}/${job.total})`);
-          lastDone = job.done;
-        }
-        if (job.failed > lastFailed) {
-          pushLog(`✗ ${job.failed - lastFailed} failed`);
-          lastFailed = job.failed;
-        }
         setJobProgress({
           done: job.done,
           total: job.total,
@@ -556,22 +552,22 @@ export function IntelligenceManager() {
         );
         await refreshPool();
         if (job.state !== "running") {
-          if (job.state === "stopped") pushLog("Stopped by admin — model flushed.");
-          else pushLog(job.failed > 0 ? `Done with ${job.failed} failures.` : "Done — refreshing scores…");
+          if (job.state === "stopped") setEmbedMsg("Stopped by admin — model flushed.");
           break;
         }
       }
       await runRadarV2();
+      setRunBaseline(null);
     } catch (e) {
       const msg = e instanceof Error ? `Embed run failed: ${e.message}` : "Embed run failed";
       setEmbedMsg(msg);
-      pushLog(msg);
+      setRunBaseline(null);
     } finally {
       setEmbedRunning(false);
       setJobCurrent(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [embedRunning, displayQueue, refreshPool, pushLog]);
+  }, [embedRunning, displayQueue, refreshPool, pendingRadarV2]);
 
   const killModel = useCallback(async () => {
     try {
@@ -583,19 +579,16 @@ export function IntelligenceManager() {
         30_000,
       );
       setEmbedMsg("Model flushed from RAM.");
-      pushLog("Kill pressed — model flushed from RAM.");
     } catch (e) {
-      const msg = e instanceof Error ? `Kill failed: ${e.message}` : "Kill failed";
-      setEmbedMsg(msg);
-      pushLog(msg);
+      setEmbedMsg(e instanceof Error ? `Kill failed: ${e.message}` : "Kill failed");
     } finally {
       await refreshPool();
     }
-  }, [refreshPool, pushLog]);
+  }, [refreshPool]);
 
   const [acquiredCount, setAcquiredCount] = useState(0);
   const [catalogVersion, setCatalogVersion] = useState<CatalogVersion | null>(null);
-  const [radarTab, setRadarTab] = useState<"ranked" | "pending">("ranked");
+  const [radarTab, setRadarTab] = useState<"pending" | "ranked">("pending");
   const [reevalNote, setReevalNote] = useState<string | null>(null);
 
   const runRadarV2 = useCallback(async (quiet?: boolean) => {
@@ -1013,35 +1006,22 @@ export function IntelligenceManager() {
             </button>
           </div>
           {embedMsg && <p className="tnum mt-2 font-sans text-[11px] text-[#888888]">{embedMsg}</p>}
-          {(embedRunning || embedLog.length > 0) && (
-            <div className="mt-3">
-              <div className="h-1.5 overflow-hidden rounded-full bg-[#242424]">
-                <motion.div
-                  className="h-full rounded-full bg-emerald-500/80"
-                  initial={false}
-                  animate={{
-                    width: `${
-                      jobProgress && jobProgress.total > 0
-                        ? Math.round(
-                            ((jobProgress.done + jobProgress.failed) / jobProgress.total) * 100,
-                          )
-                        : 0
-                    }%`,
-                  }}
-                  transition={{ duration: 0.5, ease: "easeOut" }}
-                />
-              </div>
-              <div
-                ref={logRef}
-                aria-live="polite"
-                className="scrollbar-none mt-2 max-h-32 overflow-y-auto rounded-[8px] border border-[#242424] bg-[#101010] p-2.5 font-sans text-[11px] leading-relaxed text-[#A8A8A8]"
-              >
-                {embedLog.length === 0 ? (
-                  <p className="text-[#666666]">Starting…</p>
-                ) : (
-                  embedLog.map((line, i) => <p key={`${i}-${line.slice(0, 16)}`}>{line}</p>)
-                )}
-              </div>
+          {(embedRunning || jobProgress) && (
+            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#242424]">
+              <motion.div
+                className="h-full rounded-full bg-emerald-500/80"
+                initial={false}
+                animate={{
+                  width: `${
+                    jobProgress && jobProgress.total > 0
+                      ? Math.round(
+                          ((jobProgress.done + jobProgress.failed) / jobProgress.total) * 100,
+                        )
+                      : 0
+                  }%`,
+                }}
+                transition={{ duration: 0.5, ease: "easeOut" }}
+              />
             </div>
           )}
         </div>
@@ -1081,8 +1061,8 @@ export function IntelligenceManager() {
         <div className="mb-4 inline-flex h-10 items-center gap-1 rounded-[12px] border border-[#2C2C2C] bg-[#121212] p-1 shadow-sm">
           {(
             [
-              ["ranked", "Ranked"],
               ["pending", "Pending"],
+              ["ranked", "Ranked"],
             ] as const
           ).map(([id, label]) => {
             const active = radarTab === id;
@@ -1143,14 +1123,14 @@ export function IntelligenceManager() {
             No Tuner votes yet — rate streaming titles in Hafflix Intelligence → Tuner to build acquisition demand.
           </p>
         ) : radarTab === "ranked" ? (
-          rankedRadarV2.length === 0 ? (
+          visibleRankedV2.length === 0 ? (
             <p className="text-[13px] text-[#888888]">
               Nothing ranked yet — everything voted is waiting in Pending. Press Run embeddings above.
             </p>
           ) : (
             <div ref={listRef} className="scrollbar-none max-h-[560px] space-y-3 overflow-y-auto pr-1">
               <AnimatePresence initial={false} mode="popLayout">
-                {rankedRadarV2.map(({ row, fit }) => (
+                {visibleRankedV2.map(({ row, fit }) => (
                   <motion.div
                     key={row.tmdb_id}
                     layout
@@ -1170,14 +1150,32 @@ export function IntelligenceManager() {
               </AnimatePresence>
             </div>
           )
-        ) : pendingRadarV2.length === 0 ? (
+        ) : justRankedV2.length + (pendingRadarV2?.length ?? 0) === 0 ? (
           <p className="text-[13px] text-[#888888]">
             Nothing waiting — every voted title is ranked. New votes land here until the next embed run.
           </p>
         ) : (
           <div ref={listRef} className="scrollbar-none max-h-[560px] space-y-3 overflow-y-auto pr-1">
             <AnimatePresence initial={false} mode="popLayout">
-              {pendingRadarV2.map(({ row, fit }) => (
+              {justRankedV2.map(({ row, fit }) => (
+                <motion.div
+                  key={row.tmdb_id}
+                  layout
+                  initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.98 }}
+                  transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <TunerRadarRowCard
+                    row={row}
+                    fit={fit}
+                    posterUrl={(tunerVotesAll ?? []).find((v) => v.tmdbId === row.tmdb_id)?.posterUrl ?? null}
+                    processing={embedRunning && jobCurrent === row.tmdb_id}
+                    fresh
+                  />
+                </motion.div>
+              ))}
+              {(pendingRadarV2 ?? []).map(({ row, fit }) => (
                 <motion.div
                   key={row.tmdb_id}
                   layout
