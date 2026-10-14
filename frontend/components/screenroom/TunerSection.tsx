@@ -155,11 +155,14 @@ function TopTunerCard({
   const watch = details?.watch;
   const logos = [...(watch?.flatrate ?? []), ...(watch?.free ?? []), ...(watch?.ads ?? [])];
   const availability = whereToWatchLabel(watch);
-  const meta = [
-    card.release_year ? String(card.release_year) : null,
-    details?.runtime_min ? `${details.runtime_min}m` : null,
-    card.vote_average > 0 ? `★ ${card.vote_average.toFixed(1)}` : null,
-  ].filter(Boolean);
+  // Runtime slot reserves width while details load (invisible placeholder,
+  // tabular numerals) so the late arrival never reflows the title.
+  const runtimeLabel = details?.runtime_min ? `${details.runtime_min}m` : null;
+  const meta: Array<string | { text: string; hidden: boolean }> = [
+    ...(card.release_year ? [String(card.release_year)] : []),
+    { text: runtimeLabel ?? "100m", hidden: runtimeLabel === null },
+    ...(card.vote_average > 0 ? [`★ ${card.vote_average.toFixed(1)}`] : []),
+  ];
 
   return (
     <motion.div
@@ -236,7 +239,22 @@ function TopTunerCard({
               {card.title}
             </h4>
             <span className="tnum shrink-0 pt-0.5 font-sans text-xs text-[#888888]">
-              {meta.length > 0 ? meta.join(" · ") : "—"}
+              {meta.length > 0 ? (
+                <>
+                  {meta.map((part, i) => (
+                    <span key={i}>
+                      {i > 0 && " · "}
+                      {typeof part === "string" ? (
+                        part
+                      ) : (
+                        <span className={part.hidden ? "invisible" : undefined}>{part.text}</span>
+                      )}
+                    </span>
+                  ))}
+                </>
+              ) : (
+                "—"
+              )}
             </span>
           </div>
           {(card.genres ?? []).length > 0 && (
@@ -248,7 +266,7 @@ function TopTunerCard({
             {card.overview || details?.tagline || "No synopsis."}
           </p>
 
-          <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
+          <div className="mt-auto flex min-h-[20px] flex-wrap items-center gap-2 pt-2">
             <ProviderLogos providers={logos} />
             {availability && (
               <span className="min-w-0 truncate font-sans text-[11px] text-[#888888]">{availability}</span>
@@ -393,19 +411,42 @@ export function TunerSection() {
       clearTimeout(t);
     };
   }, [votes, sessionVotes, votedIds, votesReady]);
+  // Pinned visible top: rank reorder must never swap the card the viewer
+  // is looking at mid-read. The pin holds position 0 until voted away.
+  const [pinnedTopId, setPinnedTopId] = useState<number | null>(null);
   const deck = useMemo(() => {
     if (!votesReady) return [];
     const fresh = cards.filter((c) => !votedIds.has(c.tmdb_id));
-    if (rankOrder.size === 0) return fresh;
-    return [...fresh].sort((a, b) => {
-      const ai = rankOrder.get(a.tmdb_id);
-      const bi = rankOrder.get(b.tmdb_id);
-      if (ai === undefined && bi === undefined) return 0;
-      if (ai === undefined) return 1;
-      if (bi === undefined) return -1;
-      return ai - bi;
-    });
-  }, [cards, votedIds, votesReady, rankOrder]);
+    if (rankOrder.size !== 0) {
+      fresh.sort((a, b) => {
+        const ai = rankOrder.get(a.tmdb_id);
+        const bi = rankOrder.get(b.tmdb_id);
+        if (ai === undefined && bi === undefined) return 0;
+        if (ai === undefined) return 1;
+        if (bi === undefined) return -1;
+        return ai - bi;
+      });
+    }
+    if (pinnedTopId !== null) {
+      const idx = fresh.findIndex((c) => c.tmdb_id === pinnedTopId);
+      if (idx > 0) {
+        const [pinned] = fresh.splice(idx, 1);
+        fresh.unshift(pinned);
+      }
+    }
+    return fresh;
+  }, [cards, votedIds, votesReady, rankOrder, pinnedTopId]);
+  // Pin the visible top; unpin on vote (commit clears first, then re-pin).
+  // Re-pin only when the pinned card left the deck without a local commit
+  // (e.g. a vote echoed from another tab) so the pin can never go stale.
+  useEffect(() => {
+    const first = deck[0]?.tmdb_id ?? null;
+    if (first === null) {
+      if (pinnedTopId !== null) setPinnedTopId(null);
+    } else if (pinnedTopId === null || !deck.some((c) => c.tmdb_id === pinnedTopId)) {
+      setPinnedTopId(first);
+    }
+  }, [deck, pinnedTopId]);
   const top = deck[0] ?? null;
   const under = deck.slice(1, 3);
   const exhausted = nextPage > MAX_PAGE;
@@ -441,6 +482,7 @@ export function TunerSection() {
       const card = deck[0];
       if (!card) return;
       setExitDir(dir);
+      setPinnedTopId(null);
       setSessionVotes((prev) => {
         const next = new Map(prev);
         next.set(card.tmdb_id, dir);
@@ -491,13 +533,13 @@ export function TunerSection() {
           className="flex items-center gap-2.5 font-sans text-[11px] text-[#888888]"
           aria-live="polite"
         >
-          <span className="inline-flex items-center gap-1">
-            <ThumbsUp className="h-3 w-3 text-[#E60023]" aria-hidden="true" />
+          <span className="tnum inline-flex min-w-[3ch] items-center justify-end gap-1">
+            <ThumbsUp className="h-3 w-3 shrink-0 text-[#E60023]" aria-hidden="true" />
             <FlipNumber value={likes} />
             <span className="sr-only">liked</span>
           </span>
-          <span className="inline-flex items-center gap-1">
-            <ThumbsDown className="h-3 w-3" aria-hidden="true" />
+          <span className="tnum inline-flex min-w-[3ch] items-center justify-end gap-1">
+            <ThumbsDown className="h-3 w-3 shrink-0" aria-hidden="true" />
             <FlipNumber value={nots} />
             <span className="sr-only">not for me</span>
           </span>
@@ -508,11 +550,23 @@ export function TunerSection() {
       </p>
 
       {showSkeleton ? (
-        <div className="animate-pulse rounded-[12px] border border-[#242424] bg-[#181818] p-3" aria-label="Loading tuner">
-          <div className="aspect-[16/9] w-full rounded-[8px] bg-[#242424]" />
-          <div className="mt-3 h-4 w-3/4 rounded bg-[#242424]" />
-          <div className="mt-2 h-3 w-1/2 rounded bg-[#242424]" />
-          <div className="mt-2 h-3 w-2/3 rounded bg-[#242424]" />
+        <div aria-label="Loading tuner" aria-busy="true">
+          {/* Geometry mirror of the deck + buttons: same heights, zero shift on swap. */}
+          <div className="sr-skeleton overflow-hidden !rounded-[12px]">
+            <div className="aspect-[16/9] w-full rounded-t-[16px] border-b border-[#222222]" />
+            <div className="space-y-2 p-4">
+              <div className="h-4 w-2/3 rounded-[6px] border border-[#222222]" />
+              <div className="h-3 w-1/3 rounded-[6px] border border-[#222222]" />
+              <div className="h-3 w-full rounded-[6px] border border-[#222222]" />
+              <div className="h-3 w-11/12 rounded-[6px] border border-[#222222]" />
+              <div className="h-3 w-4/5 rounded-[6px] border border-[#222222]" />
+              <div className="h-5 w-1/2 rounded-[6px] border border-[#222222]" />
+            </div>
+          </div>
+          <div className="mt-3 flex items-center gap-2.5" aria-hidden="true">
+            <div className="sr-skeleton h-11 flex-1 !rounded-[8px]" />
+            <div className="sr-skeleton h-11 flex-1 !rounded-[8px]" />
+          </div>
         </div>
       ) : showError ? (
         <div className="rounded-[12px] border border-[#2C2C2C] bg-[#1A1A1A] p-4">
@@ -556,7 +610,12 @@ export function TunerSection() {
           }}
           className="rounded-[12px] outline-none focus-visible:ring-2 focus-visible:ring-white/30"
         >
-          <div className="relative w-full">
+          {/* Height tweens (never jumps) between cards of different lengths. */}
+          <motion.div
+            layout
+            transition={{ duration: DUR, ease: EASE_ENTER }}
+            className="relative w-full"
+          >
             {/* Under-cards: animate up one slot as the top card leaves. */}
             {under
               .map((card, idx) => ({ card, i: idx + 1 }))
@@ -590,7 +649,7 @@ export function TunerSection() {
                 onCommit={commit}
               />
             </AnimatePresence>
-          </div>
+          </motion.div>
 
           <div className="mt-3 flex items-center gap-2.5">
             <button
