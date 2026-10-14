@@ -365,29 +365,50 @@ export function IntelligenceManager() {
     setEmbedMsg(null);
     try {
       const ids = [...new Set(tunerVotesAll.map((v) => v.tmdbId))];
-      const res = await apiFetch<{
-        embedded: number;
-        failed: number;
-        pending: number;
-        failed_ids: number[];
-        model_loaded: boolean;
-      }>(
+      // Start is instant — the model runs in a background job (first run
+      // loads 1.4G, takes minutes). Poll for progress below.
+      const started = await apiFetch<{ job_id: string }>(
         "/api/v3/assets/tuner/embed/run",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ tmdb_ids: ids, limit: 12 }),
+          body: JSON.stringify({ tmdb_ids: ids }),
           cache: "no-store",
         },
-        0,
-        0,
-        600_000,
+        1,
+        250,
+        30_000,
       );
-      setEmbedMsg(
-        `Embedded ${res.embedded} · failed ${res.failed} · ${res.pending} left` +
-          (res.failed_ids.length > 0 ? ` (ids: ${res.failed_ids.slice(0, 6).join(", ")})` : ""),
-      );
-      await refreshPool();
+      const jobId = started.job_id;
+      setEmbedMsg(`Job ${jobId.slice(0, 6)} started · 0/${ids.length} ranked…`);
+      for (let i = 0; i < 600; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const job = await apiFetch<{
+          state: string;
+          done: number;
+          failed: number;
+          total: number;
+          pending: number;
+          current: number | null;
+        }>(
+          `/api/v3/assets/tuner/embed/job/${jobId}`,
+          { cache: "no-store" },
+          1,
+          250,
+          15_000,
+        );
+        const finished = job.done + job.failed;
+        setEmbedMsg(
+          `Job ${jobId.slice(0, 6)} · ${finished}/${job.total} ranked` +
+            (job.current ? ` · on TMDB ${job.current}` : "") +
+            (job.failed > 0 ? ` · ${job.failed} failed` : ""),
+        );
+        await refreshPool();
+        if (job.state !== "running") {
+          if (job.state === "stopped") setEmbedMsg((m) => `${m} · stopped — model flushed next.`);
+          break;
+        }
+      }
       await runRadarV2();
     } catch (e) {
       setEmbedMsg(e instanceof Error ? `Embed run failed: ${e.message}` : "Embed run failed");

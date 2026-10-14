@@ -46,6 +46,10 @@ def kill_embeddings() -> dict[str, object]:
     the next explicit embed run reloads lazily.
     """
     _HARVEST_STOP.set()
+    with _EMBED_JOBS_LOCK:
+        for job in _EMBED_JOBS.values():
+            if job["state"] == "running":
+                job["state"] = "stopping"
     try:
         from app.analysis.embedding import embedding_engine
 
@@ -64,7 +68,8 @@ def kill_embeddings() -> dict[str, object]:
             torch.cuda.empty_cache()
     except Exception:
         pass
-    _HARVEST_STOP.clear()
+    # Leave _HARVEST_STOP set so a mid-encode job still exits after the
+    # current title; the next explicit run clears it.
     return {"loaded": False, "harvest_running": False}
 
 
@@ -367,6 +372,85 @@ def ensure_harvest_async(limit: int = 60) -> None:
 
         _HARVEST_THREAD = threading.Thread(target=_run, name="tuner-harvest", daemon=True)
         _HARVEST_THREAD.start()
+
+
+# Explicit admin embed jobs: POST returns instantly with a job id; the model
+# (1.4G first load + per-title enrich/encode) runs in a daemon thread while
+# the panel polls for progress. Kill stops after the current title.
+_EMBED_JOBS: dict[str, dict[str, Any]] = {}
+_EMBED_JOBS_LOCK = threading.Lock()
+
+
+def start_embed_job(tmdb_ids: list[int]) -> dict[str, Any]:
+    """Start one embed job (single-flight — a running job is returned as-is)."""
+    import uuid
+
+    _HARVEST_STOP.clear()
+    wanted = [int(t) for t in (tmdb_ids or []) if int(t) > 0]
+    # Preserve order, dedupe.
+    seen: set[int] = set()
+    queue = [t for t in wanted if not (t in seen or seen.add(t))]
+    with _EMBED_JOBS_LOCK:
+        for job_id, job in _EMBED_JOBS.items():
+            if job["state"] == "running":
+                return {"job_id": job_id, **job_status(job_id)}
+        job_id = uuid.uuid4().hex[:12]
+        _EMBED_JOBS[job_id] = {
+            "state": "running",
+            "queue": queue,
+            "done": 0,
+            "failed": 0,
+            "failed_ids": [],
+            "current": None,
+            "error": None,
+        }
+
+    def _run() -> None:
+        job = _EMBED_JOBS[job_id]
+        try:
+            for tid in queue:
+                if _HARVEST_STOP.is_set():
+                    job["state"] = "stopped"
+                    break
+                job["current"] = tid
+                try:
+                    if ensure_tuner_title(tid):
+                        job["done"] += 1
+                    else:
+                        job["failed"] += 1
+                        job["failed_ids"].append(tid)
+                except Exception as exc:
+                    log.warning("[TUNER] embed job %s title %s failed: %s", job_id, tid, exc)
+                    job["failed"] += 1
+                    job["failed_ids"].append(tid)
+            else:
+                job["state"] = "done"
+        except Exception as exc:
+            job["state"] = "error"
+            job["error"] = str(exc)
+        finally:
+            job["current"] = None
+
+    threading.Thread(target=_run, name=f"tuner-embed-{job_id}", daemon=True).start()
+    return {"job_id": job_id, **job_status(job_id)}
+
+
+def job_status(job_id: str) -> dict[str, Any]:
+    job = _EMBED_JOBS.get(job_id)
+    if job is None:
+        return {"state": "unknown", "done": 0, "failed": 0, "total": 0, "pending": 0}
+    total = len(job["queue"])
+    finished = job["done"] + job["failed"]
+    return {
+        "state": job["state"],
+        "done": job["done"],
+        "failed": job["failed"],
+        "failed_ids": list(job["failed_ids"])[:12],
+        "total": total,
+        "pending": max(0, total - finished),
+        "current": job["current"],
+        "error": job["error"],
+    }
 
 
 def pool_vectors(tmdb_ids: list[int] | None = None) -> dict[int, list[float]]:

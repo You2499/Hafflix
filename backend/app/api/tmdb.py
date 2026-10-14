@@ -107,8 +107,8 @@ class RadarVotesRequest(BaseModel):
 
 class EmbedRunRequest(BaseModel):
     # Explicit admin-triggered embed. Only these ids are enriched + vectored.
-    tmdb_ids: list[int] = Field(default_factory=list, max_length=200)
-    limit: int = Field(default=24, ge=1, le=60)
+    # Runs in a background job (first run loads the 1.4G model — minutes).
+    tmdb_ids: list[int] = Field(default_factory=list, max_length=500)
 
 
 def _shape_providers_for_region(raw: dict, region: str) -> dict[str, object]:
@@ -325,16 +325,25 @@ def tuner_pool_status() -> dict[str, object]:
 
 @router.post("/tuner/embed/run")
 def tuner_embed_run(req: EmbedRunRequest) -> dict[str, object]:
-    """Explicit admin-triggered embed: pull ids (Convex votes), run the model now.
+    """Explicit admin-triggered embed: pull ids (Convex votes), run the model.
 
-    The ONLY path that loads EmbeddingGemma in the API process. Bounded per
-    call — repeat until pending hits 0, then hard-kill the model.
+    Returns INSTANTLY with a job id — the ONLY path that loads EmbeddingGemma
+    in the API process, and it runs in a daemon thread. Poll the job endpoint
+    for progress; hard-kill when done.
     """
-    from app.tuner.service import embed_missing, model_loaded
+    from app.tuner.service import model_loaded, start_embed_job
 
-    result = embed_missing(req.tmdb_ids, req.limit)
+    result = start_embed_job(req.tmdb_ids)
     result["model_loaded"] = model_loaded()
     return result
+
+
+@router.get("/tuner/embed/job/{job_id}")
+def tuner_embed_job(job_id: str) -> dict[str, object]:
+    """Progress for an embed job (fast — never touches the model)."""
+    from app.tuner.service import job_status
+
+    return job_status(job_id)
 
 
 @router.post("/tuner/embed/kill")
