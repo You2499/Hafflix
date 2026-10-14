@@ -163,7 +163,7 @@ function TopTunerCard({
 
   return (
     <motion.div
-      className="absolute inset-0 z-20 cursor-grab touch-pan-y active:cursor-grabbing"
+      className="relative z-20 w-full cursor-grab touch-pan-y active:cursor-grabbing"
       style={reduced ? undefined : { x, rotate }}
       variants={reduced ? reducedVariants : topCardVariants}
       initial="initial"
@@ -182,7 +182,7 @@ function TopTunerCard({
       }}
       aria-label={`${card.title} — drag or use Like / Not for Me buttons`}
     >
-      <div className="flex h-full flex-col overflow-hidden rounded-[12px] border border-[#333333] bg-[#141414]/95 shadow-[0_8px_32px_rgba(0,0,0,0.75)] backdrop-blur-md transition-colors duration-150 ease-out hover:border-white/30">
+      <div className="flex flex-col overflow-hidden rounded-[12px] border border-[#333333] bg-[#141414]/95 shadow-[0_8px_32px_rgba(0,0,0,0.75)] backdrop-blur-md transition-colors duration-150 ease-out hover:border-white/30">
         <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[#0E0E0E]">
           {card.backdrop_preview_url || card.poster_preview_url ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -244,7 +244,7 @@ function TopTunerCard({
               {(card.genres ?? []).join(" · ")}
             </p>
           )}
-          <p className="scrollbar-none min-h-0 overflow-y-auto font-sans text-[13px] leading-relaxed text-[#A8A8A8]">
+          <p className="break-words font-sans text-[13px] leading-relaxed text-[#A8A8A8]">
             {card.overview || details?.tagline || "No synopsis."}
           </p>
 
@@ -556,7 +556,7 @@ export function TunerSection() {
           }}
           className="rounded-[12px] outline-none focus-visible:ring-2 focus-visible:ring-white/30"
         >
-          <div className="relative h-[380px] w-full">
+          <div className="relative w-full">
             {/* Under-cards: animate up one slot as the top card leaves. */}
             {under
               .map((card, idx) => ({ card, i: idx + 1 }))
@@ -582,7 +582,7 @@ export function TunerSection() {
                   )}
                 </motion.div>
               ))}
-            <AnimatePresence initial={false} custom={exitDir}>
+            <AnimatePresence initial={false} custom={exitDir} mode="popLayout">
               <TopTunerCard
                 key={top.tmdb_id}
                 card={top}
