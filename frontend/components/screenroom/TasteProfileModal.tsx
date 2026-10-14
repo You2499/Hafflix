@@ -8,6 +8,7 @@ import { getAvatarInitial } from "@/components/auth/ProfileAvatar";
 import { renderChipIcon } from "@/lib/chip-icons";
 import { affinityRank, heroReasons, tasteHeadline } from "@/lib/taste-profile";
 import { scoreSpotlightCandidate, type SpotlightContext } from "@/lib/catalog-selectors";
+import { TunerSection } from "./TunerSection";
 import type { LibraryAsset } from "@/types/v3";
 
 interface TasteProfileModalProps {
@@ -19,6 +20,7 @@ interface TasteProfileModalProps {
   continueIds: Set<string>;
   heroAsset: LibraryAsset | null;
   spotlightCtx: SpotlightContext;
+  tasteLoading?: boolean;
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
@@ -50,6 +52,7 @@ export function TasteProfileModal({
   continueIds,
   heroAsset,
   spotlightCtx,
+  tasteLoading = false,
 }: TasteProfileModalProps) {
   const { liveUser, session } = useAuth();
   const username = liveUser?.username ?? session?.username ?? "Profile";
@@ -87,7 +90,7 @@ export function TasteProfileModal({
       labelledBy="taste-dialog-title"
       width="sm"
       onClose={onClose}
-      className="max-h-[88vh] p-0 overflow-hidden"
+      className="h-[76vh] max-h-[88vh] p-0 overflow-hidden"
     >
       <div className="flex h-full min-h-0 flex-col">
         {/* Header — layered title block (Watchlist language) */}
@@ -131,7 +134,13 @@ export function TasteProfileModal({
             </div>
           </div>
 
-          {!hasTaste ? (
+          {tasteLoading ? (
+            <div className="space-y-3" aria-label="Loading taste profile">
+              <div className="sr-skeleton h-12 w-full" />
+              <div className="sr-skeleton h-16 w-full" />
+              <div className="sr-skeleton h-16 w-full" />
+            </div>
+          ) : !hasTaste ? (
             <p className="max-w-[60ch] font-sans text-sm leading-relaxed text-[#A8A8A8]">
               Finish a film to activate your taste profile.
             </p>
@@ -219,6 +228,10 @@ export function TasteProfileModal({
               )}
             </>
           )}
+
+          {/* Tuner — always below all Intelligence reads. Votes feed only
+              Acquisition Radar + Tuner display, never catalog taste. */}
+          <TunerSection />
         </div>
       </div>
     </DialogShell>

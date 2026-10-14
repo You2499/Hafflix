@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -8,11 +8,7 @@ import { apiFetch } from "@/lib/api-client";
 import { SkeletonTable } from "@/components/primitives/Skeleton";
 import { Dropdown } from "@/components/primitives/Dropdown";
 import { renderChipIcon } from "@/lib/chip-icons";
-import {
-  scoreAcquisitionCandidate,
-  type AcquisitionCandidate,
-  type GenreDemand,
-} from "@/lib/acquisition";
+import { scoreTunerRow, type TunerRadarRow } from "@/lib/acquisition";
 import {
   pickSpotlightSlate,
   scoreSpotlightCandidate,
@@ -32,25 +28,23 @@ function dot(a: number[], b: number[]): number {
   return s;
 }
 
-function CandidateCard({
-  candidate: c,
+function TunerCandidateCard({
+  row,
   fit,
+  posterUrl,
 }: {
-  candidate: AcquisitionCandidate;
+  row: TunerRadarRow;
   fit: { score: number; reasons: string[]; excluded: boolean };
+  posterUrl?: string | null;
 }) {
   return (
-    <div
-      className={`rounded-[12px] border bg-[#181818] p-3 ${
-        fit.excluded ? "border-[#2A2A2A] opacity-60" : "border-[#2A2A2A]"
-      }`}
-    >
+    <div className="rounded-[12px] border border-[#2A2A2A] bg-[#181818] p-3">
       <div className="flex gap-3">
-        {c.poster_preview_url ? (
+        {posterUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={c.poster_preview_url}
-            alt={`${c.title} poster`}
+            src={posterUrl}
+            alt={`${row.title} poster`}
             loading="lazy"
             className="aspect-[2/3] w-16 shrink-0 rounded-[8px] border border-[#2A2A2A] object-cover"
           />
@@ -60,23 +54,27 @@ function CandidateCard({
           </div>
         )}
         <div className="min-w-0">
-          <p className="truncate text-[13px] font-semibold text-white" title={c.title}>
-            {c.title}
+          <p className="truncate text-[13px] font-semibold text-white" title={row.title}>
+            {row.title}
           </p>
-          <p className="tnum text-xs text-[#888888]">
-            {c.release_year ?? "—"}
-            {c.vote_average > 0 && ` · ★ ${c.vote_average.toFixed(1)}`}
-          </p>
+          <p className="tnum text-xs text-[#888888]">TMDB {row.tmdb_id}</p>
           <p className="tnum mt-1 text-sm font-bold text-emerald-300">
-            {fit.excluded ? "In catalog" : `Fit ${fit.score}`}
+            Demand {row.demand >= 0 ? "+" : ""}
+            {row.demand} · Wilson {(row.wilson * 100).toFixed(0)}%
           </p>
         </div>
       </div>
-      <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#A8A8A8]">{c.overview || "No synopsis."}</p>
-      <p className="mt-1 truncate text-[11px] text-[#777777]">
-        {(c.genres ?? []).join(" · ")}
-        {Array.isArray(c.directors) && c.directors.length > 0 ? ` — ${c.directors.join(", ")}` : ""}
-      </p>
+      <div className="tnum mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
+        <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
+          Affinity {row.affinity.toFixed(2)}
+        </span>
+        <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
+          Novelty {row.novelty.toFixed(2)}
+        </span>
+        <span className="rounded-[6px] bg-[#1E1E1E] px-1 py-1 text-[#B0B0B0]">
+          {row.likes}↑ {row.nots}↓
+        </span>
+      </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {fit.reasons.map((r, i) => (
           <span
@@ -87,9 +85,7 @@ function CandidateCard({
           </span>
         ))}
       </div>
-      {!fit.excluded && (
-        <p className="mt-2 text-[11px] text-[#666666]">Add it via Admin → Ingest → TMDB import.</p>
-      )}
+      <p className="mt-2 text-[11px] text-[#666666]">Add it via Admin → Ingest → TMDB import.</p>
     </div>
   );
 }
@@ -168,6 +164,7 @@ export function IntelligenceManager() {
     resolvedProfileId ? { limit: 14, userId: resolvedProfileId } : "skip",
   );
   const overview = useQuery(api.adminUsers.overview, token ? { authToken: token } : "skip");
+  const tunerSummary = useQuery(api.tuner.summary);
 
 
   const library: LibraryAsset[] = useMemo(() => {
@@ -327,157 +324,65 @@ export function IntelligenceManager() {
     return { rows, predicted };
   }, [movies, library, continueRows, profileCtx]);
 
-  // ── Acquisition gaps (structural, global) ──
-  const gaps = useMemo(() => {
-    const shelfCount = new Map<string, number>();
-    const shelfGenres = new Map<string, Set<string>>();
-    const genreCount = new Map<string, number>();
-    for (const a of library) {
-      const shelf = (a.thematicRails?.[0] ?? a.thematic_rails?.[0] ?? "").trim();
-      if (shelf) {
-        shelfCount.set(shelf, (shelfCount.get(shelf) ?? 0) + 1);
-        const set = shelfGenres.get(shelf) ?? new Set<string>();
-        for (const g of a.genres ?? []) if (g.trim()) set.add(g.trim());
-        shelfGenres.set(shelf, set);
-      }
-      for (const g of a.genres ?? []) {
-        const key = g.trim();
-        if (key) genreCount.set(key, (genreCount.get(key) ?? 0) + 1);
-      }
-    }
-    const lonely = [...shelfCount.entries()].filter(([, n]) => n <= 1).map(([shelf]) => ({
-      shelf,
-      genres: [...(shelfGenres.get(shelf) ?? [])],
-    }));
-    const thinPairs = [...genreCount.entries()].filter(([, n]) => n <= 1);
-    const thinGenres = new Set(thinPairs.map(([g]) => g.toLowerCase()));
-    return { lonely, thinGenres, thinDisplay: thinPairs.map(([g]) => g) };
-  }, [library]);
-
-  // ── Global demand by genre (whole audience: completions + watchlist adds) ──
-  const demandByGenre = useMemo(() => {
-    const map = new Map<string, GenreDemand>();
-    const titleGenres = new Map<string, string[]>();
-    for (const a of library) titleGenres.set(a.id, (a.genres ?? []).map((g) => g.trim()).filter(Boolean));
-    const add = (genre: string, completions: number, queued: number) => {
-      const key = genre.toLowerCase();
-      const e = map.get(key) ?? { genre, completions: 0, queued: 0 };
-      e.completions += completions;
-      e.queued += queued;
-      map.set(key, e);
-    };
-    for (const t of overview?.topTitles ?? []) {
-      const genres = titleGenres.get(t.assetId) ?? [];
-      for (const g of genres) add(g, t.completions, t.queued);
-    }
-    return map;
-  }, [overview, library]);
-
-  // ── Acquisition radar: driver-seeded opportunities (auto) + manual title search ──
-  const [radarQuery, setRadarQuery] = useState("");
-  const [radarYear, setRadarYear] = useState("");
-  const [radarResults, setRadarResults] = useState<AcquisitionCandidate[] | null>(null);
-  const [radarSearching, setRadarSearching] = useState(false);
+  // ── Acquisition Radar v2: Tuner votes ONLY (no catalog seeds, no fixed weights) ──
+  const tunerVotesAll = useQuery(api.tuner.listAll);
+  const [radarRows, setRadarRows] = useState<TunerRadarRow[] | null>(null);
+  const [radarLoading, setRadarLoading] = useState(false);
   const [radarError, setRadarError] = useState<string | null>(null);
-  const [oppResults, setOppResults] = useState<Array<AcquisitionCandidate & { drivers: Array<{ label: string; weight: number }> }> | null>(null);
-  const [oppLoading, setOppLoading] = useState(false);
-  const [oppError, setOppError] = useState<string | null>(null);
-  const [oppScanned, setOppScanned] = useState(false);
+  const [radarSort, setRadarSort] = useState<"demand" | "wilson" | "affinity" | "novelty">("demand");
 
-  const runRadar = async (query: string, year?: string) => {
-    const q = query.trim();
-    if (!q || radarSearching) return;
-    setRadarSearching(true);
+  const runRadarV2 = useCallback(async () => {
+    if (radarLoading) return;
+    if (!tunerVotesAll || tunerVotesAll.length === 0) {
+      setRadarRows([]);
+      return;
+    }
+    setRadarLoading(true);
     setRadarError(null);
     try {
-      const params = new URLSearchParams({ query: q });
-      const y = Number.parseInt(year ?? "", 10);
-      if (Number.isFinite(y)) params.set("year", String(y));
-      const rows = await apiFetch<AcquisitionCandidate[]>(
-        `/api/v3/assets/search?${params.toString()}`,
-        { cache: "no-store" },
+      const users: Record<string, { liked: number[]; disliked: number[] }> = {};
+      for (const v of tunerVotesAll) {
+        const entry = users[v.userId] ?? { liked: [], disliked: [] };
+        if (v.signal === "like") entry.liked.push(v.tmdbId);
+        else entry.disliked.push(v.tmdbId);
+        users[v.userId] = entry;
+      }
+      const rows = await apiFetch<TunerRadarRow[]>(
+        "/api/v3/assets/radar/tuner",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ users }),
+          cache: "no-store",
+        },
         1,
         400,
-        30_000,
+        60_000,
       );
-      setRadarResults(rows);
+      setRadarRows(Array.isArray(rows) ? rows : []);
     } catch (e) {
-      setRadarError(e instanceof Error ? e.message : "TMDB search failed");
-      setRadarResults(null);
+      setRadarError(e instanceof Error ? e.message : "Radar failed");
+      setRadarRows(null);
     } finally {
-      setRadarSearching(false);
+      setRadarLoading(false);
     }
-  };
-
-  // Driver-seeded opportunity scan: top completed/queued catalog titles plus
-  // gap genres. One backend call fans out to recommendations + discovery.
-  const runOpportunities = async () => {
-    if (oppLoading) return;
-    const seeds: string[] = [];
-    for (const t of (overview?.topTitles ?? []).slice(0, 4)) {
-      const weight = t.completions * 10 + t.queued * 5;
-      if (weight <= 0) continue;
-      seeds.push(`${t.assetId}:${weight}:Finished ${t.completions}x${t.queued ? ` · queued ${t.queued}x` : ""}: ${t.title}`);
-    }
-    const genreTerms = new Set<string>();
-    for (const l of gaps.lonely) for (const g of l.genres) genreTerms.add(g);
-    for (const g of gaps.thinDisplay) genreTerms.add(g);
-    if (seeds.length === 0 && genreTerms.size === 0) return;
-    setOppLoading(true);
-    setOppError(null);
-    try {
-      const params = new URLSearchParams();
-      for (const s of seeds) params.append("seed", s);
-      for (const g of [...genreTerms].slice(0, 4)) params.append("genre", g);
-      params.set("limit", "16");
-      const rows = await apiFetch<
-        Array<AcquisitionCandidate & { drivers: Array<{ label: string; weight: number }> }>
-      >(`/api/v3/assets/opportunities?${params.toString()}`, { cache: "no-store" }, 1, 400, 60_000);
-      setOppResults(rows);
-    } catch (e) {
-      setOppError(e instanceof Error ? e.message : "Opportunity scan failed");
-      setOppResults(null);
-    } finally {
-      setOppLoading(false);
-      setOppScanned(true);
-    }
-  };
+  }, [tunerVotesAll, radarLoading]);
 
   useEffect(() => {
-    if (!oppScanned && !oppLoading && movies && overview) {
-      void runOpportunities();
-    }
+    if (tunerVotesAll !== undefined) void runRadarV2();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [oppScanned, movies, overview]);
+  }, [tunerVotesAll]);
 
-  const lonelyShelves = gaps.lonely.map((l) => ({ shelf: l.shelf, genres: l.genres }));
-  const rankedRadar = useMemo(() => {
-    if (!radarResults) return null;
-    return radarResults
-      .map((c) => ({
-        candidate: c,
-        drivers: [] as Array<{ label: string; weight: number }>,
-        fit: scoreAcquisitionCandidate(c, demandByGenre, gaps.thinGenres, lonelyShelves),
-      }))
-      .sort((x, y) => y.fit.score - x.fit.score);
-  }, [radarResults, demandByGenre, gaps]);
-  const rankedOpp = useMemo(() => {
-    if (!oppResults) return null;
-    return oppResults
-      .map((c) => ({
-        candidate: c,
-        drivers: c.drivers,
-        fit: scoreAcquisitionCandidate(
-          { ...c, directors: [], cast: [] },
-          demandByGenre,
-          gaps.thinGenres,
-          lonelyShelves,
-          new Date().getFullYear(),
-          c.drivers,
-        ),
-      }))
-      .sort((x, y) => y.fit.score - x.fit.score);
-  }, [oppResults, demandByGenre, gaps]);
+  const rankedRadarV2 = useMemo(() => {
+    if (!radarRows) return null;
+    const rows = [...radarRows].sort((a, b) => {
+      if (radarSort === "wilson") return b.wilson - a.wilson;
+      if (radarSort === "affinity") return b.affinity - a.affinity;
+      if (radarSort === "novelty") return b.novelty - a.novelty;
+      return b.demand - a.demand || b.wilson - a.wilson;
+    });
+    return rows.map((row) => ({ row, fit: scoreTunerRow(row) }));
+  }, [radarRows, radarSort]);
 
   if (movies === undefined) {
     return <SkeletonTable rows={6} label="Loading intelligence" />;
@@ -733,144 +638,55 @@ export function IntelligenceManager() {
 
       {/* Global acquisition radar */}
       <Section
-        title="Acquisition radar"
-        desc="Global audience demand + structural gaps, ranked against live TMDB. Whole catalog, whole audience — never per-profile."
+        title="Acquisition radar · Tuner-only"
+        desc="EmbeddingGemma 256d Rocchio affinity + direct Tuner votes. No catalog seeds, no fixed weights — sortable columns from live data."
       >
-        {/* Demand board */}
-        <div className="mb-4 grid gap-3 md:grid-cols-3">
-          <div className="rounded-[10px] border border-[#282828] bg-[#1A1A1A] p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#777777]">
-              Genre demand · all profiles
-            </p>
-            {[...demandByGenre.values()].length === 0 ? (
-              <p className="mt-2 text-[13px] text-[#888888]">No completions or watchlists yet.</p>
-            ) : (
-              <ul className="mt-2 space-y-1.5">
-                {[...demandByGenre.values()]
-                  .sort((a, b) => b.completions * 8 + b.queued * 5 - (a.completions * 8 + a.queued * 5))
-                  .slice(0, 6)
-                  .map((d) => (
-                    <li key={d.genre} className="flex items-baseline justify-between gap-2 text-[13px]">
-                      <span className="text-white">{d.genre}</span>
-                      <span className="tnum text-xs text-[#888888]">
-                        {d.completions} done · {d.queued} queued
-                      </span>
-                    </li>
-                  ))}
-              </ul>
-            )}
-          </div>
-          <div className="rounded-[10px] border border-[#282828] bg-[#1A1A1A] p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#777777]">Lonely shelves</p>
-            {gaps.lonely.length === 0 ? (
-              <p className="mt-2 text-[13px] text-[#888888]">Every shelf holds 2+ titles.</p>
-            ) : (
-              <ul className="mt-2 space-y-1.5">
-                {gaps.lonely.map((l) => (
-                  <li key={l.shelf} className="text-[13px] text-white">
-                    {l.shelf}
-                    <span className="block text-xs text-[#888888]">kin: {l.genres.join(", ") || "—"}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="rounded-[10px] border border-[#282828] bg-[#1A1A1A] p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#777777]">Totals</p>
-            <p className="tnum mt-2 text-[13px] text-white">
-              {overview?.watchTotals.completed ?? "—"} completions ·{" "}
-              {overview?.watchTotals.queued ?? "—"} queued
-            </p>
-            <p className="mt-1 text-xs text-[#888888]">
-              {(overview?.topTitles ?? []).slice(0, 3).map((t) => t.title).join(" · ") || "No watch data yet."}
-            </p>
-          </div>
-        </div>
-
-        {/* Opportunities: driver-seeded, auto-scanned */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="font-sans text-[13px] font-semibold text-white">
-            Opportunities
-            <span className="ml-2 font-normal text-[#777777]">
-              Seeded by what viewers actually finished + gap genres — recommendations
-              for your titles, proven titles per gap. No typing needed.
-            </span>
-          </p>
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          {(["demand", "wilson", "affinity", "novelty"] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setRadarSort(key)}
+              className={`h-8 rounded-[8px] border px-3 text-[12px] font-medium capitalize transition-colors ${
+                radarSort === key
+                  ? "border-white/40 bg-white text-black"
+                  : "border-[#333333] bg-[#1A1A1A] text-[#A8A8A8] hover:text-white"
+              }`}
+            >
+              {key}
+            </button>
+          ))}
           <button
             type="button"
-            onClick={() => void runOpportunities()}
-            disabled={oppLoading}
-            className="h-9 rounded-[10px] border border-[#333333] bg-[#1A1A1A] px-4 text-[13px] font-medium text-white transition-colors hover:border-[#555555] disabled:opacity-40"
+            onClick={() => void runRadarV2()}
+            disabled={radarLoading}
+            className="ml-auto h-8 rounded-[8px] border border-[#333333] bg-[#1A1A1A] px-3 text-[12px] font-medium text-white hover:border-[#555555] disabled:opacity-40"
           >
-            {oppLoading ? "Scanning TMDB…" : rankedOpp ? "Rescan" : "Scan"}
+            {radarLoading ? "Ranking…" : "Refresh"}
           </button>
         </div>
-        {oppLoading ? (
-          <CandidateSkeletonGrid />
-        ) : oppError ? (
-          <p className="text-[13px] text-rose-300">Opportunity scan failed: {oppError}</p>
-        ) : rankedOpp && rankedOpp.length === 0 ? (
-          <p className="text-[13px] text-[#888888]">No opportunities found.</p>
-        ) : rankedOpp ? (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {rankedOpp.map(({ candidate: c, fit }) => (
-              <CandidateCard key={c.tmdb_id} candidate={c} fit={fit} />
-            ))}
-          </div>
-        ) : (
-          <p className="text-[13px] text-[#666666] italic">Scanning TMDB for what your audience would love next…</p>
-        )}
-
-        {/* Manual title search */}
-        <p className="mb-2 mt-6 font-sans text-[13px] font-semibold text-white">
-          Search by title
-          <span className="ml-2 font-normal text-[#777777]">For a specific film you have in mind — ranked by the same fit.</span>
-        </p>
-        <form
-          className="mb-4 flex flex-col gap-2 sm:flex-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void runRadar(radarQuery, radarYear);
-          }}
-        >
-          <input
-            type="text"
-            value={radarQuery}
-            onChange={(e) => setRadarQuery(e.target.value)}
-            placeholder="Movie title, e.g. Dune"
-            className="h-10 flex-1 rounded-[10px] border border-[#2A2A2A] bg-[#0E0E0E] px-3.5 text-[13px] text-white placeholder-[#555555] focus:border-white/40 focus:outline-none"
-          />
-          <input
-            type="text"
-            inputMode="numeric"
-            value={radarYear}
-            onChange={(e) => setRadarYear(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
-            placeholder="Year"
-            className="h-10 w-24 rounded-[10px] border border-[#2A2A2A] bg-[#0E0E0E] px-3.5 text-[13px] text-white placeholder-[#555555] focus:border-white/40 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={radarSearching || !radarQuery.trim()}
-            className="h-10 rounded-[10px] bg-white px-5 text-[13px] font-semibold text-black transition-opacity disabled:opacity-40"
-          >
-            {radarSearching ? "Ranking…" : "Rank fit"}
-          </button>
-        </form>
-
-        {/* Manual results */}
-        {radarSearching ? (
+        {radarLoading ? (
           <CandidateSkeletonGrid />
         ) : radarError ? (
-          <p className="text-[13px] text-rose-300">TMDB search failed: {radarError}</p>
-        ) : rankedRadar && rankedRadar.length === 0 ? (
-          <p className="text-[13px] text-[#888888]">No TMDB matches.</p>
-        ) : rankedRadar ? (
+          <p className="text-[13px] text-rose-300">Radar failed: {radarError}</p>
+        ) : !tunerVotesAll ? (
+          <p className="text-[13px] text-[#666666]">Loading tuner votes…</p>
+        ) : !rankedRadarV2 || rankedRadarV2.length === 0 ? (
+          <p className="text-[13px] text-[#888888]">
+            No Tuner votes yet — rate streaming titles in Hafflix Intelligence → Tuner to build acquisition demand.
+          </p>
+        ) : (
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {rankedRadar.map(({ candidate: c, fit }) => (
-              <CandidateCard key={c.tmdb_id} candidate={c} fit={fit} />
+            {rankedRadarV2.map(({ row, fit }) => (
+              <TunerCandidateCard
+                key={row.tmdb_id}
+                row={row}
+                fit={fit}
+                posterUrl={(tunerVotesAll ?? []).find((v) => v.tmdbId === row.tmdb_id)?.posterUrl ?? null}
+              />
             ))}
           </div>
-        ) : null}
+        )}
       </Section>
     </div>
   );

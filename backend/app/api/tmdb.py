@@ -90,106 +90,420 @@ def tmdb_search_global(
     return results
 
 
-@router.get("/opportunities")
-def tmdb_opportunities(
-    seed: list[str] = Query(default=[]),
-    genre: list[str] = Query(default=[]),
-    limit: int = Query(default=16, ge=1, le=24),
+class TunerRankRequest(BaseModel):
+    liked: list[int] = Field(default_factory=list, max_length=200)
+    disliked: list[int] = Field(default_factory=list, max_length=200)
+    exclude: list[int] = Field(default_factory=list, max_length=500)
+    limit: int = Field(default=12, ge=1, le=48)
+    region: str = Field(default="US", max_length=2)
+
+
+class RadarVotesRequest(BaseModel):
+    # Per-user votes: {user_id: {liked: [tmdb], disliked: [tmdb]}}
+    users: dict[str, dict[str, list[int]]] = Field(default_factory=dict)
+
+
+def _shape_providers_for_region(raw: dict, region: str) -> dict[str, object]:
+    """Pick flatrate/rent/buy/free/ads + link for one region from a watch/providers payload."""
+    results = raw.get("results") if isinstance(raw, dict) else None
+    entry = results.get(region) if isinstance(results, dict) else None
+    if not isinstance(entry, dict):
+        return {"region": region, "link": None, "flatrate": [], "rent": [], "buy": [], "free": [], "ads": []}
+
+    def _providers(key: str) -> list[dict[str, object]]:
+        items = entry.get(key)
+        if not isinstance(items, list):
+            return []
+        out: list[dict[str, object]] = []
+        for item in items[:8]:
+            if not isinstance(item, dict):
+                continue
+            out.append(
+                {
+                    "provider_id": item.get("provider_id"),
+                    "provider_name": item.get("provider_name"),
+                    "logo_preview_url": image_url(item.get("logo_path") if isinstance(item.get("logo_path"), str) else None, "w92"),
+                }
+            )
+        return out
+
+    link = entry.get("link") if isinstance(entry.get("link"), str) else None
+    return {
+        "region": region,
+        "link": link,
+        "flatrate": _providers("flatrate"),
+        "rent": _providers("rent"),
+        "buy": _providers("buy"),
+        "free": _providers("free"),
+        "ads": _providers("ads"),
+    }
+
+
+# Tuner feed: blended TMDB lists, no watch-region / monetization filter.
+# Votes build Hafflix's own taste dataset — breadth over availability.
+# (source key, label) — order is the round-robin interleave order.
+_TUNER_SOURCES: list[tuple[str, str]] = [
+    ("trending", "Trending"),
+    ("popular", "Popular"),
+    ("top_rated", "Top Rated"),
+    ("now_playing", "In Theaters"),
+    ("upcoming", "Upcoming"),
+    ("acclaimed", "All-time Acclaimed"),
+]
+_TUNER_MAX_PAGE = 500  # TMDB list/discover hard cap
+
+# page -> (expires_at, cards); tmdb_id+region -> (expires_at, details).
+_TUNER_CACHE: dict[int, tuple[float, list[dict[str, object]]]] = {}
+_TUNER_CACHE_TTL_SECONDS = 30 * 60
+_TUNER_DETAILS_CACHE: dict[tuple[int, str], tuple[float, dict[str, object]]] = {}
+_TUNER_DETAILS_TTL_SECONDS = 6 * 60 * 60
+
+
+@router.get("/tuner/cards")
+def tuner_cards(
+    page: int = Query(default=1, ge=1, le=_TUNER_MAX_PAGE),
 ) -> list[dict[str, object]]:
-    """Driver-based acquisition candidates (global, catalog-aware).
+    """One Tuner page: TMDB lists blended round-robin, deduped, catalog excluded.
 
-    Query params (repeatable):
-      seed=<assetId>:<weight>:<label> — a catalog title driving demand, e.g.
-        `<id>:10:Finished 1x: Spider-Man`. Recommendations for its tmdb_id
-        inherit the weight as driver attribution.
-      genre=<name> — a gap genre to discover proven titles in.
-
-    Each candidate carries its drivers so the UI can rank and explain fit.
-    Read-only.
+    No limit, no availability filter — the frontend pages forward forever
+    (up to TMDB's 500-page cap per list). Cards are lightweight; IMDb and
+    where-to-watch come from /tuner/details/{tmdb_id} lazily.
     """
-    try:
-        client = _client()
-    except TmdbNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="TMDB is not configured") from exc
+    import time as _time
 
-    seed_specs: list[tuple[str, float, str]] = []
-    for raw in seed:
-        parts = raw.split(":", 2)
-        if len(parts) != 3:
-            continue
+    cached = _TUNER_CACHE.get(page)
+    if cached and cached[0] > _time.monotonic():
+        return cached[1]
+    cards = _build_tuner_cards(page)
+    if cards:
+        _TUNER_CACHE[page] = (_time.monotonic() + _TUNER_CACHE_TTL_SECONDS, cards)
+    return cards
+
+
+def _build_tuner_cards(page: int) -> list[dict[str, object]]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    client = _client()
+
+    def _fetch(source: str) -> list[dict[str, object]]:
         try:
-            weight = float(parts[1])
-        except ValueError:
-            continue
-        seed_specs.append((parts[0], weight, parts[2] or "Catalog demand"))
+            # One client per worker so each keeps its own polite pacing.
+            return TmdbClient(settings.tmdb_read_token).tuner_feed_source(source, page)
+        except Exception:
+            return []
 
-    genre_names = [g.strip() for g in genre if g and g.strip()][:6]
+    with ThreadPoolExecutor(max_workers=len(_TUNER_SOURCES)) as pool:
+        lists = list(pool.map(_fetch, [key for key, _ in _TUNER_SOURCES]))
 
     with SessionLocal() as session:
-        asset_rows = session.execute(
-            select(Asset.id, Asset.tmdb_id)
-        ).all()
-        asset_to_tmdb = {row_id: row_tmdb for (row_id, row_tmdb) in asset_rows if row_tmdb}
-        catalog_ids = set(asset_to_tmdb.values())
-
-    genre_id_by_name = {name.lower(): gid for gid, name in client.genre_map().items()}
-
-    merged: dict[int, dict[str, object]] = {}
-
-    def _absorb(hits: list[dict[str, object]], driver: dict[str, object]) -> None:
-        for hit in hits:
-            if not isinstance(hit, dict) or not hit.get("tmdb_id"):
-                continue
-            tid = int(hit["tmdb_id"])
-            entry = merged.get(tid)
-            if entry is None:
-                entry = dict(hit)
-                entry["drivers"] = []
-                merged[tid] = entry
-            drivers = entry["drivers"]
-            if isinstance(drivers, list) and driver not in drivers:
-                drivers.append(driver)
-
-    for asset_id, weight, label in seed_specs[:6]:
-        tmdb_id = asset_to_tmdb.get(asset_id)
-        if not tmdb_id:
-            continue
-        _absorb(
-            client.recommendations(tmdb_id, limit=5),
-            {"kind": "seed", "label": label, "weight": weight},
-        )
-
-    for name in genre_names:
-        gid = genre_id_by_name.get(name.lower())
-        if not gid:
-            continue
-        _absorb(
-            client.discover_by_genres([gid], limit=6),
-            {"kind": "genre", "label": f"Fills {name}", "weight": 20.0},
-        )
-
+        catalog_ids = {
+            row_tmdb_id
+            for (row_tmdb_id,) in session.execute(
+                select(Asset.tmdb_id).where(Asset.tmdb_id.is_not(None))
+            ).all()
+        }
     genre_names_by_id = client.genre_map()
-    results: list[dict[str, object]] = []
-    for tid, entry in list(merged.items())[:limit]:
-        gids = entry.get("genre_ids") if isinstance(entry.get("genre_ids"), list) else []
-        genres = [genre_names_by_id[g] for g in gids if g in genre_names_by_id]
-        release_date = entry.get("release_date") if isinstance(entry.get("release_date"), str) else None
-        results.append(
+
+    by_id: dict[int, dict[str, object]] = {}
+    order: list[int] = []
+    longest = max((len(items) for items in lists), default=0)
+    for i in range(longest):
+        for (_, label), items in zip(_TUNER_SOURCES, lists):
+            if i >= len(items):
+                continue
+            hit = items[i]
+            tid = int(hit.get("tmdb_id") or 0)
+            if tid <= 0 or tid in catalog_ids:
+                continue
+            if tid in by_id:
+                sources = by_id[tid]["sources"]
+                if isinstance(sources, list) and label not in sources:
+                    sources.append(label)
+                continue
+            release_date = hit.get("release_date") if isinstance(hit.get("release_date"), str) else None
+            gids = hit.get("genre_ids") if isinstance(hit.get("genre_ids"), list) else []
+            by_id[tid] = {
+                "tmdb_id": tid,
+                "title": hit.get("title") or "",
+                "release_date": release_date,
+                "release_year": int(release_date[:4]) if release_date and release_date[:4].isdigit() else None,
+                "overview": hit.get("overview") or "",
+                "genres": [genre_names_by_id[g] for g in gids if g in genre_names_by_id],
+                "vote_average": hit.get("vote_average") or 0.0,
+                "vote_count": hit.get("vote_count") or 0,
+                "poster_preview_url": image_url(hit.get("poster_path") if isinstance(hit.get("poster_path"), str) else None, "w342"),
+                "backdrop_preview_url": image_url(hit.get("backdrop_path") if isinstance(hit.get("backdrop_path"), str) else None, "w780"),
+                "tmdb_url": f"https://www.themoviedb.org/movie/{tid}",
+                "in_catalog": False,
+                "sources": [label],
+            }
+            order.append(tid)
+    return [by_id[tid] for tid in order]
+
+
+@router.get("/tuner/details/{tmdb_id}")
+def tuner_details(
+    tmdb_id: int,
+    region: str = Query(default="US", min_length=2, max_length=2),
+) -> dict[str, object]:
+    """Lazy per-card enrichment: IMDb link, runtime, where-to-watch (info only)."""
+    import time as _time
+
+    clean_region = (region or "US").upper()
+    key = (tmdb_id, clean_region)
+    cached = _TUNER_DETAILS_CACHE.get(key)
+    if cached and cached[0] > _time.monotonic():
+        return cached[1]
+    full = _client().tuner_title(tmdb_id)
+    imdb_id = full.get("imdb_id") if isinstance(full.get("imdb_id"), str) else None
+    runtime = full.get("runtime") if isinstance(full.get("runtime"), int) else None
+    out: dict[str, object] = {
+        "tmdb_id": tmdb_id,
+        "imdb_url": f"https://www.imdb.com/title/{imdb_id}/" if imdb_id else None,
+        "runtime_min": runtime or None,
+        "tagline": full.get("tagline") or "",
+        "watch": _shape_providers_for_region(full.get("watch/providers") or {}, clean_region),
+    }
+    if full:
+        _TUNER_DETAILS_CACHE[key] = (_time.monotonic() + _TUNER_DETAILS_TTL_SECONDS, out)
+    return out
+
+
+@router.get("/watch/regions")
+def watch_regions() -> list[dict[str, object]]:
+    """All Watch Provider regions (for the Tuner region picker). Read-only."""
+    try:
+        regions = _client().watch_provider_regions()
+    except TmdbError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return regions  # type: ignore[return-value]
+
+
+@router.get("/watch/providers/{tmdb_id}")
+def watch_providers_for_title(
+    tmdb_id: int,
+    region: str = Query(default="US", min_length=2, max_length=2),
+) -> dict[str, object]:
+    """Watch Providers summary for one TMDB title + region. Read-only."""
+    clean_region = (region or "US").upper()
+    try:
+        raw = _client().watch_providers(tmdb_id)
+    except TmdbError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    shaped = _shape_providers_for_region(raw, clean_region)
+    return {"tmdb_id": tmdb_id, **shaped}
+
+
+@router.get("/tuner/pool/status")
+def tuner_pool_status() -> dict[str, object]:
+    """Isolated Tuner pool health: embedded count, pending, model id."""
+    from sqlalchemy import func, select
+
+    from app.db import SessionLocal, TunerTitle
+
+    with SessionLocal() as session:
+        total = session.execute(select(func.count()).select_from(TunerTitle)).scalar() or 0
+        embedded = session.execute(
+            select(func.count()).select_from(TunerTitle).where(TunerTitle.embedding_json.is_not(None))
+        ).scalar() or 0
+    return {"total": total, "embedded": embedded, "pending": max(0, total - embedded)}
+
+
+@router.post("/tuner/rank")
+def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
+    """Rank the isolated Tuner pool for one viewer with Rocchio relevance feedback.
+
+    score = sim(like_centroid) − sim(not_centroid), computed live from the
+    viewer's own votes (Convex tuner_feedback ids passed in). Explore fraction
+    = 1/sqrt(1+votes): exploit top-score, explore near-zero (decision boundary).
+    Returns ordered tmdb_ids + scores + embedded/pending counts. Never touches catalog.
+    """
+    import json as _json
+
+    from sqlalchemy import select
+
+    from app.db import Asset, SessionLocal, TunerTitle
+    from app.tuner.service import (
+        ensure_harvest_async,
+        ensure_tuner_title,
+        explore_split,
+        pool_vectors,
+        rocchio_scores,
+    )
+
+    liked = [int(t) for t in (req.liked or []) if int(t) > 0][:200]
+    disliked = [int(t) for t in (req.disliked or []) if int(t) > 0][:200]
+    exclude = {int(t) for t in (req.exclude or []) if int(t) > 0}
+    exclude |= set(liked) | set(disliked)
+    limit = max(1, min(48, req.limit or 12))
+
+    # Pool vectors (embedded only). Kick off async harvest when thin.
+    vecs = pool_vectors()
+    if len(vecs) < limit * 2:
+        ensure_harvest_async(limit=60)
+    if not vecs:
+        # Cold start: harvest synchronously a small seed so the deck is never empty.
+        try:
+            from app.tuner.service import harvest_pool
+
+            harvest_pool(limit=12)
+            vecs = pool_vectors()
+        except Exception:
+            pass
+
+    # Catalog exclusion (read-only id set — no catalog scoring).
+    try:
+        with SessionLocal() as session:
+            catalog_ids = {
+                tid for (tid,) in session.execute(select(Asset.tmdb_id).where(Asset.tmdb_id.is_not(None))).all()
+            }
+    except Exception:
+        catalog_ids = set()
+    exclude |= catalog_ids
+
+    liked_vecs = [vecs[t] for t in liked if t in vecs]
+    disliked_vecs = [vecs[t] for t in disliked if t in vecs]
+    # Embed-on-demand for voted ids missing from pool (small N, bounded).
+    for tid in [*liked, *disliked]:
+        if tid not in vecs:
+            try:
+                row = ensure_tuner_title(tid)
+                if row and isinstance(row.get("embedding"), list):
+                    vecs[tid] = row["embedding"]
+            except Exception:
+                continue
+    liked_vecs = [vecs[t] for t in liked if t in vecs]
+    disliked_vecs = [vecs[t] for t in disliked if t in vecs]
+
+    scores = rocchio_scores(vecs, liked_vecs, disliked_vecs)
+    n_votes = len(liked) + len(disliked)
+    candidates = [(tid, s) for tid, s in scores.items() if tid not in exclude]
+
+    if n_votes == 0:
+        # No votes: pool order (insertion/popularity) — no fake scoring.
+        ordered = sorted(candidates, key=lambda kv: kv[0])[: limit * 2]
+        ranked = [{"tmdb_id": tid, "score": 0.0, "mode": "seed"} for tid, _ in ordered[:limit]]
+        return {"ranked": ranked, "embedded": len(vecs), "votes": 0, "explore": limit}
+
+    candidates.sort(key=lambda kv: kv[1], reverse=True)
+    n_exploit, n_explore = explore_split(n_votes, min(limit, len(candidates)))
+    exploit = [{"tmdb_id": tid, "score": round(float(s), 4), "mode": "exploit"} for tid, s in candidates[:n_exploit]]
+    # Explore: closest to decision boundary (score nearest 0) among the rest.
+    rest = candidates[n_exploit:]
+    rest.sort(key=lambda kv: abs(kv[1]))
+    explore = [{"tmdb_id": tid, "score": round(float(s), 4), "mode": "explore"} for tid, s in rest[:n_explore]]
+    ranked = (exploit + explore)[:limit]
+    return {"ranked": ranked, "embedded": len(vecs), "votes": n_votes, "explore": n_explore}
+
+
+@router.post("/radar/tuner")
+def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
+    """Acquisition Radar v2 — Tuner votes ONLY. No catalog seeds, no fixed weights.
+
+    Per-user Rocchio affinity averaged across voting users (dynamic), direct
+    evidence (likes−nots) with Wilson lower-bound confidence (dynamic median
+    credibility), novelty = max cosine distance to catalog (dynamic nearest
+    neighbor). Returns sortable columns, never one blended hardcoded score.
+    """
+    import json as _json
+
+    from sqlalchemy import select
+
+    from app.db import SessionLocal, TunerTitle
+    from app.tuner.service import _cos, _centroid, catalog_vectors, pool_vectors, wilson_lower
+
+    users = req.users or {}
+    # Collect all voted ids across users.
+    all_ids: set[int] = set()
+    per_user: dict[str, tuple[list[int], list[int]]] = {}
+    for uid, v in users.items():
+        liked = [int(t) for t in (v.get("liked") or []) if int(t) > 0][:200]
+        disliked = [int(t) for t in (v.get("disliked") or []) if int(t) > 0][:200]
+        per_user[uid] = (liked, disliked)
+        all_ids |= set(liked) | set(disliked)
+    if not all_ids:
+        return []
+
+    vecs = pool_vectors(sorted(all_ids))
+    # Embed-on-demand missing voted ids (bounded by voter set).
+    if len(vecs) < len(all_ids):
+        from app.tuner.service import ensure_tuner_title
+
+        for tid in sorted(all_ids):
+            if tid not in vecs:
+                try:
+                    row = ensure_tuner_title(tid)
+                    if row and isinstance(row.get("embedding"), list):
+                        vecs[tid] = row["embedding"]
+                except Exception:
+                    continue
+
+    # Per-user preference vectors (Rocchio centroids).
+    pref: dict[str, list[float] | None] = {}
+    for uid, (liked, disliked) in per_user.items():
+        lv = [vecs[t] for t in liked if t in vecs]
+        dv = [vecs[t] for t in disliked if t in vecs]
+        lc, nc = _centroid(lv), _centroid(dv)
+        if lc is not None and nc is not None:
+            # preference direction = like − not (renorm)
+            import math as _m
+
+            d = [a - b for a, b in zip(lc, nc)]
+            n = _m.sqrt(sum(x * x for x in d))
+            pref[uid] = [x / n for x in d] if n > 0 else lc
+        else:
+            pref[uid] = lc
+
+    # Candidate universe: every voted title (demand exists by definition).
+    catalog = catalog_vectors(limit=200)
+    cat_list = list(catalog.values())
+
+    # Dynamic credibility: median total votes across candidates.
+    totals = {tid: sum(1 for _, (l, d) in per_user.items() if tid in l or tid in d) for tid in all_ids if tid in vecs}
+    med = sorted(totals.values())[len(totals) // 2] if totals else 1
+
+    # Titles/meta for candidates.
+    with SessionLocal() as session:
+        rows = session.execute(
+            select(TunerTitle.tmdb_id, TunerTitle.title, TunerTitle.dossier_json).where(
+                TunerTitle.tmdb_id.in_(sorted(all_ids))
+            )
+        ).all()
+    meta = {int(tid): (title, dossier) for tid, title, dossier in rows}
+
+    out: list[dict[str, object]] = []
+    for tid in sorted(all_ids):
+        if tid not in vecs:
+            continue
+        likes = sum(1 for _, (l, _) in per_user.items() if tid in l)
+        nots = sum(1 for _, (_, d) in per_user.items() if tid in d)
+        total = likes + nots
+        # Predicted affinity: mean cosine to each voting user's preference vector.
+        sims = [_cos(vecs[tid], p) for p in pref.values() if p is not None]
+        affinity = sum(sims) / len(sims) if sims else 0.0
+        demand = likes - nots
+        conf = wilson_lower(likes, total)
+        credibility = total / (total + med) if (total + med) > 0 else 0.0
+        # Novelty: max distance to catalog + nearest catalog id unknown here (title-level only).
+        nov = 1.0 - max([_cos(vecs[tid], c) for c in cat_list] or [0.0])
+        title, dossier = meta.get(tid, (f"TMDB {tid}", "{}"))
+        out.append(
             {
                 "tmdb_id": tid,
-                "title": entry.get("title") or "",
-                "release_date": release_date,
-                "release_year": int(release_date[:4]) if release_date and len(release_date) >= 4 and release_date[:4].isdigit() else None,
-                "overview": entry.get("overview") or "",
-                "genres": genres,
-                "vote_average": entry.get("vote_average") or 0.0,
-                "vote_count": entry.get("vote_count") or 0,
-                "poster_preview_url": image_url(entry.get("poster_path") if isinstance(entry.get("poster_path"), str) else None, "w342"),
-                "in_catalog": tid in catalog_ids,
-                "drivers": entry.get("drivers") or [],
+                "title": title,
+                "likes": likes,
+                "nots": nots,
+                "demand": demand,
+                "wilson": round(conf, 4),
+                "affinity": round(float(affinity), 4),
+                "credibility": round(float(credibility), 4),
+                "novelty": round(float(nov), 4),
+                "voters": total,
             }
         )
-    return results
+    # Default order: demand desc, then wilson, then affinity — UI columns re-sort freely.
+    out.sort(key=lambda r: (r["demand"], r["wilson"], r["affinity"]), reverse=True)
+    return out
 
 
 @router.get("/{asset_id}/tmdb/search")

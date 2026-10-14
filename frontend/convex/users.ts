@@ -557,6 +557,12 @@ export const deleteUser = mutation({
       .collect();
     for (const r of spotlightPickRows) await ctx.db.delete(r._id);
 
+    const tunerRows = await ctx.db
+      .query("tuner_feedback")
+      .withIndex("by_user", (q) => q.eq("userId", userIdStr))
+      .collect();
+    for (const r of tunerRows) await ctx.db.delete(r._id);
+
     await ctx.db.delete(user._id);
     return { success: true };
   },
@@ -595,6 +601,7 @@ export const purgeNonAdminUsers = mutation({
       "viewing_history",
       "spotlight_picks",
       "spotlight_state",
+      "tuner_feedback",
     ] as const;
     for (const table of perUserTables) {
       // Full wipe, not just orphans: everyone (including kept admins)

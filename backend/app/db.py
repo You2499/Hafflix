@@ -143,6 +143,27 @@ class CastMember(Base):
     cast_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
+class TunerTitle(Base):
+    """Isolated Tuner pool: TMDB-only titles with supercharged docs + 256d vectors.
+
+    Never joins Asset. Powers Tuner ranking + Acquisition Radar v2 only —
+    catalog taste / spotlight must never read this table.
+    """
+
+    __tablename__ = "tuner_titles"
+
+    tmdb_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    doc_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dossier_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    sources_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    popularity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    embedded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class AssetVersion(Base):
     __tablename__ = "asset_versions"
     __table_args__ = (Index("ix_asset_versions_status", "status"),)
@@ -444,6 +465,7 @@ def initialize_database() -> None:
     _ensure_tmdb_columns()
     _ensure_credits_columns()
     _ensure_embedding_columns()
+    _ensure_tuner_columns()
     _repair_library_root()
 
 
@@ -509,6 +531,27 @@ def _ensure_embedding_columns() -> None:
         "ALTER TABLE assets ADD COLUMN embedding_json TEXT",
         "ALTER TABLE assets ADD COLUMN thematic_rails_json TEXT NOT NULL DEFAULT '[]'",
         "ALTER TABLE assets ADD COLUMN spotlight_chips_json TEXT NOT NULL DEFAULT '[]'",
+    ]
+    with _engine.begin() as connection:
+        for statement in statements:
+            try:
+                connection.execute(sqlalchemy.text(statement))
+            except Exception:
+                continue
+
+
+def _ensure_tuner_columns() -> None:
+    """Idempotent migration for the isolated Tuner pool (create_all covers fresh DBs)."""
+    import sqlalchemy
+
+    statements = [
+        "ALTER TABLE tuner_titles ADD COLUMN doc_text TEXT",
+        "ALTER TABLE tuner_titles ADD COLUMN dossier_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE tuner_titles ADD COLUMN embedding_json TEXT",
+        "ALTER TABLE tuner_titles ADD COLUMN model_id VARCHAR(128)",
+        "ALTER TABLE tuner_titles ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE tuner_titles ADD COLUMN popularity FLOAT",
+        "ALTER TABLE tuner_titles ADD COLUMN embedded_at TIMESTAMP",
     ]
     with _engine.begin() as connection:
         for statement in statements:

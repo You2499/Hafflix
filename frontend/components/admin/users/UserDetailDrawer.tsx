@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { History, Bookmark, PlayCircle, Settings2, LayoutGrid, X, Shield, User as UserIcon, Radio } from "lucide-react";
+import { History, Bookmark, PlayCircle, Settings2, LayoutGrid, X, Shield, User as UserIcon, Radio, ThumbsUp } from "lucide-react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -14,14 +14,16 @@ import { UserHistoryTab } from "./UserHistoryTab";
 import { UserWatchlistTab } from "./UserWatchlistTab";
 import { UserLiveTab } from "./UserLiveTab";
 import { UserManageTab } from "./UserManageTab";
+import { UserTunerTab } from "./UserTunerTab";
 
-type TabId = "overview" | "continue" | "history" | "watchlist" | "live" | "manage";
+type TabId = "overview" | "continue" | "history" | "watchlist" | "taste" | "live" | "manage";
 
 const TABS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
   { id: "overview", label: "Overview", icon: <LayoutGrid className="h-3.5 w-3.5" /> },
   { id: "continue", label: "Continue", icon: <PlayCircle className="h-3.5 w-3.5" /> },
   { id: "history", label: "History", icon: <History className="h-3.5 w-3.5" /> },
   { id: "watchlist", label: "Watchlist", icon: <Bookmark className="h-3.5 w-3.5" /> },
+  { id: "taste", label: "Taste", icon: <ThumbsUp className="h-3.5 w-3.5" /> },
   { id: "live", label: "Live", icon: <Radio className="h-3.5 w-3.5" /> },
   { id: "manage", label: "Manage", icon: <Settings2 className="h-3.5 w-3.5" /> },
 ];
@@ -40,6 +42,10 @@ export function UserDetailDrawer({ userId, onClose, onResetPassword, onDelete, o
   const detail = useQuery(
     api.adminUsers.detail,
     token && userId ? { authToken: token, userId } : "skip",
+  );
+  const tunerVotes = useQuery(
+    api.tuner.listByUser,
+    userId ? { userId } : "skip",
   );
 
   const open = Boolean(userId);
@@ -111,6 +117,7 @@ export function UserDetailDrawer({ userId, onClose, onResetPassword, onDelete, o
               if (t.id === "continue") count = detail?.counts.resuming ?? null;
               if (t.id === "history") count = detail?.counts.completed ?? null;
               if (t.id === "watchlist") count = detail?.counts.watchlist ?? null;
+              if (t.id === "taste") count = tunerVotes?.length ?? null;
               return (
                 <button
                   key={t.id}
@@ -148,6 +155,7 @@ export function UserDetailDrawer({ userId, onClose, onResetPassword, onDelete, o
               {tab === "continue" && <UserContinueTab userId={userId} detail={detail} onActionDone={onActionDone} />}
               {tab === "history" && <UserHistoryTab userId={userId} detail={detail} onActionDone={onActionDone} />}
               {tab === "watchlist" && <UserWatchlistTab userId={userId} detail={detail} onActionDone={onActionDone} />}
+              {tab === "taste" && userId && <UserTunerTab userId={userId} />}
               {tab === "live" && userId && <UserLiveTab userId={userId} />}
               {tab === "manage" && (
                 <UserManageTab

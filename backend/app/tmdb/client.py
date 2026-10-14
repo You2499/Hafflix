@@ -16,6 +16,9 @@ RATE_MIN_INTERVAL_SECONDS = 0.3
 # Shared genre id -> name map (fetched once per process from /genre/movie/list).
 _GENRE_MAP: dict[int, str] = {}
 
+# Shared watch-provider region list (fetched once per process).
+_PROVIDER_REGIONS: list[dict[str, Any]] = []
+
 
 class TmdbError(RuntimeError):
     pass
@@ -300,6 +303,123 @@ class TmdbClient:
             return []
         items: list[dict[str, Any]] = []
         for item in payload.get("results", [])[:limit]:
+            hit = self._mini_hit(item)
+            if hit:
+                items.append(hit)
+        return items
+
+    def tuner_title(self, tmdb_id: int) -> dict[str, Any]:
+        """/movie/{id} with watch/providers appended — one call per Tuner card.
+
+        Returns {} on any failure so cards degrade to discover metadata.
+        """
+        try:
+            payload = self._get(f"/movie/{tmdb_id}", {"append_to_response": "watch/providers"})
+        except Exception:
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    TUNER_APPEND = "credits,keywords,release_dates,videos,images,reviews,similar,recommendations,external_ids,watch/providers"
+
+    def tuner_enriched(self, tmdb_id: int) -> dict[str, Any]:
+        """Supercharged /movie/{id} for Tuner embeddings — one call, all atoms.
+
+        Appends credits + keywords + certifications + videos + images +
+        reviews + similar + recommendations + external_ids + providers so the
+        embedding doc is built from TMDB to its full extent (no audio/video/
+        subtitle truth exists for unowned titles). {} on failure.
+        """
+        try:
+            payload = self._get(f"/movie/{tmdb_id}", {"append_to_response": self.TUNER_APPEND})
+        except Exception:
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def watch_providers(self, tmdb_id: int) -> dict[str, Any]:
+        """Raw /movie/{id}/watch/providers payload (region-keyed, JustWatch).
+
+        Returns {} on any failure so Tuner cards degrade to metadata-only.
+        """
+        try:
+            payload = self._get(f"/movie/{tmdb_id}/watch/providers")
+        except Exception:
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def watch_provider_regions(self) -> list[dict[str, Any]]:
+        """All watch-provider regions (cached per process)."""
+        global _PROVIDER_REGIONS
+        if not _PROVIDER_REGIONS:
+            try:
+                payload = self._get("/watch/providers/regions")
+            except Exception:
+                return []
+            items = payload.get("results", []) if isinstance(payload, dict) else []
+            cleaned: list[dict[str, Any]] = []
+            for item in items:
+                if isinstance(item, dict) and item.get("iso_3166_1"):
+                    cleaned.append(
+                        {
+                            "iso_3166_1": str(item.get("iso_3166_1")),
+                            "english_name": str(item.get("english_name") or item.get("iso_3166_1")),
+                            "native_name": str(item.get("native_name") or ""),
+                        }
+                    )
+            _PROVIDER_REGIONS = cleaned
+        return list(_PROVIDER_REGIONS)
+
+    def watch_providers_movie_list(self, watch_region: str | None = None) -> list[dict[str, Any]]:
+        """Provider catalog for movies, optionally filtered by region."""
+        params: dict[str, str] = {}
+        if watch_region:
+            params["watch_region"] = watch_region
+        try:
+            payload = self._get("/watch/providers/movie", params or None)
+        except Exception:
+            return []
+        items = payload.get("results", []) if isinstance(payload, dict) else []
+        out: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            out.append(
+                {
+                    "provider_id": item.get("provider_id"),
+                    "provider_name": item.get("provider_name"),
+                    "logo_path": item.get("logo_path"),
+                    "display_priority": item.get("display_priority"),
+                }
+            )
+        return out
+
+    # Tuner feed sources: path + extra params. No watch-region/monetization
+    # filter — breadth over availability. Adult content always excluded.
+    _TUNER_FEED_SOURCES: dict[str, tuple[str, dict[str, str]]] = {
+        "trending": ("/trending/movie/week", {}),
+        "popular": ("/movie/popular", {}),
+        "top_rated": ("/movie/top_rated", {}),
+        "now_playing": ("/movie/now_playing", {}),
+        "upcoming": ("/movie/upcoming", {}),
+        "acclaimed": (
+            "/discover/movie",
+            {"sort_by": "vote_count.desc", "include_adult": "false"},
+        ),
+    }
+
+    def tuner_feed_source(self, source: str, page: int = 1) -> list[dict[str, Any]]:
+        """One page (20) of a TMDB list for the Tuner deck. [] on failure/unknown."""
+        spec = self._TUNER_FEED_SOURCES.get(source)
+        if not spec:
+            return []
+        path, extra = spec
+        try:
+            payload = self._get(path, {**extra, "page": str(max(1, min(500, page)))})
+        except Exception:
+            return []
+        items: list[dict[str, Any]] = []
+        for item in payload.get("results", []) or []:
+            if isinstance(item, dict) and item.get("adult"):
+                continue
             hit = self._mini_hit(item)
             if hit:
                 items.append(hit)

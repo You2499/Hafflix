@@ -18,6 +18,7 @@ import type * as liveStats from "../liveStats.js";
 import type * as movies from "../movies.js";
 import type * as playback from "../playback.js";
 import type * as spotlight from "../spotlight.js";
+import type * as tuner from "../tuner.js";
 import type * as tunnel from "../tunnel.js";
 import type * as users from "../users.js";
 import type * as watchlist from "../watchlist.js";
@@ -39,6 +40,7 @@ declare const fullApi: ApiFromModules<{
   movies: typeof movies;
   playback: typeof playback;
   spotlight: typeof spotlight;
+  tuner: typeof tuner;
   tunnel: typeof tunnel;
   users: typeof users;
   watchlist: typeof watchlist;

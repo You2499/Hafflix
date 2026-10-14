@@ -244,4 +244,21 @@ export default defineSchema({
     payload: v.string(),
     updatedAt: v.number(),
   }).index("by_user", ["userId"]),
+
+  // 14. Tuner feedback (explicit Like / Not for Me on TMDB discovery cards).
+  // Separate from catalog taste (completed/viewing_history): votes surface
+  // ONLY in the Tuner deck display + Acquisition Radar demand — never in
+  // hero/matches/spotlight scoring.
+  tuner_feedback: defineTable({
+    userId: v.string(),
+    tmdbId: v.number(),
+    title: v.string(),
+    posterUrl: v.optional(v.string()),
+    signal: v.union(v.literal("like"), v.literal("not")),
+    updatedAt: v.number(),
+  })
+    .index("by_user", ["userId"])
+    .index("by_tmdb", ["tmdbId"])
+    .index("by_user_tmdb", ["userId", "tmdbId"])
+    .index("by_user_updated", ["userId", "updatedAt"]),
 });

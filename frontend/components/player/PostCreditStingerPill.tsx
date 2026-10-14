@@ -94,7 +94,7 @@ interface AnimatedDigitProps {
   order?: number;
 }
 
-function AnimatedDigit({ char, order = 0 }: AnimatedDigitProps) {
+export function AnimatedDigit({ char, order = 0 }: AnimatedDigitProps) {
   return (
     <span
       style={{ perspective: 300 }}

@@ -289,7 +289,7 @@ export default function HafflixPage() {
       }
     }
     return centroid;
-  }, [historyList]);
+  }, [historyList, publishedMovies]);
   const spotlightCtx: SpotlightContext = useMemo(
     () => ({
       watchlistIds: (watchlistRows ?? []).map((w) => w.assetId),
@@ -346,6 +346,7 @@ export default function HafflixPage() {
       synopsis: m.synopsis ?? null,
       genres: m.genres ?? [],
       runtimeMin: m.runtimeMin ?? null,
+      embedding: (m as { embedding?: number[] | null }).embedding ?? null,
       thematicRails: m.thematicRails ?? [],
       spotlightChips: m.spotlightChips ?? [],
       hasPostCredits: m.hasPostCredits ?? false,
@@ -1126,6 +1127,7 @@ export default function HafflixPage() {
         continueIds={new Set((continueItems ?? []).map((i) => i.asset_id))}
         heroAsset={heroAsset}
         spotlightCtx={spotlightCtx}
+        tasteLoading={historyList === undefined}
       />
 
       <ProcessingModal
