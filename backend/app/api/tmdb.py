@@ -386,11 +386,8 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
 
     liked_vecs = [vecs[t] for t in liked if t in vecs]
     disliked_vecs = [vecs[t] for t in disliked if t in vecs]
-    # Never block the request on model load: missing voted ids are queued
-    # for async harvest and simply don't contribute vectors this round.
-    missing_voted = [t for t in [*liked, *disliked] if t not in vecs]
-    if missing_voted:
-        ensure_harvest_async(limit=60)
+    # No auto-harvest: the model loads ONLY on explicit admin embed runs.
+    # Missing voted ids simply don't contribute vectors this round.
 
     scores = rocchio_scores(vecs, liked_vecs, disliked_vecs)
     n_votes = len(liked) + len(disliked)
