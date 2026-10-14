@@ -325,11 +325,94 @@ export function IntelligenceManager() {
   }, [movies, library, continueRows, profileCtx]);
 
   // ── Acquisition Radar v2: Tuner votes ONLY (no catalog seeds, no fixed weights) ──
+  // Votes land in Convex the moment a viewer rates. Embeddings run ONLY here,
+  // on explicit admin action — the model never sits in RAM otherwise.
   const tunerVotesAll = useQuery(api.tuner.listAll);
   const [radarRows, setRadarRows] = useState<TunerRadarRow[] | null>(null);
   const [radarLoading, setRadarLoading] = useState(false);
   const [radarError, setRadarError] = useState<string | null>(null);
   const [radarSort, setRadarSort] = useState<"demand" | "wilson" | "affinity" | "novelty">("demand");
+  const [pool, setPool] = useState<{
+    total: number;
+    embedded: number;
+    pending: number;
+    model_loaded: boolean;
+  } | null>(null);
+  const [embedRunning, setEmbedRunning] = useState(false);
+  const [embedMsg, setEmbedMsg] = useState<string | null>(null);
+
+  const refreshPool = useCallback(async () => {
+    try {
+      const status = await apiFetch<{
+        total: number;
+        embedded: number;
+        pending: number;
+        model_loaded: boolean;
+      }>("/api/v3/assets/tuner/pool/status", { cache: "no-store" }, 1, 250, 15_000);
+      setPool(status);
+    } catch {
+      setPool(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPool();
+  }, [refreshPool]);
+
+  const runEmbeddings = useCallback(async () => {
+    if (embedRunning || !tunerVotesAll || tunerVotesAll.length === 0) return;
+    setEmbedRunning(true);
+    setEmbedMsg(null);
+    try {
+      const ids = [...new Set(tunerVotesAll.map((v) => v.tmdbId))];
+      const res = await apiFetch<{
+        embedded: number;
+        failed: number;
+        pending: number;
+        failed_ids: number[];
+        model_loaded: boolean;
+      }>(
+        "/api/v3/assets/tuner/embed/run",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tmdb_ids: ids, limit: 12 }),
+          cache: "no-store",
+        },
+        0,
+        0,
+        600_000,
+      );
+      setEmbedMsg(
+        `Embedded ${res.embedded} · failed ${res.failed} · ${res.pending} left` +
+          (res.failed_ids.length > 0 ? ` (ids: ${res.failed_ids.slice(0, 6).join(", ")})` : ""),
+      );
+      await refreshPool();
+      await runRadarV2();
+    } catch (e) {
+      setEmbedMsg(e instanceof Error ? `Embed run failed: ${e.message}` : "Embed run failed");
+    } finally {
+      setEmbedRunning(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embedRunning, tunerVotesAll, refreshPool]);
+
+  const killModel = useCallback(async () => {
+    try {
+      await apiFetch(
+        "/api/v3/assets/tuner/embed/kill",
+        { method: "POST", cache: "no-store" },
+        1,
+        250,
+        30_000,
+      );
+      setEmbedMsg("Model flushed from RAM.");
+    } catch (e) {
+      setEmbedMsg(e instanceof Error ? `Kill failed: ${e.message}` : "Kill failed");
+    } finally {
+      await refreshPool();
+    }
+  }, [refreshPool]);
 
   const runRadarV2 = useCallback(async () => {
     if (radarLoading) return;
@@ -643,6 +726,32 @@ export function IntelligenceManager() {
         title="Acquisition radar · Tuner-only"
         desc="Direct Tuner votes from viewers. Sort by what's wanted, what's certain, what matches taste, or what's new to us."
       >
+        {/* Model controls: votes save instantly in Tuner; embeddings run ONLY here, on demand. */}
+        <div className="mb-4 rounded-[10px] border border-[#282828] bg-[#1A1A1A] p-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="tnum mr-auto font-sans text-[12px] text-[#A8A8A8]">
+              {pool
+                ? `${pool.embedded}/${pool.total} ranked · model ${pool.model_loaded ? "IN RAM" : "unloaded"}`
+                : "Pool status…"}
+            </p>
+            <button
+              type="button"
+              onClick={() => void runEmbeddings()}
+              disabled={embedRunning || !tunerVotesAll || tunerVotesAll.length === 0}
+              className="h-8 rounded-[8px] bg-white px-3 text-[12px] font-semibold text-black transition-opacity disabled:opacity-40"
+            >
+              {embedRunning ? "Embedding… (minutes)" : "Run embeddings"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void killModel()}
+              className="h-8 rounded-[8px] border border-red-500/40 bg-red-500/10 px-3 text-[12px] font-semibold text-red-300 transition-colors hover:bg-red-500/20"
+            >
+              Kill model
+            </button>
+          </div>
+          {embedMsg && <p className="tnum mt-2 font-sans text-[11px] text-[#888888]">{embedMsg}</p>}
+        </div>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           {(
             [

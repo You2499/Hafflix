@@ -105,6 +105,12 @@ class RadarVotesRequest(BaseModel):
     titles: dict[int, str] = Field(default_factory=dict)
 
 
+class EmbedRunRequest(BaseModel):
+    # Explicit admin-triggered embed. Only these ids are enriched + vectored.
+    tmdb_ids: list[int] = Field(default_factory=list, max_length=200)
+    limit: int = Field(default=24, ge=1, le=60)
+
+
 def _shape_providers_for_region(raw: dict, region: str) -> dict[str, object]:
     """Pick flatrate/rent/buy/free/ads + link for one region from a watch/providers payload."""
     results = raw.get("results") if isinstance(raw, dict) else None
@@ -298,17 +304,48 @@ def watch_providers_for_title(
 
 @router.get("/tuner/pool/status")
 def tuner_pool_status() -> dict[str, object]:
-    """Isolated Tuner pool health: embedded count, pending, model id."""
+    """Isolated Tuner pool health: embedded count, pending, model-in-RAM flag."""
     from sqlalchemy import func, select
 
     from app.db import SessionLocal, TunerTitle
+    from app.tuner.service import model_loaded
 
     with SessionLocal() as session:
         total = session.execute(select(func.count()).select_from(TunerTitle)).scalar() or 0
         embedded = session.execute(
             select(func.count()).select_from(TunerTitle).where(TunerTitle.embedding_json.is_not(None))
         ).scalar() or 0
-    return {"total": total, "embedded": embedded, "pending": max(0, total - embedded)}
+    return {
+        "total": total,
+        "embedded": embedded,
+        "pending": max(0, total - embedded),
+        "model_loaded": model_loaded(),
+    }
+
+
+@router.post("/tuner/embed/run")
+def tuner_embed_run(req: EmbedRunRequest) -> dict[str, object]:
+    """Explicit admin-triggered embed: pull ids (Convex votes), run the model now.
+
+    The ONLY path that loads EmbeddingGemma in the API process. Bounded per
+    call — repeat until pending hits 0, then hard-kill the model.
+    """
+    from app.tuner.service import embed_missing, model_loaded
+
+    result = embed_missing(req.tmdb_ids, req.limit)
+    result["model_loaded"] = model_loaded()
+    return result
+
+
+@router.post("/tuner/embed/kill")
+def tuner_embed_kill() -> dict[str, object]:
+    """Hard kill: stop any embed run after the current title, unload the model now.
+
+    Frees the ~1.4G weights + GPU cache immediately. Next embed run reloads lazily.
+    """
+    from app.tuner.service import kill_embeddings
+
+    return kill_embeddings()
 
 
 @router.post("/tuner/rank")
@@ -325,12 +362,7 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
     from sqlalchemy import select
 
     from app.db import Asset, SessionLocal, TunerTitle
-    from app.tuner.service import (
-        ensure_harvest_async,
-        explore_split,
-        pool_vectors,
-        rocchio_scores,
-    )
+    from app.tuner.service import explore_split, pool_vectors, rocchio_scores
 
     liked = [int(t) for t in (req.liked or []) if int(t) > 0][:200]
     disliked = [int(t) for t in (req.disliked or []) if int(t) > 0][:200]
@@ -338,11 +370,9 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
     exclude |= set(liked) | set(disliked)
     limit = max(1, min(48, req.limit or 12))
 
-    # Pool vectors (embedded only). Kick off async harvest when thin.
-    # Never block deck ranking on model load — cold start returns feed order.
+    # Pool vectors (embedded only). No auto-harvest: the model loads ONLY
+    # on explicit admin embed runs. Cold/empty pool returns feed order.
     vecs = pool_vectors()
-    if len(vecs) < limit * 2:
-        ensure_harvest_async(limit=60)
 
     # Catalog exclusion (read-only id set — no catalog scoring).
     try:
@@ -397,14 +427,7 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
     from sqlalchemy import select
 
     from app.db import SessionLocal, TunerTitle
-    from app.tuner.service import (
-        _cos,
-        _centroid,
-        catalog_vectors,
-        ensure_harvest_async,
-        pool_vectors,
-        wilson_lower,
-    )
+    from app.tuner.service import _cos, _centroid, catalog_vectors, pool_vectors, wilson_lower
 
     users = req.users or {}
     # Collect all voted ids across users.
@@ -420,9 +443,7 @@ def radar_tuner(req: RadarVotesRequest) -> list[dict[str, object]]:
 
     vecs = pool_vectors(sorted(all_ids))
     # Never block radar on model load: unembedded voted ids get counts-only
-    # rows below; async harvest backfills their vectors for next round.
-    if len(vecs) < len(all_ids):
-        ensure_harvest_async(limit=60)
+    # rows below. Vectors land via explicit admin embed runs only.
 
     # Per-user preference vectors (Rocchio centroids).
     pref: dict[str, list[float] | None] = {}

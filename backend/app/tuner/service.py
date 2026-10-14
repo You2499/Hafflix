@@ -20,12 +20,52 @@ _EMBED_LOCK = threading.Lock()
 _HARVEST_LOCK = threading.Lock()
 _HARVEST_THREAD: threading.Thread | None = None
 _HARVEST_RUNNING = False
+_HARVEST_STOP = threading.Event()
 _LAST_EMBED_USE = 0.0
 
 
 def _touch_embed_use() -> None:
     global _LAST_EMBED_USE
     _LAST_EMBED_USE = time.monotonic()
+
+
+def model_loaded() -> bool:
+    """True while the 1.4G model sits in RAM (API process)."""
+    try:
+        from app.analysis.embedding import embedding_engine
+
+        return embedding_engine._model is not None
+    except Exception:
+        return False
+
+
+def kill_embeddings() -> dict[str, object]:
+    """Hard kill: stop any harvest after the current title, unload the model now.
+
+    Frees the ~1.4G weights + GPU cache immediately. Safe to call anytime;
+    the next explicit embed run reloads lazily.
+    """
+    _HARVEST_STOP.set()
+    try:
+        from app.analysis.embedding import embedding_engine
+
+        embedding_engine.unload()
+    except Exception as exc:
+        log.warning("[TUNER] kill unload failed: %s", exc)
+    import gc
+
+    gc.collect()
+    try:
+        import torch
+
+        if torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+        elif torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+    _HARVEST_STOP.clear()
+    return {"loaded": False, "harvest_running": False}
 
 
 def maybe_unload_idle(idle_seconds: float = 600.0) -> bool:
@@ -221,19 +261,14 @@ def harvest_pool(limit: int = 60, page: int = 1) -> int:
     except Exception:
         return 0
 
-    with SessionLocal() as session:
-        have = {r for (r,) in session.query(TunerTitle.tmdb_id).all()} if hasattr(session, "query") else set()
-    # Fallback for session.query absence: raw select
-    if not have:
-        try:
-            from sqlalchemy import select
+    try:
+        from sqlalchemy import select
 
-            from app.db import SessionLocal as _SL
-
-            with _SL() as s:
-                have = {tid for (tid,) in s.execute(select(TunerTitle.tmdb_id)).all()}
-        except Exception:
-            have = set()
+        with SessionLocal() as session:
+            have = {int(tid) for (tid,) in session.execute(select(TunerTitle.tmdb_id)).all()}
+    except Exception as exc:
+        log.warning("[TUNER] harvest pool read failed: %s", exc)
+        have = set()
 
     candidates: list[int] = []
     for source in ("trending", "popular", "top_rated", "now_playing", "upcoming", "acclaimed"):
@@ -250,14 +285,65 @@ def harvest_pool(limit: int = 60, page: int = 1) -> int:
             break
 
     done = 0
+    failed = 0
     for tid in candidates[:limit]:
+        if _HARVEST_STOP.is_set():
+            break
         try:
             if ensure_tuner_title(tid):
                 done += 1
                 have.add(tid)
-        except Exception:
+            else:
+                failed += 1
+        except Exception as exc:
+            failed += 1
+            log.warning("[TUNER] harvest title %s failed: %s", tid, exc)
             continue
+    if done == 0 and failed > 0:
+        log.warning("[TUNER] harvest embedded 0/%s (all failed — check TMDB/model)", len(candidates[:limit]))
     return done
+
+
+def embed_missing(tmdb_ids: list[int], limit: int = 24) -> dict[str, object]:
+    """Explicit admin-triggered embed: enrich + vector the given ids, sync.
+
+    Bounded per call so the admin panel stays responsive; call repeatedly
+    until pending hits 0. Returns per-call counts + failing ids.
+    """
+    from sqlalchemy import select
+
+    from app.db import SessionLocal, TunerTitle
+
+    wanted = [int(t) for t in (tmdb_ids or []) if int(t) > 0][: max(1, min(200, limit))]
+    if not wanted:
+        return {"embedded": 0, "failed": 0, "pending": 0, "failed_ids": []}
+    with SessionLocal() as session:
+        have_rows = session.execute(
+            select(TunerTitle.tmdb_id).where(
+                TunerTitle.tmdb_id.in_(wanted), TunerTitle.embedding_json.is_not(None)
+            )
+        ).all()
+    have = {int(r[0]) for r in have_rows}
+    missing = [t for t in wanted if t not in have]
+    done = 0
+    failed_ids: list[int] = []
+    for tid in missing:
+        if _HARVEST_STOP.is_set():
+            break
+        try:
+            if ensure_tuner_title(tid):
+                done += 1
+            else:
+                failed_ids.append(tid)
+        except Exception as exc:
+            log.warning("[TUNER] embed-run title %s failed: %s", tid, exc)
+            failed_ids.append(tid)
+    return {
+        "embedded": done,
+        "failed": len(failed_ids),
+        "pending": max(0, len(missing) - done - len(failed_ids)),
+        "failed_ids": failed_ids,
+    }
 
 
 def ensure_harvest_async(limit: int = 60) -> None:
