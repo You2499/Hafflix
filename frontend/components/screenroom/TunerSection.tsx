@@ -696,10 +696,10 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
             </AnimatePresence>
           </div>
 
-          {/* Pinned action bar: the synopsis above grows freely while the
-              vote buttons hold the bottom of the viewport. Solid backdrop so
-              scrolled content never shows through. */}
-          <div className="sticky bottom-0 z-10 -mx-6 mt-3 border-t border-white/5 bg-[#141414]/95 px-6 pb-1 pt-3 backdrop-blur-md sm:-mx-8 sm:px-8">
+          {/* Pinned action bar: flush with the modal bottom (negates the
+              scroll container's own bottom padding), no separator. The
+              synopsis above grows freely while the vote buttons hold still. */}
+          <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-3 bg-[#141414]/95 px-6 pb-6 pt-3 backdrop-blur-md sm:-mx-8 sm:px-8">
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
