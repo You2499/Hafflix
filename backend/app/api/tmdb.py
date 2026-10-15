@@ -211,6 +211,29 @@ def _catalog_gap_genres(limit: int = 3) -> list[str]:
     return [name for name, _ in ordered[: max(1, limit)]]
 
 
+def _franchise_base(title: str) -> str:
+    """Normalize a title to its saga base so a deck never shows three sequels.
+
+    Zero TMDB calls: strips subtitles (after ':'/'-'), trailing numbers,
+    roman numerals and Part/Volume markers. Conservative by design — only
+    collapses obvious kin ("Fall 2: Deadpoint" → "fall"), never distinct
+    films. Collection-accurate data would cost a details call per candidate.
+    """
+    import re
+
+    base = (title or "").lower().strip()
+    # Colon always starts a subtitle; hyphens only with spaces around them
+    # so "Spider-Man" survives while "Acampamento - Parte 2" still splits.
+    base = re.split(r"\s*:\s*|\s+[-–—]\s+", base)[0]
+    base = re.sub(r"\s*\(.*?\)\s*", " ", base)
+    base = re.sub(
+        r"\s+(\d+|i{1,3}v?|iv|vi{0,3}|ix|x|part\s*\d*|volume\s*\d*|vol\s*\d*)$",
+        "",
+        base,
+    ).strip()
+    return re.sub(r"\s+", " ", base)
+
+
 def _build_tuner_cards(page: int) -> list[dict[str, object]]:
     from concurrent.futures import ThreadPoolExecutor
 
@@ -289,6 +312,7 @@ def _build_tuner_cards(page: int) -> list[dict[str, object]]:
 
     by_id: dict[int, dict[str, object]] = {}
     order: list[int] = []
+    seen_bases: set[str] = set()
     longest = max((len(items) for items in lists), default=0)
     for i in range(longest):
         for (label, _), items in zip(specs, lists):
@@ -298,6 +322,11 @@ def _build_tuner_cards(page: int) -> list[dict[str, object]]:
             tid = int(hit.get("tmdb_id") or 0)
             if tid <= 0 or tid in catalog_ids:
                 continue
+            base = _franchise_base(str(hit.get("title") or ""))
+            if base and base in seen_bases:
+                continue
+            if base:
+                seen_bases.add(base)
             if tid in by_id:
                 sources = by_id[tid]["sources"]
                 if isinstance(sources, list) and label not in sources:

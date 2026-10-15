@@ -407,6 +407,7 @@ export function IntelligenceManager() {
     embedded: number;
     pending: number;
     model_loaded: boolean;
+    diversity?: { decades: Record<string, number>; genres: Record<string, number> };
   } | null>(null);
   const [embedRunning, setEmbedRunning] = useState(false);
   const [embedMsg, setEmbedMsg] = useState<string | null>(null);
@@ -419,6 +420,7 @@ export function IntelligenceManager() {
         embedded: number;
         pending: number;
         model_loaded: boolean;
+        diversity?: { decades: Record<string, number>; genres: Record<string, number> };
       }>("/api/v3/assets/tuner/pool/status", { cache: "no-store" }, 1, 250, 15_000);
       setPool(status);
     } catch {
@@ -970,11 +972,43 @@ export function IntelligenceManager() {
         )}
       </Section>
 
-      {/* Global acquisition radar */}
+      {/* Acquisition Radar v2 — exploration dataset, not a recommender */}
       <Section
-        title="Acquisition radar · Tuner-only"
-        desc="Direct Tuner votes from viewers. Sort by what's wanted, what's certain, what matches taste, or what's new to us."
+        title="Acquisition Radar v2"
+        desc="Viewer votes explore what to stock — decades, genres, hidden gems. Scores decide acquisitions; nothing here recommends to viewers."
       >
+        {pool?.diversity &&
+          (Object.keys(pool.diversity.decades).length > 0 ||
+            Object.keys(pool.diversity.genres).length > 0) && (
+            <div className="mb-4 rounded-[10px] border border-[#282828] bg-[#1A1A1A] p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#777777]">
+                Exploration coverage · embedded pool
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {Object.entries(pool.diversity.decades)
+                  .sort(([a], [b]) => (a < b ? -1 : 1))
+                  .map(([decade, n]) => (
+                    <span
+                      key={decade}
+                      className="tnum rounded-[6px] border border-[#2A2A2A] bg-[#1E1E1E] px-1.5 py-0.5 text-[11px] text-[#B0B0B0]"
+                    >
+                      {decade} · {n}
+                    </span>
+                  ))}
+                {Object.entries(pool.diversity.genres)
+                  .sort(([, a], [, b]) => b - a)
+                  .slice(0, 8)
+                  .map(([genre, n]) => (
+                    <span
+                      key={genre}
+                      className="rounded-[6px] border border-[#2A2A2A] bg-[#1E1E1E] px-1.5 py-0.5 text-[11px] text-[#B0B0B0]"
+                    >
+                      {genre} · {n}
+                    </span>
+                  ))}
+              </div>
+            </div>
+          )}
         {/* Model controls: votes save instantly in Tuner; embeddings run ONLY here, on demand. */}
         <div className="mb-4 rounded-[10px] border border-[#282828] bg-[#1A1A1A] p-3.5">
           <div className="flex flex-wrap items-center gap-2">

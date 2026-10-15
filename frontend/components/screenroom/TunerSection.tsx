@@ -544,7 +544,9 @@ export function TunerSection() {
   return (
     <div>
       <div className="mb-2.5 flex items-baseline justify-between gap-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#777777]">Tuner</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#777777]">
+          Tuner <span className="ml-1 rounded-[4px] bg-white/10 px-1.5 py-0.5 text-[9px] text-white/80">v2</span>
+        </p>
         <p
           className="flex items-center gap-2.5 font-sans text-[11px] text-[#888888]"
           aria-live="polite"
@@ -561,8 +563,9 @@ export function TunerSection() {
           </span>
         </p>
       </div>
-      <p className="mb-3 font-sans text-xs text-[#888888]">
-        Powered by Hafflix Intelligence · trending, top rated, classics and what&apos;s next. Rate as many as you like.
+      <p className="mb-3 font-sans text-xs leading-relaxed text-[#888888]">
+        You program what we stock — every vote teaches Hafflix what to acquire next. Decades, genres,
+        hidden gems, not just this week&apos;s charts.
       </p>
 
       {showSkeleton ? (
@@ -613,7 +616,7 @@ export function TunerSection() {
       ) : (
         <div
           role="group"
-          aria-label="Tuner deck — use Left / Right arrow keys to rate"
+          aria-label="Tuner v2 exploration deck — use Left / Right arrow keys to rate"
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === "ArrowRight") {

@@ -32,6 +32,21 @@ collect_pids() {
   pgrep -f "$1" 2>/dev/null | grep -vx "$$" || true
 }
 
+is_live() {
+  # True only for processes that can still be signaled AND are not zombies.
+  # Zombies answer kill -0 but are already dead (reaped when their parent
+  # exits) — counting them as survivors is what made shutdown report FAILED
+  # for tuner embed workers that were already gone.
+  local pid="$1"
+  kill -0 "$pid" 2>/dev/null || return 1
+  local stat
+  stat=$(ps -o stat= -p "$pid" 2>/dev/null || true)
+  case "$stat" in
+    Z*) return 1 ;;
+  esac
+  return 0
+}
+
 kill_pids() {
   local label="$1"
   shift
@@ -48,7 +63,7 @@ kill_pids() {
     waited=$((waited + 1))
     local alive=""
     for pid in $pids; do
-      if kill -0 "$pid" 2>/dev/null; then
+      if is_live "$pid"; then
         alive="$alive $pid"
       fi
     done
@@ -63,7 +78,7 @@ kill_pids() {
   sleep 2
   local still=""
   for pid in $pids; do
-    if kill -0 "$pid" 2>/dev/null; then
+    if is_live "$pid"; then
       still="$still $pid"
     fi
   done
