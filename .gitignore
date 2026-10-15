@@ -28,6 +28,8 @@ htmlcov/
 node_modules/
 .next/
 .next-prod/
+.next-prod-next/
+.next-prod-prev/
 out/
 dist/
 build/
