@@ -65,12 +65,26 @@ export function wilsonLowerBound(likes: number, total: number, z = 1.96): number
   return Math.max(0, (center - margin) / denom);
 }
 
+/** Plain-words verdict on agreement: unanimous, leaning, or split. */
+export function agreementOf(likes: number, nots: number): string {
+  const total = likes + nots;
+  if (total <= 1) return "Only vote so far";
+  const maj = Math.max(likes, nots);
+  const min = Math.min(likes, nots);
+  if (min === 0) return `Everyone agrees (${maj}–0)`;
+  const ratio = min / maj;
+  if (ratio >= 0.66) return "Split down the middle";
+  if (ratio >= 0.33) return "Leaning";
+  return "Mostly agree";
+}
+
 /** Plain-word audit trail from Tuner columns — no weights, no jargon, just evidence. */
 export function tunerReasons(row: TunerRadarRow): string[] {
   const reasons: string[] = [];
   const likeWord = row.likes === 1 ? "like" : "likes";
   const passWord = row.nots === 1 ? "pass" : "passes";
   reasons.push(`${row.likes} ${likeWord} · ${row.nots} ${passWord}`);
+  reasons.push(agreementOf(row.likes, row.nots));
   const voteWord = row.voters === 1 ? "vote" : "votes";
   reasons.push(`${(row.wilson * 100).toFixed(0)}% sure · ${row.voters} ${voteWord}`);
   if (row.affinity !== 0) {

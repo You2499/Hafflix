@@ -392,6 +392,18 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
   }, [votes, sessionVotes]);
 
   const votesReady = viewerId !== null && votes !== undefined;
+  // Contested lane: titles the whole audience splits on (likes AND passes)
+  // jump this viewer's queue so the next vote resolves the disagreement
+  // fastest. Ordering only — never a score. Own votes always excluded.
+  const summary = useQuery(api.tuner.summary);
+  const contestedIds = useMemo(() => {
+    if (!summary) return [];
+    return summary
+      .filter((s) => s.likes > 0 && s.nots > 0 && s.likes + s.nots >= 2)
+      .sort((a, b) => b.likes + b.nots - (a.likes + a.nots))
+      .slice(0, 8)
+      .map((s) => s.tmdbId);
+  }, [summary]);
   // Rocchio rank order from the isolated pool (tmdb_id -> position). Feed
   // order is the cold-start / fallback — never a hardcoded score.
   const [rankOrder, setRankOrder] = useState<Map<number, number>>(() => new Map());
@@ -412,6 +424,7 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
       return;
     }
     const exclude = [...votedIds];
+    const priority = contestedIds.filter((id) => !votedIds.has(id));
     let cancelled = false;
     const t = setTimeout(() => {
       apiFetch<{ ranked: Array<{ tmdb_id: number; score: number; mode: string }> }>(
@@ -419,7 +432,7 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ liked, disliked, exclude, limit: 48, region: "US" }),
+          body: JSON.stringify({ liked, disliked, exclude, limit: 48, region: "US", priority }),
         },
         1,
         250,
@@ -439,7 +452,7 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [votes, sessionVotes, votedIds, votesReady]);
+  }, [votes, sessionVotes, votedIds, votesReady, contestedIds]);
   // Pinned visible top: rank reorder must never swap the card the viewer
   // is looking at mid-read. The pin holds position 0 until voted away.
   const [pinnedTopId, setPinnedTopId] = useState<number | null>(null);

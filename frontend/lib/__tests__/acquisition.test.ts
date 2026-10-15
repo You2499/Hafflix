@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  agreementOf,
   scoreTunerRow,
   wilsonLowerBound,
   type TunerRadarRow,
@@ -46,5 +47,15 @@ describe("acquisition v2 (tuner-only)", () => {
     const fit = scoreTunerRow(row({ likes: 1, nots: 4, demand: -3 }));
     expect(fit.score).toBe(-3);
     expect(fit.reasons.some((r) => r.includes("4 passes"))).toBe(true);
+  });
+
+  it("reads agreement in plain words", () => {
+    expect(agreementOf(0, 0)).toBe("Only vote so far");
+    expect(agreementOf(1, 0)).toBe("Only vote so far");
+    expect(agreementOf(5, 0)).toBe("Everyone agrees (5–0)");
+    expect(agreementOf(2, 2)).toBe("Split down the middle");
+    expect(agreementOf(3, 1)).toBe("Leaning");
+    expect(agreementOf(4, 1)).toBe("Mostly agree");
+    expect(scoreTunerRow(row()).reasons.some((r) => r.includes("Leaning"))).toBe(true);
   });
 });

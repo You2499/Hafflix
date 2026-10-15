@@ -96,6 +96,10 @@ class TunerRankRequest(BaseModel):
     exclude: list[int] = Field(default_factory=list, max_length=500)
     limit: int = Field(default=12, ge=1, le=48)
     region: str = Field(default="US", max_length=2)
+    # Contested lane: globally split titles (likes AND passes) jump the queue
+    # so the next voter resolves the disagreement fastest. Ordering only —
+    # never a score, never a weight.
+    priority: list[int] = Field(default_factory=list, max_length=24)
 
 
 class RadarVotesRequest(BaseModel):
@@ -586,10 +590,26 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
     n_votes = len(liked) + len(disliked)
     candidates = [(tid, s) for tid, s in scores.items() if tid not in exclude]
 
+    def _apply_priority(
+        items: list[dict[str, object]], pool: list[tuple[int, float]]
+    ) -> list[dict[str, object]]:
+        lane = [int(t) for t in (req.priority or []) if int(t) > 0][:24]
+        if not lane:
+            return items
+        in_pool = {tid for tid, _ in pool}
+        seen = {int(r["tmdb_id"]) for r in items if isinstance(r.get("tmdb_id"), int)}
+        front = [
+            {"tmdb_id": tid, "score": 0.0, "mode": "priority"}
+            for tid in lane
+            if tid in in_pool and tid not in exclude and tid not in seen
+        ]
+        return [*front, *items]
+
     if n_votes == 0:
         # No votes: pool order (insertion/popularity) — no fake scoring.
         ordered = sorted(candidates, key=lambda kv: kv[0])[: limit * 2]
         ranked = [{"tmdb_id": tid, "score": 0.0, "mode": "seed"} for tid, _ in ordered[:limit]]
+        ranked = _apply_priority(ranked, candidates)[:limit]
         return {"ranked": ranked, "embedded": len(vecs), "votes": 0, "explore": limit}
 
     candidates.sort(key=lambda kv: kv[1], reverse=True)
@@ -599,7 +619,7 @@ def tuner_rank(req: TunerRankRequest) -> dict[str, object]:
     rest = candidates[n_exploit:]
     rest.sort(key=lambda kv: abs(kv[1]))
     explore = [{"tmdb_id": tid, "score": round(float(s), 4), "mode": "explore"} for tid, s in rest[:n_explore]]
-    ranked = (exploit + explore)[:limit]
+    ranked = _apply_priority((exploit + explore)[:limit], candidates)[:limit]
     return {"ranked": ranked, "embedded": len(vecs), "votes": n_votes, "explore": n_explore}
 
 
