@@ -65,6 +65,22 @@ export const listAll = query({
   },
 });
 
+/** Self-service: delete ALL of one profile's own votes (same privilege as
+ * record-toggle-off, which already deletes single rows without auth).
+ * Used to clear a stale exploration dataset before a fresh feed. */
+export const clearMine = mutation({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    if (!args.userId) throw new Error("A profile is required.");
+    const rows = await ctx.db
+      .query("tuner_feedback")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .collect();
+    for (const row of rows) await ctx.db.delete(row._id);
+    return { deleted: rows.length };
+  },
+});
+
 /** Admin: preview the full-reset blast radius (votes + distinct titles). */
 export const purgePreview = query({
   args: { authToken: v.string() },
