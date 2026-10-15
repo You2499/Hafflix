@@ -593,7 +593,7 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
       </p>
 
       {showSkeleton ? (
-        <div aria-label="Loading tuner" aria-busy="true">
+        <div aria-label="Loading tuner" aria-busy="true" className="pb-6">
           {/* Geometry mirror of the deck + buttons: same rhythm (art 16/9,
               p-4 body, title / meta / genres / 3-line overview / providers
               row, h-11 buttons) so the swap never shifts. Static house
@@ -615,7 +615,7 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
           </div>
         </div>
       ) : showError ? (
-        <div className="rounded-[12px] border border-[#2C2C2C] bg-[#1A1A1A] p-4">
+        <div className="mb-6 rounded-[12px] border border-[#2C2C2C] bg-[#1A1A1A] p-4">
           <p className="font-sans text-[13px] text-rose-300">Tuner feed failed: {error}</p>
           <button
             type="button"
@@ -633,7 +633,7 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
           initial={{ opacity: 0, y: 8, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: DUR, ease: EASE_ENTER }}
-          className="rounded-[12px] border border-[#2C2C2C] bg-[#1A1A1A] p-4 text-center"
+          className="mb-6 rounded-[12px] border border-[#2C2C2C] bg-[#1A1A1A] p-4 text-center"
         >
           <p className="font-sans text-[13px] font-medium text-white">You rated everything TMDB has</p>
           <p className="mt-1 font-sans text-xs text-[#888888]">
@@ -696,10 +696,10 @@ export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
             </AnimatePresence>
           </div>
 
-          {/* Pinned action bar: flush with the modal bottom (negates the
-              scroll container's own bottom padding), no separator. The
+          {/* Pinned action bar: last in flow with its own bottom padding,
+              so it rests flush against the modal edge. No separator. The
               synopsis above grows freely while the vote buttons hold still. */}
-          <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-3 bg-[#141414]/95 px-6 pb-6 pt-3 backdrop-blur-md sm:-mx-8 sm:px-8">
+          <div className="sticky bottom-0 z-10 -mx-6 mt-3 bg-[#141414]/95 px-6 pb-6 pt-3 backdrop-blur-md sm:-mx-8 sm:px-8">
             <div className="flex items-center gap-2.5">
               <button
                 type="button"

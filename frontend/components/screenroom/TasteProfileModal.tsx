@@ -191,10 +191,10 @@ export function TasteProfileModal({
 
         <div
           ref={scrollRef}
-          className="scrollbar-none flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto bg-[#141414] px-6 py-6 sm:px-8"
+          className="scrollbar-none flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto bg-[#141414] px-6 pt-6 sm:px-8"
         >
           {/* Personal — the taste read. Stays mounted across tab switches. */}
-          <div className={tab === "personal" ? "flex flex-col gap-6" : "hidden"}>
+          <div className={tab === "personal" ? "flex flex-col gap-6 pb-6" : "hidden"}>
             {/* Profile */}
             <div className="flex items-center gap-3.5">
               <div
