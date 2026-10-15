@@ -257,9 +257,9 @@ function TopTunerCard({
           )}
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 p-5">
           <div className="flex items-start justify-between gap-2">
-            <h4 className="min-w-0 flex-1 break-words font-sans text-[15px] font-semibold leading-snug text-white">
+            <h4 className="min-w-0 flex-1 break-words font-sans text-base font-semibold leading-snug text-white">
               {card.title}
             </h4>
             <span className="tnum shrink-0 pt-0.5 font-sans text-xs text-[#888888]">
@@ -329,7 +329,7 @@ function TopTunerCard({
   );
 }
 
-export function TunerSection() {
+export function TunerSection({ onAdvance }: { onAdvance?: () => void } = {}) {
   const [viewerId, setViewerId] = useState<string | null>(null);
   // Accumulated feed across pages, deduped by tmdb_id.
   const [cards, setCards] = useState<TunerCard[]>([]);
@@ -513,6 +513,8 @@ export function TunerSection() {
       committingRef.current = card.tmdb_id;
       setExitDir(dir);
       setPinnedTopId(null);
+      // Next card starts at the top — the actions never move, the content does.
+      onAdvance?.();
       setSessionVotes((prev) => {
         const next = new Map(prev);
         next.set(card.tmdb_id, dir);
@@ -542,7 +544,7 @@ export function TunerSection() {
           committingRef.current = null;
         });
     },
-    [deck, recordVote, viewerId],
+    [deck, recordVote, viewerId, onAdvance],
   );
 
   // Totals: persisted votes, plus any session votes Convex hasn't echoed yet.
@@ -598,7 +600,7 @@ export function TunerSection() {
               wireframe — no pulse, no shimmer. */}
           <div className="sr-skeleton overflow-hidden !rounded-[12px]">
             <div className="aspect-[16/9] w-full rounded-t-[16px] border-b border-[#222222]" />
-            <div className="space-y-2 p-4">
+            <div className="space-y-2 p-5">
               <div className="h-[18px] w-1/2 rounded-[6px] border border-[#222222]" />
               <div className="h-3 w-2/3 rounded-[6px] border border-[#222222]" />
               <div className="h-3 w-full rounded-[6px] border border-[#222222]" />
@@ -694,25 +696,30 @@ export function TunerSection() {
             </AnimatePresence>
           </div>
 
-          <div className="mt-3 flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => commit("not")}
-              aria-label={`Not for me: ${top.title}`}
-              className="flex h-11 flex-1 items-center justify-center gap-2 rounded-[8px] border border-[#333333] bg-[#141414]/95 font-sans text-[13px] font-semibold text-white/90 transition-colors duration-150 ease-out hover:border-white/30 hover:bg-[#1A1A1A]"
-            >
-              <ThumbsDown className="h-4 w-4" aria-hidden="true" />
-              Not for Me
-            </button>
-            <button
-              type="button"
-              onClick={() => commit("like")}
-              aria-label={`Like: ${top.title}`}
-              className="group flex h-11 flex-1 items-center justify-center gap-2 rounded-[8px] bg-[#E60023] font-sans text-[13px] font-semibold text-white shadow-sm transition-all duration-150 hover:bg-[#CC001F]"
-            >
-              <ThumbsUp className="h-4 w-4 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
-              Like
-            </button>
+          {/* Pinned action bar: the synopsis above grows freely while the
+              vote buttons hold the bottom of the viewport. Solid backdrop so
+              scrolled content never shows through. */}
+          <div className="sticky bottom-0 z-10 -mx-6 mt-3 border-t border-white/5 bg-[#141414]/95 px-6 pb-1 pt-3 backdrop-blur-md sm:-mx-8 sm:px-8">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => commit("not")}
+                aria-label={`Not for me: ${top.title}`}
+                className="flex h-11 flex-1 items-center justify-center gap-2 rounded-[8px] border border-[#333333] bg-[#141414]/95 font-sans text-[13px] font-semibold text-white/90 transition-colors duration-150 ease-out hover:border-white/30 hover:bg-[#1A1A1A]"
+              >
+                <ThumbsDown className="h-4 w-4" aria-hidden="true" />
+                Not for Me
+              </button>
+              <button
+                type="button"
+                onClick={() => commit("like")}
+                aria-label={`Like: ${top.title}`}
+                className="group flex h-11 flex-1 items-center justify-center gap-2 rounded-[8px] bg-[#E60023] font-sans text-[13px] font-semibold text-white shadow-sm transition-all duration-150 hover:bg-[#CC001F]"
+              >
+                <ThumbsUp className="h-4 w-4 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
+                Like
+              </button>
+            </div>
           </div>
         </div>
       )}
