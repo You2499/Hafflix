@@ -356,35 +356,37 @@ class VmafProductionHandlers(ProductionHandlers):
             _ck = _cache_key(r_codec, r_width, r_height, maximum_bitrate, getattr(QualitySearchPolicy(), "target_vmaf", 92.0))
             _hit = _search_cache.get(_ck)
             if isinstance(_hit, dict) and int(_hit.get("bitrate_bps", 0) or 0) > 0:
-                _allocs = allocate_scene_bitrates(scene_inputs, int(_hit["bitrate_bps"]))
-                return {
-                    "row_id": row_id, "r_idx": r_idx, "codec": r_codec,
-                    "width": r_width, "height": r_height,
-                    "bitrate_bps": int(_hit["bitrate_bps"]), "vmaf": float(_hit.get("vmaf", 0.0)),
-                    "frames": int(_hit.get("frames", 0) or 0),
-                    "allocations": serialize_scene_rates(_allocs),
-                    "saturated": bool(_hit.get("saturated", False)),
-                    "records": [("log", f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] cache hit: {int(_hit['bitrate_bps']) // 1000:,} kbps", "INFO", None)],
-                    "cached": True,
-                }
-            max_width_for_codec = max(
-                (s["width"] for s in snapshots if s["codec"] == r_codec), default=0
-            )
-            if r_codec in _saturated_codecs and r_width >= max_width_for_codec:
-                # Clamped rung after a saturated same-codec sibling: the top
-                # rung cannot converge where the lower rung already failed.
-                # Ship the cap with zero evals.
-                _allocs = allocate_scene_bitrates(scene_inputs, maximum_bitrate)
-                return {
-                    "row_id": row_id, "r_idx": r_idx, "codec": r_codec,
-                    "width": r_width, "height": r_height,
-                    "bitrate_bps": maximum_bitrate, "vmaf": 0.0,
-                    "frames": 0,
-                    "allocations": serialize_scene_rates(_allocs),
-                    "saturated": True,
-                    "records": [("log", f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] saturated ladder: shipping {maximum_bitrate // 1000:,} kbps cap (same-codec sibling saturated)", "WARNING", None)],
-                    "cached": True,
-                }
+                # Legacy guard: entries written by the old saturated-ladder
+                # shortcut carry vmaf 0.0 / 0 frames (never measured). Treat
+                # as a miss so the rung gets a real search this time.
+                if float(_hit.get("vmaf", 0.0) or 0.0) <= 0.0 and int(_hit.get("frames", 0) or 0) <= 0:
+                    pass
+                else:
+                    _allocs = allocate_scene_bitrates(scene_inputs, int(_hit["bitrate_bps"]))
+                    return {
+                        "row_id": row_id, "r_idx": r_idx, "codec": r_codec,
+                        "width": r_width, "height": r_height,
+                        "bitrate_bps": int(_hit["bitrate_bps"]), "vmaf": float(_hit.get("vmaf", 0.0)),
+                        "frames": int(_hit.get("frames", 0) or 0),
+                        "allocations": serialize_scene_rates(_allocs),
+                        "saturated": bool(_hit.get("saturated", False)),
+                        "records": [("log", f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] cache hit: {int(_hit['bitrate_bps']) // 1000:,} kbps", "INFO", None)],
+                        "cached": True,
+                    }
+            # Every rung gets a real measurement, even when a same-codec
+            # sibling already saturated: caps scale with pixels (e.g. 4K cap
+            # ~2.25x the 1440p cap), so the top rung can still converge
+            # where a lower rung failed. Shipping an unmeasured 0.0 is never
+            # acceptable — below-target results ship the cap with their real
+            # measured score instead.
+            if r_codec in _saturated_codecs:
+                _safe_log(
+                    context,
+                    f"[QUALITY_SEARCH] [{r_idx}/{total_renditions}] {r_codec.upper()} {r_width}x{r_height} "
+                    f"searching anyway (same-codec sibling saturated, but this rung has its own cap "
+                    f"{maximum_bitrate // 1000:,} kbps)",
+                    "INFO",
+                )
 
             def record(msg: str, lvl: str = "INFO", payload: dict | None = None) -> None:
                 records.append(("log", msg, lvl, payload))
@@ -615,9 +617,10 @@ class VmafProductionHandlers(ProductionHandlers):
                 _safe_log(
                     context,
                     f"[QUALITY_SEARCH] [{outcome['r_idx']}/{total_renditions}] {outcome['codec'].upper()} {outcome['width']}x{outcome['height']} "
-                    f"CONVERGED worst-case: {outcome['bitrate_bps'] // 1000:,} kbps with worst VMAF {outcome['vmaf']:.2f}",
-                    "SUCCESS",
-                    {"vmaf": round(outcome["vmaf"], 2), "bitrate_kbps": outcome["bitrate_bps"] // 1000, "rendition": f"{outcome['codec'].upper()} {outcome['width']}x{outcome['height']}", "rendition_index": outcome["r_idx"], "rendition_total": total_renditions},
+                    f"{'SHIPPED cap below target' if outcome.get('saturated') else 'CONVERGED worst-case'}: {outcome['bitrate_bps'] // 1000:,} kbps with worst VMAF {outcome['vmaf']:.2f}"
+                    + (" (target 92.0 not reached — closest achievable, shipped as-is)" if outcome.get("saturated") else ""),
+                    "WARNING" if outcome.get("saturated") else "SUCCESS",
+                    {"vmaf": round(outcome["vmaf"], 2), "bitrate_kbps": outcome["bitrate_bps"] // 1000, "rendition": f"{outcome['codec'].upper()} {outcome['width']}x{outcome['height']}", "rendition_index": outcome["r_idx"], "rendition_total": total_renditions, "saturated": bool(outcome.get("saturated", False))},
                 )
                 rendition_done_pct = round((done_count / total_renditions) * 100.0, 1)
                 _safe_update_progress(
@@ -702,7 +705,11 @@ class VmafProductionHandlers(ProductionHandlers):
         context.session.commit()
         try:
             _safe_update_progress(context, 100.0, {"step": "All renditions complete"})
-            _safe_log(context, f"[QUALITY_SEARCH] All {total_renditions} renditions successfully optimized with VMAF convex-hull", "SUCCESS")
+            if _saturated_codecs:
+                _safe_log(context, f"[QUALITY_SEARCH] All {total_renditions} renditions measured; "
+                            f"codec(s) {sorted(_saturated_codecs)} shipped cap(s) below target 92.0 (closest achievable, flagged for review)", "WARNING")
+            else:
+                _safe_log(context, f"[QUALITY_SEARCH] All {total_renditions} renditions successfully optimized with VMAF convex-hull", "SUCCESS")
             return tuple(outputs)
         finally:
             # Sample encodes are scratch: remove on success AND on failure

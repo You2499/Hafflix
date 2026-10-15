@@ -195,7 +195,9 @@ function TopTunerCard({
       drag={reduced ? false : "x"}
       dragConstraints={{ left: 0, right: 0 }}
       dragElastic={0.6}
-      whileDrag={reduced ? undefined : { scale: 1.02 }}
+      // Calm constraint snap-back: house tween dialect, never the default
+      // bouncy spring. Rotation alone carries the gesture.
+      dragTransition={reduced ? undefined : { bounceStiffness: 500, bounceDamping: 45 }}
       onDragEnd={(_, info) => {
         const committed =
           Math.abs(info.offset.x) > COMMIT_DISTANCE ||
@@ -210,10 +212,12 @@ function TopTunerCard({
           {card.backdrop_preview_url || card.poster_preview_url ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              key={card.backdrop_preview_url ?? card.poster_preview_url}
               src={(card.backdrop_preview_url ?? card.poster_preview_url) as string}
               alt=""
               draggable={false}
-              className="pointer-events-none h-full w-full object-cover"
+              decoding="async"
+              className="hx-content-in pointer-events-none h-full w-full object-cover"
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-[11px] text-[#666666]">
@@ -288,7 +292,7 @@ function TopTunerCard({
               <span className="min-w-0 truncate font-sans text-[11px] text-[#888888]">{availability}</span>
             )}
             <span className="ml-auto flex items-center gap-3">
-              {details?.imdb_url && (
+              {details?.imdb_url ? (
                 <a
                   href={details.imdb_url}
                   target="_blank"
@@ -299,6 +303,12 @@ function TopTunerCard({
                 >
                   IMDb
                 </a>
+              ) : (
+                // Invisible slot: the late IMDb arrival must never shove
+                // the Where-to-watch link sideways.
+                <span aria-hidden="true" className="invisible font-sans text-[11px] font-medium">
+                  IMDb
+                </span>
               )}
               <a
                 href={watch?.link ?? card.tmdb_url}
@@ -333,6 +343,9 @@ export function TunerSection() {
   const [exitDir, setExitDir] = useState<VoteDir | null>(null);
   const inflightPage = useRef(false);
   const inflightDetails = useRef<Set<number>>(new Set());
+  // Double-tap guard: a second commit on the same card before state settles
+  // would toggle the Convex vote back off (record flips same-signal taps).
+  const committingRef = useRef<number | null>(null);
 
   useEffect(() => {
     setViewerId(getViewerId());
@@ -496,7 +509,8 @@ export function TunerSection() {
   const commit = useCallback(
     (dir: VoteDir) => {
       const card = deck[0];
-      if (!card) return;
+      if (!card || committingRef.current === card.tmdb_id) return;
+      committingRef.current = card.tmdb_id;
       setExitDir(dir);
       setPinnedTopId(null);
       setSessionVotes((prev) => {
@@ -505,20 +519,28 @@ export function TunerSection() {
         return next;
       });
       if (!viewerId) return;
+      if (!viewerId) {
+        committingRef.current = null;
+        return;
+      }
       void recordVote({
         userId: viewerId,
         tmdbId: card.tmdb_id,
         title: card.title,
         posterUrl: card.poster_preview_url ?? undefined,
         signal: dir,
-      }).catch(() => {
-        // Roll back so the card returns if the write failed.
-        setSessionVotes((prev) => {
-          const next = new Map(prev);
-          next.delete(card.tmdb_id);
-          return next;
+      })
+        .catch(() => {
+          // Roll back so the card returns if the write failed.
+          setSessionVotes((prev) => {
+            const next = new Map(prev);
+            next.delete(card.tmdb_id);
+            return next;
+          });
+        })
+        .finally(() => {
+          committingRef.current = null;
         });
-      });
     },
     [deck, recordVote, viewerId],
   );
@@ -570,16 +592,19 @@ export function TunerSection() {
 
       {showSkeleton ? (
         <div aria-label="Loading tuner" aria-busy="true">
-          {/* Geometry mirror of the deck + buttons: same heights, zero shift on swap. */}
+          {/* Geometry mirror of the deck + buttons: same rhythm (art 16/9,
+              p-4 body, title / meta / genres / 3-line overview / providers
+              row, h-11 buttons) so the swap never shifts. Static house
+              wireframe — no pulse, no shimmer. */}
           <div className="sr-skeleton overflow-hidden !rounded-[12px]">
             <div className="aspect-[16/9] w-full rounded-t-[16px] border-b border-[#222222]" />
             <div className="space-y-2 p-4">
-              <div className="h-4 w-2/3 rounded-[6px] border border-[#222222]" />
-              <div className="h-3 w-1/3 rounded-[6px] border border-[#222222]" />
+              <div className="h-[18px] w-1/2 rounded-[6px] border border-[#222222]" />
+              <div className="h-3 w-2/3 rounded-[6px] border border-[#222222]" />
               <div className="h-3 w-full rounded-[6px] border border-[#222222]" />
               <div className="h-3 w-11/12 rounded-[6px] border border-[#222222]" />
               <div className="h-3 w-4/5 rounded-[6px] border border-[#222222]" />
-              <div className="h-5 w-1/2 rounded-[6px] border border-[#222222]" />
+              <div className="h-5 w-2/5 rounded-[6px] border border-[#222222]" />
             </div>
           </div>
           <div className="mt-3 flex items-center gap-2.5" aria-hidden="true">
@@ -629,12 +654,10 @@ export function TunerSection() {
           }}
           className="rounded-[12px] outline-none focus-visible:ring-2 focus-visible:ring-white/30"
         >
-          {/* Height tweens (never jumps) between cards of different lengths. */}
-          <motion.div
-            layout
-            transition={{ duration: DUR, ease: EASE_ENTER }}
-            className="relative w-full"
-          >
+          {/* Static stack shell: no layout tween. The exiting card flies
+              out (popLayout) while the new one rises in — height snaps once
+              instead of fighting two competing animations. */}
+          <div className="relative w-full">
             {/* Under-cards: animate up one slot as the top card leaves. */}
             {under
               .map((card, idx) => ({ card, i: idx + 1 }))
@@ -655,6 +678,7 @@ export function TunerSection() {
                       src={card.backdrop_preview_url}
                       alt=""
                       draggable={false}
+                      decoding="async"
                       className="pointer-events-none aspect-[16/9] w-full object-cover opacity-50"
                     />
                   )}
@@ -668,7 +692,7 @@ export function TunerSection() {
                 onCommit={commit}
               />
             </AnimatePresence>
-          </motion.div>
+          </div>
 
           <div className="mt-3 flex items-center gap-2.5">
             <button

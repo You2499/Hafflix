@@ -183,6 +183,14 @@ function TitleStorageBar({
     breakdown.video_bytes - (fourKBytes + fourteenFortyBytes + tenEightyBytes + sevenTwentyBytes)
   );
 
+  // Pre-publish, finished encodes live INSIDE the staging tree
+  // (staging/video/<id>), so raw staging_bytes already contains
+  // video_bytes — stacking both double-counts (chips summed to 143%).
+  // Show only the non-video remainder as "Staging". Post-publish the
+  // staging dir is renamed to published, staging_bytes drops to 0, and
+  // this collapses to 0 with no effect.
+  const stagingOnlyBytes = Math.max(0, breakdown.staging_bytes - breakdown.video_bytes);
+
   const segments = [
     { label: "4K UHD", bytes: fourKBytes, color: "bg-[#10B981]", border: "border-[#10B981]/30", dot: "bg-[#10B981]" },
     { label: "1440p QHD", bytes: fourteenFortyBytes, color: "bg-[#6366F1]", border: "border-[#6366F1]/30", dot: "bg-[#6366F1]" },
@@ -198,7 +206,7 @@ function TitleStorageBar({
       dot: "bg-[#8B5CF6]",
     },
     { label: "Extras", bytes: breakdown.extras_bytes, color: "bg-[#EC4899]", border: "border-[#EC4899]/30", dot: "bg-[#EC4899]" },
-    { label: "Staging", bytes: breakdown.staging_bytes, color: "bg-[#F97316]", border: "border-[#F97316]/30", dot: "bg-[#F97316]" },
+    { label: "Staging", bytes: stagingOnlyBytes, color: "bg-[#F97316]", border: "border-[#F97316]/30", dot: "bg-[#F97316]" },
   ].filter((s) => s.bytes > 0);
 
   return (
@@ -939,6 +947,7 @@ export function DatabaseManager({
     let totalTrickplay = 0;
     let totalExtras = 0;
     let totalStaging = 0;
+    let totalStagingOnly = 0;
     let totalStorage = 0;
     const fourKBitrates: number[] = [];
 
@@ -949,6 +958,10 @@ export function DatabaseManager({
         totalTrickplay += a.breakdown.trickplay_bytes;
         totalExtras += a.breakdown.extras_bytes + a.breakdown.subtitles_bytes;
         totalStaging += a.breakdown.staging_bytes;
+        // Same overlap as the per-title bar: pre-publish video lives
+        // inside staging, so only the non-video remainder counts toward
+        // the stacked bar (published titles contribute 0 via max()).
+        totalStagingOnly += Math.max(0, a.breakdown.staging_bytes - a.breakdown.video_bytes);
         totalStorage += a.breakdown.total_disk_bytes;
       } else {
         totalStorage += a.estimated_size_bytes || 0;
@@ -970,6 +983,7 @@ export function DatabaseManager({
       totalTrickplay,
       totalExtras,
       totalStaging,
+      totalStagingOnly,
       totalStorage: stats?.library_size_bytes ?? totalStorage,
       avg4kBitrate,
     };
@@ -1113,9 +1127,9 @@ export function DatabaseManager({
               <div
                 className="h-full bg-[#F97316]"
                 style={{
-                  width: `${(libraryTotals.totalStaging / libraryTotals.totalStorage) * 100}%`,
+                  width: `${(libraryTotals.totalStagingOnly / libraryTotals.totalStorage) * 100}%`,
                 }}
-                title={`Staging: ${formatBytes(libraryTotals.totalStaging)}`}
+                title={`Staging: ${formatBytes(libraryTotals.totalStagingOnly)}`}
               />
               <div
                 className="h-full bg-[#8B5CF6]"
@@ -1140,9 +1154,9 @@ export function DatabaseManager({
                 <span className="flex items-center gap-1">
                   <span className="h-2 w-2 rounded-full bg-[#F59E0B]" /> Audio ({((libraryTotals.totalAudio / libraryTotals.totalStorage) * 100).toFixed(0)}%)
                 </span>
-                {libraryTotals.totalStaging > 0 && (
+                {libraryTotals.totalStagingOnly > 0 && (
                   <span className="flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-[#F97316]" /> Staging ({((libraryTotals.totalStaging / libraryTotals.totalStorage) * 100).toFixed(0)}%)
+                    <span className="h-2 w-2 rounded-full bg-[#F97316]" /> Staging ({((libraryTotals.totalStagingOnly / libraryTotals.totalStorage) * 100).toFixed(0)}%)
                   </span>
                 )}
                 <span className="flex items-center gap-1">
