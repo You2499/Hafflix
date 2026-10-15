@@ -1,5 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
+import { requireAdminSession } from "./users.js";
 
 /**
  * Tuner feedback — explicit Like / Not for Me on TMDB discovery cards.
@@ -60,6 +62,35 @@ export const listAll = query({
   args: {},
   handler: async (ctx) => {
     return await ctx.db.query("tuner_feedback").collect();
+  },
+});
+
+/** Admin: preview the full-reset blast radius (votes + distinct titles). */
+export const purgePreview = query({
+  args: { authToken: v.string() },
+  handler: async (ctx, args) => {
+    const session = await ctx.db
+      .query("sessions")
+      .withIndex("by_token", (q) => q.eq("token", args.authToken))
+      .first();
+    if (!session || session.expiresAt <= Date.now())
+      throw new Error("Session expired. Please sign in again.");
+    const caller = await ctx.db.get(session.userId as unknown as Id<"users">).catch(() => null);
+    if (!caller || !caller.active || caller.role !== "admin")
+      throw new Error("Admin privileges required.");
+    const rows = await ctx.db.query("tuner_feedback").collect();
+    return { votes: rows.length, titles: new Set(rows.map((r) => r.tmdbId)).size };
+  },
+});
+
+/** Admin: wipe ALL tuner votes (full dataset reset before a new exploration feed). */
+export const purgeAll = mutation({
+  args: { authToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdminSession(ctx, args.authToken);
+    const rows = await ctx.db.query("tuner_feedback").collect();
+    for (const row of rows) await ctx.db.delete(row._id);
+    return { deleted: rows.length };
   },
 });
 

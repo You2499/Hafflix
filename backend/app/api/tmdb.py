@@ -364,6 +364,24 @@ def tuner_embedding_clear_one(tmdb_id: int) -> dict[str, object]:
     return {"tmdb_id": tmdb_id, "cleared": True}
 
 
+@router.delete("/tuner/pool")
+def tuner_pool_purge() -> dict[str, object]:
+    """Full pool purge: delete ALL tuner_titles rows (vectors + dossiers).
+
+    Nuclear reset for rebuilding the pool from a new exploration feed.
+    Votes live in Convex and are purged separately. Model is NOT loaded."""
+    from app.db import SessionLocal, TunerTitle
+
+    from sqlalchemy import delete as _delete
+    from sqlalchemy import func, select
+
+    with SessionLocal() as session:
+        count = session.execute(select(func.count()).select_from(TunerTitle)).scalar() or 0
+        session.execute(_delete(TunerTitle))
+        session.commit()
+    return {"deleted": int(count)}
+
+
 @router.delete("/tuner/embeddings")
 def tuner_embeddings_wipe_all() -> dict[str, object]:
     """Complete wipe: NULL every stored vector. Dossiers/titles stay, so ALL

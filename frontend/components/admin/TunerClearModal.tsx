@@ -1,6 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { DialogShell } from "@/components/screenroom/primitives/DialogShell";
 import { apiFetch } from "@/lib/api-client";
 
@@ -20,9 +23,14 @@ export function TunerClearModal({
   ranked: Array<{ tmdb_id: number; title: string }>;
   onCleared: () => void;
 }) {
-  const [busyId, setBusyId] = useState<number | "wipe" | null>(null);
+  const [busyId, setBusyId] = useState<number | "wipe" | "reset" | null>(null);
   const [wipeArmed, setWipeArmed] = useState(false);
+  const [resetArmed, setResetArmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetDone, setResetDone] = useState(false);
+  const { token } = useAuth();
+  const preview = useQuery(api.tuner.purgePreview, token ? { authToken: token } : "skip");
+  const purgeVotes = useMutation(api.tuner.purgeAll);
 
   const clearOne = async (tmdbId: number) => {
     if (busyId !== null) return;
@@ -70,6 +78,36 @@ export function TunerClearModal({
     }
   };
 
+  const fullReset = async () => {
+    if (busyId !== null || !token) return;
+    if (!resetArmed) {
+      setResetArmed(true);
+      return;
+    }
+    setBusyId("reset");
+    setError(null);
+    try {
+      // Votes first (Convex demand signal), then pool rows (backend vectors).
+      // Live useQuery subscriptions (votes, summary, Taste tab) update on
+      // the mutation; onCleared re-derives pool + radar on top.
+      await purgeVotes({ authToken: token });
+      await apiFetch(
+        "/api/v3/assets/tuner/pool",
+        { method: "DELETE", cache: "no-store" },
+        1,
+        250,
+        60_000,
+      );
+      setResetArmed(false);
+      setResetDone(true);
+      onCleared();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Full reset failed");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <DialogShell
       open={open}
@@ -77,6 +115,8 @@ export function TunerClearModal({
       width="sm"
       onClose={() => {
         setWipeArmed(false);
+        setResetArmed(false);
+        setResetDone(false);
         setError(null);
         onClose();
       }}
@@ -138,6 +178,33 @@ export function TunerClearModal({
               : wipeArmed
                 ? `Click again to wipe all ${ranked.length} vectors`
                 : "Wipe all embeddings"}
+          </button>
+        </div>
+
+        <div className="mt-4 border-t border-[#242424] pt-4">
+          <p className="font-sans text-[12px] font-semibold text-red-300">Full reset</p>
+          <p className="mt-1 font-sans text-[11px] leading-relaxed text-[#888888]">
+            Deletes every stored vector AND every viewer vote, so the next exploration feed starts from a
+            clean dataset.{" "}
+            {preview ? `${preview.votes} votes · ${preview.titles} titles on record.` : "Counting votes…"}
+          </p>
+          <button
+            type="button"
+            disabled={busyId !== null || !token}
+            onClick={() => void fullReset()}
+            className={`mt-2 h-10 w-full rounded-[8px] font-sans text-[13px] font-semibold transition-colors disabled:opacity-40 ${
+              resetArmed
+                ? "bg-[#E60023] text-white hover:bg-[#CC001F]"
+                : "border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20"
+            }`}
+          >
+            {busyId === "reset"
+              ? "Resetting…"
+              : resetDone
+                ? "Reset done — dataset is clean"
+                : resetArmed
+                  ? "Click again to delete vectors + votes"
+                  : "Reset vectors + votes"}
           </button>
         </div>
       </div>
