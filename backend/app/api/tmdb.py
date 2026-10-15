@@ -147,17 +147,13 @@ def _shape_providers_for_region(raw: dict, region: str) -> dict[str, object]:
     }
 
 
-# Tuner feed: blended TMDB lists, no watch-region / monetization filter.
-# Votes build Hafflix's own taste dataset — breadth over availability.
-# (source key, label) — order is the round-robin interleave order.
-_TUNER_SOURCES: list[tuple[str, str]] = [
-    ("trending", "Trending"),
-    ("popular", "Popular"),
-    ("top_rated", "Top Rated"),
-    ("now_playing", "In Theaters"),
-    ("upcoming", "Upcoming"),
-    ("acclaimed", "All-time Acclaimed"),
-]
+# Tuner feed: EXPLORATION strata, not popularity charts. Hafflix doesn't
+# recommend to viewers — it learns FROM viewers what to acquire. So the deck
+# must span decades/genres/vote-bands (stratified Discover), with trending
+# capped to ~25% so recent hype can't drown out everything else. Strata
+# rotate by page so endless paging keeps covering new ground.
+_TUNER_STRATA_PER_PAGE = 8
+_TUNER_TRENDING_CAP = 5
 _TUNER_MAX_PAGE = 500  # TMDB list/discover hard cap
 
 # page -> (expires_at, cards); tmdb_id+region -> (expires_at, details).
@@ -171,11 +167,12 @@ _TUNER_DETAILS_TTL_SECONDS = 6 * 60 * 60
 def tuner_cards(
     page: int = Query(default=1, ge=1, le=_TUNER_MAX_PAGE),
 ) -> list[dict[str, object]]:
-    """One Tuner page: TMDB lists blended round-robin, deduped, catalog excluded.
+    """One Tuner page: exploration strata blended round-robin, deduped, catalog excluded.
 
-    No limit, no availability filter — the frontend pages forward forever
-    (up to TMDB's 500-page cap per list). Cards are lightweight; IMDb and
-    where-to-watch come from /tuner/details/{tmdb_id} lazily.
+    Stratified Discover (decade × genre family × vote band) with a capped
+    trending slice — the frontend pages forward forever (up to TMDB's
+    500-page cap). Cards are lightweight; IMDb and where-to-watch come from
+    /tuner/details/{tmdb_id} lazily.
     """
     import time as _time
 
@@ -188,20 +185,98 @@ def tuner_cards(
     return cards
 
 
+def _catalog_gap_genres(limit: int = 3) -> list[str]:
+    """Genres with the thinnest catalog coverage — exploration priority.
+
+    Derived live from Asset rows (no fixed list): what we own least of is
+    what votes must teach us about first.
+    """
+    import json as _json
+
+    with SessionLocal() as session:
+        rows = session.execute(select(Asset.genres_json).where(Asset.state == "READY")).all()
+    counts: dict[str, int] = {}
+    for (raw,) in rows:
+        try:
+            genres = _json.loads(raw or "[]")
+        except Exception:
+            continue
+        if isinstance(genres, list):
+            for g in genres:
+                if isinstance(g, str) and g.strip():
+                    counts[g.strip()] = counts.get(g.strip(), 0) + 1
+    if not counts:
+        return []
+    ordered = sorted(counts.items(), key=lambda kv: (kv[1], kv[0].lower()))
+    return [name for name, _ in ordered[: max(1, limit)]]
+
+
 def _build_tuner_cards(page: int) -> list[dict[str, object]]:
     from concurrent.futures import ThreadPoolExecutor
 
-    client = _client()
+    from app.tmdb.client import TmdbClient as _TmdbClient
 
-    def _fetch(source: str) -> list[dict[str, object]]:
+    client = _client()
+    decades = _TmdbClient.TUNER_DECADES
+    families = _TmdbClient.TUNER_GENRE_FAMILIES
+    bands = _TmdbClient.TUNER_VOTE_BANDS
+
+    specs: list[tuple[str, dict[str, object]]] = []
+    for i in range(_TUNER_STRATA_PER_PAGE):
+        decade_label, date_gte, date_lte = decades[(page - 1 + i) % len(decades)]
+        family_label, family_genres = families[(page - 1 + i * 2) % len(families)]
+        band = bands[(page - 1 + i) % len(bands)]
+        specs.append(
+            (
+                f"{decade_label} · {family_label}",
+                {
+                    "kind": "stratum",
+                    "genres": family_genres,
+                    "gte": date_gte,
+                    "lte": date_lte,
+                    "band": band,
+                    "page": ((page - 1 + i) // max(1, len(decades))) % 10 + 1,
+                },
+            )
+        )
+    # Gap genres get dedicated strata (recent-half spread so they stay rentable).
+    for n, gap in enumerate(_catalog_gap_genres()):
+        decade_label, date_gte, date_lte = decades[(page - 1 + n + 3) % len(decades)]
+        specs.append(
+            (
+                f"Gap: {gap}",
+                {
+                    "kind": "stratum",
+                    "genres": [gap],
+                    "gte": date_gte,
+                    "lte": date_lte,
+                    "band": 5.0,
+                    "page": 1,
+                },
+            )
+        )
+    specs.append(("Trending", {"kind": "trending"}))
+
+    def _fetch(spec: dict[str, object]) -> list[dict[str, object]]:
         try:
             # One client per worker so each keeps its own polite pacing.
-            return TmdbClient(settings.tmdb_read_token).tuner_feed_source(source, page)
+            worker = TmdbClient(settings.tmdb_read_token)
+            if spec.get("kind") == "trending":
+                return worker.tuner_feed_source("trending", page)[:_TUNER_TRENDING_CAP]
+            genres = spec.get("genres")
+            return worker.discover_stratum(
+                genre_names=genres if isinstance(genres, list) else [],
+                date_gte=str(spec.get("gte") or ""),
+                date_lte=str(spec.get("lte") or ""),
+                vote_avg_gte=float(spec.get("band") or 0.0),
+                limit=4,
+                page=int(spec.get("page") or 1),
+            )
         except Exception:
             return []
 
-    with ThreadPoolExecutor(max_workers=len(_TUNER_SOURCES)) as pool:
-        lists = list(pool.map(_fetch, [key for key, _ in _TUNER_SOURCES]))
+    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+        lists = list(pool.map(_fetch, [spec for _, spec in specs]))
 
     with SessionLocal() as session:
         catalog_ids = {
@@ -216,7 +291,7 @@ def _build_tuner_cards(page: int) -> list[dict[str, object]]:
     order: list[int] = []
     longest = max((len(items) for items in lists), default=0)
     for i in range(longest):
-        for (_, label), items in zip(_TUNER_SOURCES, lists):
+        for (label, _), items in zip(specs, lists):
             if i >= len(items):
                 continue
             hit = items[i]
@@ -304,7 +379,11 @@ def watch_providers_for_title(
 
 @router.get("/tuner/pool/status")
 def tuner_pool_status() -> dict[str, object]:
-    """Isolated Tuner pool health: embedded count, pending, model-in-RAM flag."""
+    """Isolated Tuner pool health: embedded count, pending, model-in-RAM flag,
+    plus exploration diversity (decade + genre spread from dossiers)."""
+    import json as _json
+    from collections import Counter
+
     from sqlalchemy import func, select
 
     from app.db import SessionLocal, TunerTitle
@@ -315,11 +394,29 @@ def tuner_pool_status() -> dict[str, object]:
         embedded = session.execute(
             select(func.count()).select_from(TunerTitle).where(TunerTitle.embedding_json.is_not(None))
         ).scalar() or 0
+        dossiers = session.execute(select(TunerTitle.dossier_json)).all()
+    decades: Counter[str] = Counter()
+    genres: Counter[str] = Counter()
+    for (raw,) in dossiers:
+        try:
+            d = _json.loads(raw or "{}")
+        except Exception:
+            continue
+        if not isinstance(d, dict):
+            continue
+        year = str(d.get("year") or "")
+        decades[year[:3] + "0s" if len(year) >= 4 and year[:4].isdigit() else "unknown"] += 1
+        g = d.get("genres")
+        if isinstance(g, list):
+            for name in g[:3]:
+                if name:
+                    genres[str(name)] += 1
     return {
         "total": total,
         "embedded": embedded,
         "pending": max(0, total - embedded),
         "model_loaded": model_loaded(),
+        "diversity": {"decades": dict(decades), "genres": dict(genres.most_common(10))},
     }
 
 

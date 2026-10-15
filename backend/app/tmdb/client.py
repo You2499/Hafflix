@@ -308,6 +308,70 @@ class TmdbClient:
                 items.append(hit)
         return items
 
+    # Exploration strata: calendar facts + genre families (resolved to ids
+    # live via genre_map, never hardcoded). The deck must span decades, not
+    # just this week's trending page.
+    TUNER_DECADES: list[tuple[str, str, str]] = [
+        ("70s", "1970-01-01", "1979-12-31"),
+        ("80s", "1980-01-01", "1989-12-31"),
+        ("90s", "1990-01-01", "1999-12-31"),
+        ("00s", "2000-01-01", "2009-12-31"),
+        ("10s", "2010-01-01", "2019-12-31"),
+        ("20s", "2020-01-01", "2029-12-31"),
+    ]
+    TUNER_GENRE_FAMILIES: list[tuple[str, list[str]]] = [
+        ("Action & Adventure", ["Action", "Adventure"]),
+        ("Comedy & Romance", ["Comedy", "Romance"]),
+        ("Drama & History", ["Drama", "History", "War", "Western"]),
+        ("Crime & Thrills", ["Crime", "Thriller", "Mystery", "Horror"]),
+        ("Worlds Beyond", ["Science Fiction", "Fantasy", "Animation", "Family"]),
+        ("Real & Musical", ["Documentary", "Music", "TV Movie"]),
+    ]
+    # Vote bands rotate so mid/low-rated titles appear, not just acclaimed.
+    TUNER_VOTE_BANDS: list[float] = [7.0, 5.5, 0.0]
+
+    def discover_stratum(
+        self,
+        genre_names: list[str],
+        date_gte: str,
+        date_lte: str,
+        vote_avg_gte: float = 0.0,
+        min_votes: int = 25,
+        limit: int = 4,
+        page: int = 1,
+    ) -> list[dict[str, Any]]:
+        """One exploration stratum: genre family × decade × vote band.
+
+        Sorted by vote_average (quality within the stratum), never popularity —
+        the point is coverage, not charts.
+        """
+        id_by_name = {name.lower(): gid for gid, name in self.genre_map().items()}
+        gids = [str(id_by_name[g.lower()]) for g in genre_names if g.lower() in id_by_name]
+        if not gids:
+            return []
+        try:
+            payload = self._get(
+                "/discover/movie",
+                {
+                    "with_genres": "|".join(gids),
+                    "primary_release_date.gte": date_gte,
+                    "primary_release_date.lte": date_lte,
+                    "vote_average.gte": str(vote_avg_gte),
+                    "vote_count.gte": str(min_votes),
+                    "sort_by": "vote_average.desc",
+                    "include_adult": "false",
+                    "page": str(max(1, min(500, page))),
+                },
+            )
+        except Exception:
+            return []
+        items: list[dict[str, Any]] = []
+        for item in payload.get("results", [])[:limit]:
+            hit = self._mini_hit(item)
+            if hit:
+                items.append(hit)
+        return items
+
     def tuner_title(self, tmdb_id: int) -> dict[str, Any]:
         """/movie/{id} with watch/providers appended — one call per Tuner card.
 
