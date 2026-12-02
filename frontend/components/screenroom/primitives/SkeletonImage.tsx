@@ -58,13 +58,21 @@ export function SkeletonImage({
 }: SkeletonImageProps) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [prevSrc, setPrevSrc] = useState(src);
+  if (src !== prevSrc) {
+    setPrevSrc(src);
+    setLoaded(false);
+    setFailed(false);
+  }
   const showPhoto = loaded && !failed && reveal;
 
   const handleReady = () => {
+    if (loaded) return;
     setLoaded(true);
     onLoad?.();
   };
   const handleFail = () => {
+    if (failed) return;
     setFailed(true);
     onError?.();
   };

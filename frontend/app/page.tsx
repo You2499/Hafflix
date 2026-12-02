@@ -456,10 +456,21 @@ export default function HafflixPage() {
     const isExplicitPin =
       sessionHeroId != null && (sessionHeroId === pinned || sessionHeroId === libraryPin);
 
-    // If current held session hero was finished (e.g. returned from video player), clear it.
+    // Only clear a completed hero when an uncompleted (or explicitly pinned)
+    // alternative exists; otherwise keep it so single-title/all-watched
+    // catalogs never ping-pong between null and liveHeroId.
+    const hasAlternativeHero = Boolean(
+      (pinned && assetsById.has(pinned) && pinned !== sessionHeroId) ||
+        (liveHeroId &&
+          assetsById.has(liveHeroId) &&
+          !completedSet.has(liveHeroId) &&
+          liveHeroId !== sessionHeroId),
+    );
+
     if (
       sessionHeroId &&
-      (!assetsById.has(sessionHeroId) || (!isExplicitPin && completedSet.has(sessionHeroId)))
+      (!assetsById.has(sessionHeroId) ||
+        (!isExplicitPin && completedSet.has(sessionHeroId) && hasAlternativeHero))
     ) {
       clearActiveSessionHero(viewerId, tab);
       setSessionHeroId(null);
@@ -517,8 +528,10 @@ export default function HafflixPage() {
     }
 
     if (targetId) {
-      setSessionHeroId(targetId);
-      setActiveSessionHero(viewerId, tab, targetId);
+      if (targetId !== sessionHeroId) {
+        setSessionHeroId(targetId);
+        setActiveSessionHero(viewerId, tab, targetId);
+      }
       if (returnedFromWatchId) {
         setReturnedFromWatchId(null);
       }

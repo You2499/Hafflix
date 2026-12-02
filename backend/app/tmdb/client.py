@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -9,9 +11,19 @@ from pathlib import Path
 from typing import Any
 
 
-TMDB_API_BASE = "https://api.themoviedb.org/3"
+# Primary and fallback TMDB v3 API origins. api.tmdb.org is an official TMDB
+# origin that avoids ISP DNS/routing blocks affecting api.themoviedb.org on
+# some networks while serving the same API and valid *.tmdb.org certificate.
+TMDB_API_BASES = (
+    "https://api.tmdb.org/3",
+    "https://api.themoviedb.org/3",
+)
+TMDB_API_BASE = TMDB_API_BASES[0]
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
 RATE_MIN_INTERVAL_SECONDS = 0.3
+
+# Remember the last reachable API base so subsequent calls skip dead hosts.
+_ACTIVE_API_BASE: str | None = None
 
 # Shared genre id -> name map (fetched once per process from /genre/movie/list).
 _GENRE_MAP: dict[int, str] = {}
@@ -75,40 +87,91 @@ class TmdbDetails:
 
 
 class TmdbClient:
-    """Minimal TMDB v3 read client (Bearer token auth, polite pacing)."""
+    """Minimal TMDB v3 read client (Bearer token or v3 API key auth, polite pacing)."""
 
-    def __init__(self, read_token: str | None, timeout_seconds: float = 20.0):
-        if not read_token:
-            raise TmdbNotConfigured("TMDB read token is not configured")
-        self._token = read_token
+    def __init__(
+        self,
+        read_token: str | None = None,
+        timeout_seconds: float = 8.0,
+        api_key: str | None = None,
+    ):
+        token = (read_token or "").strip() or None
+        key = (api_key or "").strip() or None
+        if token and not key and re.fullmatch(r"[0-9a-fA-F]{32}", token):
+            key = token
+            token = None
+        if not token and not key:
+            raise TmdbNotConfigured("TMDB read token or API key is not configured")
+        self._token = token
+        self._api_key = key
         self._timeout = timeout_seconds
         self._last_call = 0.0
 
+    @classmethod
+    def from_settings(cls, settings_obj: Any, timeout_seconds: float = 8.0) -> TmdbClient:
+        return cls(
+            read_token=getattr(settings_obj, "tmdb_read_token", None),
+            timeout_seconds=timeout_seconds,
+            api_key=getattr(settings_obj, "tmdb_api_key", None),
+        )
+
+    def _ordered_bases(self) -> list[str]:
+        if _ACTIVE_API_BASE and _ACTIVE_API_BASE in TMDB_API_BASES:
+            return [_ACTIVE_API_BASE, *[b for b in TMDB_API_BASES if b != _ACTIVE_API_BASE]]
+        return list(TMDB_API_BASES)
+
+    def _build_request(self, base: str, path: str, params: dict[str, str] | None, use_api_key: bool) -> urllib.request.Request:
+        query_params = {"language": "en-US", **(params or {})}
+        if use_api_key and self._api_key:
+            query_params["api_key"] = self._api_key
+        query = urllib.parse.urlencode(query_params)
+        headers = {"Accept": "application/json"}
+        if not use_api_key and self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        return urllib.request.Request(f"{base}{path}?{query}", headers=headers)
+
     def _get(self, path: str, params: dict[str, str] | None = None) -> dict:
+        global _ACTIVE_API_BASE
         now = time.monotonic()
         wait = RATE_MIN_INTERVAL_SECONDS - (now - self._last_call)
         if wait > 0:
             time.sleep(wait)
-        query = urllib.parse.urlencode({"language": "en-US", **(params or {})})
-        request = urllib.request.Request(
-            f"{TMDB_API_BASE}{path}?{query}",
-            headers={"Authorization": f"Bearer {self._token}", "Accept": "application/json"},
-        )
-        payload = None
-        for attempt in range(3):
-            try:
-                with urllib.request.urlopen(request, timeout=self._timeout) as response:
-                    import json
 
-                    payload = json.loads(response.read().decode("utf-8"))
+        use_api_key = not bool(self._token)
+        payload = None
+        last_exc: Exception | None = None
+        bases = self._ordered_bases()
+
+        for base in bases:
+            for attempt in range(2):
+                request = self._build_request(base, path, params, use_api_key=use_api_key)
+                try:
+                    with urllib.request.urlopen(request, timeout=self._timeout) as response:
+                        payload = json.loads(response.read().decode("utf-8"))
+                        _ACTIVE_API_BASE = base
+                        break
+                except urllib.error.HTTPError as exc:
+                    last_exc = exc
+                    if exc.code in (401, 403) and not use_api_key and self._api_key:
+                        use_api_key = True
+                        continue
+                    if 400 <= exc.code < 500 and exc.code != 429:
+                        raise TmdbError(f"TMDB request failed: HTTP {exc.code}") from exc
+                    if attempt == 0:
+                        time.sleep(0.5)
+                        continue
+                except Exception as exc:
+                    last_exc = exc
+                    # Connection/timeout errors usually mean the host is blocked or unreachable;
+                    # fail over immediately to the next TMDB base origin instead of stalling.
                     break
-            except Exception as exc:
-                if attempt < 2:
-                    time.sleep(0.5 * (attempt + 1))
-                    continue
-                raise TmdbError(f"TMDB request failed: {exc}") from exc
-            finally:
-                self._last_call = time.monotonic()
+                finally:
+                    self._last_call = time.monotonic()
+            if payload is not None:
+                break
+
+        if payload is None:
+            raise TmdbError(f"TMDB request failed: {last_exc}") from last_exc
         if not isinstance(payload, dict):
             raise TmdbError("TMDB returned an unexpected response")
         return payload

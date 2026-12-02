@@ -2453,9 +2453,9 @@ class ProductionHandlers:
                 directors = []
                 tagline = getattr(asset, "tagline", None)
                 talent_dossier = None
-                if getattr(asset, "tmdb_id", None) and settings.tmdb_read_token:
+                if getattr(asset, "tmdb_id", None) and (settings.tmdb_read_token or settings.tmdb_api_key):
                     try:
-                        tmdb_client = TmdbClient(settings.tmdb_read_token)
+                        tmdb_client = TmdbClient.from_settings(settings)
                         details = tmdb_client.movie_details(asset.tmdb_id)
                         directors = [m.name for m in details.crew if m.job == "Director"]
                         if not tagline and details.tagline:

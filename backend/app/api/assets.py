@@ -985,10 +985,10 @@ def get_chip_suggestions(asset_id: str) -> dict[str, Any]:
             except Exception:
                 pass
 
-        if asset.tmdb_id and settings.tmdb_read_token:
+        if asset.tmdb_id and (settings.tmdb_read_token or settings.tmdb_api_key):
             try:
                 from app.tmdb.client import TmdbClient
-                tmdb_client = TmdbClient(settings.tmdb_read_token)
+                tmdb_client = TmdbClient.from_settings(settings)
                 talent_dossier = tmdb_client.get_talent_dossier(
                     asset.tmdb_id,
                     dialogue_keywords=dialogue_keywords or None,

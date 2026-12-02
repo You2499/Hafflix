@@ -21,19 +21,33 @@ if ENV_FILE.exists():
 # Fallback profile list preserved for backwards-compatibility
 ORGANIC_AESTHETIC_PROFILES: list[tuple[str, str, list[str]]] = []
 
-# Single-model policy (bake-off winner, Oct 2026): gemini-3.8-flash.
-# Same ID on both tiers so the voice never changes with the pipe.
-# Retries are same-model retries for transient errors.
+# Fast flash models first with automatic failover so unavailable/overloaded
+# preview or GA IDs never stall UI endpoints.
 GEMINI_MODEL_ORDER: list[str] = [
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
     "gemini-3.8-flash",
 ]
-GEMINI_TIMEOUT_SECONDS = 30
-GEMINI_MAX_ATTEMPTS = 3
+GEMINI_TIMEOUT_SECONDS = 8
+GEMINI_MAX_ATTEMPTS = 2
 GEMINI_RETRYABLE_STATUS: set[int] = {408, 429, 500, 502, 503, 504}
+_MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
+_MODEL_COOLDOWN_SECONDS = 120.0
 
 
-def _gemini_post(url: str, headers: dict[str, str], payload: dict[str, Any]) -> Any | None:
-    """POST to Gemini with retry + exponential backoff on transient failures.
+def _ordered_gemini_models() -> list[str]:
+    now = time.monotonic()
+    ready = [m for m in GEMINI_MODEL_ORDER if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) <= now]
+    return ready or list(GEMINI_MODEL_ORDER)
+
+
+def _gemini_post(
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    attempts: int = GEMINI_MAX_ATTEMPTS,
+) -> Any | None:
+    """POST to Gemini with retry + backoff on transient failures.
 
     Returns the successful (or final non-retryable) response, or None when
     every attempt hit a network timeout/connection error. Never raises.
@@ -41,13 +55,14 @@ def _gemini_post(url: str, headers: dict[str, str], payload: dict[str, Any]) -> 
     import requests
 
     last_resp = None
-    for attempt in range(1, GEMINI_MAX_ATTEMPTS + 1):
+    max_attempts = max(1, attempts)
+    for attempt in range(1, max_attempts + 1):
         try:
             resp = requests.post(url, headers=headers, json=payload, timeout=GEMINI_TIMEOUT_SECONDS)
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
-            log.warning("[GEMINI] Network error (attempt %d/%d): %s", attempt, GEMINI_MAX_ATTEMPTS, exc)
-            if attempt < GEMINI_MAX_ATTEMPTS:
-                time.sleep(2.0 * attempt + random.uniform(0, 1.0))
+            log.warning("[GEMINI] Network error (attempt %d/%d): %s", attempt, max_attempts, exc)
+            if attempt < max_attempts:
+                time.sleep(1.0 * attempt + random.uniform(0, 0.5))
                 continue
             return None
         except Exception as exc:
@@ -55,12 +70,12 @@ def _gemini_post(url: str, headers: dict[str, str], payload: dict[str, Any]) -> 
             return None
         if resp.status_code == 200:
             return resp
-        if resp.status_code in GEMINI_RETRYABLE_STATUS and attempt < GEMINI_MAX_ATTEMPTS:
+        if resp.status_code in GEMINI_RETRYABLE_STATUS and attempt < max_attempts:
             log.warning(
                 "[GEMINI] Transient HTTP %d (attempt %d/%d), backing off: %s",
-                resp.status_code, attempt, GEMINI_MAX_ATTEMPTS, resp.text[:150],
+                resp.status_code, attempt, max_attempts, resp.text[:150],
             )
-            time.sleep(2.0 * attempt + random.uniform(0, 1.0))
+            time.sleep(1.0 * attempt + random.uniform(0, 0.5))
             last_resp = resp
             continue
         return resp
@@ -124,10 +139,12 @@ def _generate_via_gemini(prompt: str, api_key: str) -> str | None:
         }
 
         # Fastest-first failover (see GEMINI_MODEL_ORDER).
-        for model in GEMINI_MODEL_ORDER:
+        models = _ordered_gemini_models()
+        for model in models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            resp = _gemini_post(url, headers=headers, payload=payload)
+            resp = _gemini_post(url, headers=headers, payload=payload, attempts=1 if len(models) > 1 else GEMINI_MAX_ATTEMPTS)
             if resp is None:
+                _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
                 continue
             if resp.status_code == 200:
                 data = resp.json()
@@ -138,6 +155,8 @@ def _generate_via_gemini(prompt: str, api_key: str) -> str | None:
                         log.info("[GEMINI] Successfully generated rail via %s: '%s'", model, text)
                         return text
             else:
+                if resp.status_code in GEMINI_RETRYABLE_STATUS or resp.status_code == 404:
+                    _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
                 log.warning("[GEMINI] Model %s returned %d: %s", model, resp.status_code, resp.text[:150])
     except Exception as exc:
         log.warning("[GEMINI] Request error: %s", exc)
@@ -737,16 +756,19 @@ Output strict JSON:
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.5,
-                "maxOutputTokens": 350,
+                "maxOutputTokens": 512,
                 "responseMimeType": "application/json",
+                "thinkingConfig": {"thinkingBudget": 0},
             },
         }
         # Tier 2: AI Studio REST failover (see GEMINI_MODEL_ORDER). Per-model
         # errors (including malformed JSON) must NOT abort remaining models.
-        for model in GEMINI_MODEL_ORDER:
+        models = _ordered_gemini_models()
+        for model in models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            resp = _gemini_post(url, headers=headers, payload=payload)
+            resp = _gemini_post(url, headers=headers, payload=payload, attempts=1 if len(models) > 1 else GEMINI_MAX_ATTEMPTS)
             if resp is None:
+                _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
                 continue
             if resp.status_code == 200:
                 try:
@@ -771,6 +793,8 @@ Output strict JSON:
                     return (result, alts_cleaned) if return_alternatives else result
                 continue
             else:
+                if resp.status_code in GEMINI_RETRYABLE_STATUS or resp.status_code == 404:
+                    _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
                 log.warning("[GEMINI_CHIPS] Model %s returned %d: %s", model, resp.status_code, resp.text[:100])
     except Exception as exc:
         log.warning("[GEMINI_CHIPS] Request error for '%s': %s", title, exc)

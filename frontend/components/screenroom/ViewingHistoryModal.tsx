@@ -76,7 +76,15 @@ export function ViewingHistoryModal({
   // library payload doesn't cover — same optimizer-cache staleness as
   // Watchlist after an admin source swap.
   const liveSources = useTreatmentSourceMap(
-    useMemo(() => (historyItems ?? []).map((item) => item.assetId), [historyItems]),
+    useMemo(
+      () =>
+        open
+          ? (historyItems ?? [])
+              .filter((item) => assetsById.has(item.assetId))
+              .map((item) => item.assetId)
+          : [],
+      [open, historyItems, assetsById],
+    ),
   );
 
   // Group items by date header, most recent group first. Labels are
@@ -265,7 +273,7 @@ export function ViewingHistoryModal({
                     const artSrc =
                       liveSources[item.assetId] ??
                       asset.titleTreatmentSourceUrl ??
-                      (asset.id ? `/media/${asset.id}/title-treatment-source.webp` : asset.posterUrl);
+                      (localAsset ? `/media/${localAsset.id}/title-treatment-source.webp` : asset.posterUrl);
                     const rewatching = watchingIds.has(item.assetId);
 
                     return (

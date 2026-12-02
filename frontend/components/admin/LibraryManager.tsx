@@ -179,7 +179,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     setSuggestionsB([]);
     setLoadingSuggestions(true);
 
-    apiFetch<ChipSuggestionsResponse>(`/api/v3/assets/${asset.id}/chip-suggestions`)
+    apiFetch<ChipSuggestionsResponse>(`/api/v3/assets/${asset.id}/chip-suggestions`, {}, 1, 250, 20_000)
       .then((data) => {
         if (data?.suggestionsChipA) {
           setSuggestionsA(data.suggestionsChipA);

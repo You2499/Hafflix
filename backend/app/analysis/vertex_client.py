@@ -37,18 +37,22 @@ if _ENV_FILE.exists():
 VERTEX_MODEL_ORDER: list[str] = [
     "gemini-3.8-flash",
 ]
-VERTEX_TIMEOUT_MS = 30_000
-VERTEX_MAX_ATTEMPTS = 3
+VERTEX_TIMEOUT_MS = 10_000
+VERTEX_MAX_ATTEMPTS = 2
+VERTEX_DISABLED_COOLDOWN_SECONDS = 600.0
 # 402/400/403/404 are billing/request problems: never retry, fail over tier.
 VERTEX_RETRYABLE_CODES: set[int] = {408, 429, 500, 502, 503, 504}
 
 
 def vertex_configured() -> bool:
+    if time.monotonic() < _vertex_disabled_until:
+        return False
     return bool(os.getenv("GOOGLE_CLOUD_PROJECT") and os.getenv("GOOGLE_API_KEY"))
 
 
 _cached_client: Any | None = None
 _client_init_failed = False
+_vertex_disabled_until: float = 0.0
 
 
 def _client() -> Any | None:
@@ -147,7 +151,9 @@ def vertex_generate(
                         time.sleep(2.0 * attempt + random.uniform(0, 1.0))
                         continue
                 if code is not None and code not in VERTEX_RETRYABLE_CODES:
-                    log.warning("[VERTEX] Non-retryable error (HTTP %d), abandoning Vertex tier: %s", code, msg)
+                    global _vertex_disabled_until
+                    _vertex_disabled_until = time.monotonic() + VERTEX_DISABLED_COOLDOWN_SECONDS
+                    log.warning("[VERTEX] Non-retryable error (HTTP %d), abandoning Vertex tier for %.0fs: %s", code, VERTEX_DISABLED_COOLDOWN_SECONDS, msg)
                     return None, None
                 log.warning("[VERTEX] Model %s failed (%s), trying next.", model, msg)
                 break

@@ -178,3 +178,79 @@ def test_genre_map_caches_and_recommendations_fallback(monkeypatch) -> None:
     # genre list (1) + recommendations (1, empty) + similar (1)
     assert calls["n"] == 3
     client_module._GENRE_MAP = {}
+
+
+def test_api_key_auth_and_base_failover(monkeypatch) -> None:
+    import urllib.error
+    from types import SimpleNamespace
+
+    from app.tmdb import client as client_module
+
+    client_module._ACTIVE_API_BASE = None
+    seen_urls: list[str] = []
+
+    def fake_urlopen(request, timeout=None):
+        seen_urls.append(request.full_url)
+        if request.full_url.startswith(client_module.TMDB_API_BASES[0]):
+            raise urllib.error.URLError("timed out")
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"results": [{"id": 27205, "title": "Inception"}]}).encode()
+
+        return FakeResponse()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    client = TmdbClient.from_settings(
+        SimpleNamespace(tmdb_read_token=None, tmdb_api_key="ecc45207a62410aaa0e233730b9308dd")
+    )
+    hits = client.search_movies("Inception")
+    assert len(hits) == 1 and hits[0].tmdb_id == 27205
+    assert len(seen_urls) == 2
+    assert seen_urls[0].startswith(client_module.TMDB_API_BASES[0])
+    assert seen_urls[1].startswith(client_module.TMDB_API_BASES[1])
+    assert "api_key=ecc45207a62410aaa0e233730b9308dd" in seen_urls[1]
+    assert client_module._ACTIVE_API_BASE == client_module.TMDB_API_BASES[1]
+    client_module._ACTIVE_API_BASE = None
+
+
+def test_http_401_falls_back_to_api_key(monkeypatch) -> None:
+    import io
+    import urllib.error
+
+    from app.tmdb import client as client_module
+
+    client_module._ACTIVE_API_BASE = None
+    calls = {"n": 0}
+
+    def fake_urlopen(request, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise urllib.error.HTTPError(
+                request.full_url, 401, "Unauthorized", {}, io.BytesIO(b"")
+            )
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"results": [{"id": 1, "title": "Matrix"}]}).encode()
+
+        return FakeResponse()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    client = TmdbClient("expired-token", api_key="ecc45207a62410aaa0e233730b9308dd")
+    hits = client.search_movies("Matrix")
+    assert len(hits) == 1 and hits[0].title == "Matrix"
+    assert calls["n"] == 2
+    client_module._ACTIVE_API_BASE = None

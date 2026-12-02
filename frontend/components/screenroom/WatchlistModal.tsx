@@ -35,8 +35,13 @@ export function WatchlistModal({
   // admin source swap stays stuck behind the optimizer cache.
   const liveSources = useTreatmentSourceMap(
     React.useMemo(
-      () => (watchlist ?? []).map((item) => item.assetId),
-      [watchlist],
+      () =>
+        open
+          ? (watchlist ?? [])
+              .filter((item) => assetsById.has(item.assetId))
+              .map((item) => item.assetId)
+          : [],
+      [open, watchlist, assetsById],
     ),
   );
 
@@ -146,7 +151,7 @@ export function WatchlistModal({
               const artSrc =
                 liveSources[item.assetId] ??
                 asset.titleTreatmentSourceUrl ??
-                (asset.id ? `/media/${asset.id}/title-treatment-source.webp` : asset.posterUrl);
+                (localAsset ? `/media/${localAsset.id}/title-treatment-source.webp` : asset.posterUrl);
 
               return (
                 <div

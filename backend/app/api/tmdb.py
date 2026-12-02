@@ -23,7 +23,7 @@ class ImportSelection(BaseModel):
 
 def _client() -> TmdbClient:
     try:
-        return TmdbClient(settings.tmdb_read_token)
+        return TmdbClient.from_settings(settings)
     except TmdbNotConfigured as exc:
         raise HTTPException(status_code=503, detail="TMDB is not configured") from exc
 
@@ -287,7 +287,7 @@ def _build_tuner_cards(page: int) -> list[dict[str, object]]:
     def _fetch(spec: dict[str, object]) -> list[dict[str, object]]:
         try:
             # One client per worker so each keeps its own polite pacing.
-            worker = TmdbClient(settings.tmdb_read_token)
+            worker = TmdbClient.from_settings(settings)
             if spec.get("kind") == "trending":
                 return worker.tuner_feed_source("trending", page)[:_TUNER_TRENDING_CAP]
             genres = spec.get("genres")

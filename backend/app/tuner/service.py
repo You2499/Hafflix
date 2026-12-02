@@ -219,7 +219,7 @@ def ensure_tuner_title(tmdb_id: int) -> dict[str, Any] | None:
                 pass
 
     try:
-        client = TmdbClient(settings.tmdb_read_token)
+        client = TmdbClient.from_settings(settings)
         enriched = client.tuner_enriched(tmdb_id)
     except Exception as exc:
         log.warning("[TUNER] enrich %s failed: %s", tmdb_id, exc)
@@ -282,7 +282,7 @@ def harvest_pool(limit: int = 60, page: int = 1) -> int:
         from app.config import settings
         from app.tmdb.client import TmdbClient
 
-        client = TmdbClient(settings.tmdb_read_token)
+        client = TmdbClient.from_settings(settings)
     except Exception:
         return 0
 
@@ -450,7 +450,7 @@ def _embed_job_child(queue: list[int], status: Any, stop_ev: Any) -> None:
         _ = embedding_engine.model  # 1.4G, ~15-60s first time
         beat("model ready", None)
         try:
-            client = TmdbClient(settings.tmdb_read_token)
+            client = TmdbClient.from_settings(settings)
         except Exception as exc:
             status["state"] = "error"
             status["error"] = f"TMDB not configured: {exc}"
