@@ -56,9 +56,9 @@ def _create_source(ffmpeg: str, path: Path) -> None:
         "-i",
         "sine=frequency=440:sample_rate=48000:duration=8",
         "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
+        "h264_videotoolbox",
+        "-allow_sw", "0",
+        "-b:v", "2000000",
         "-pix_fmt",
         "yuv420p",
         "-c:a",
@@ -84,7 +84,11 @@ def test_real_upload_worker_pipeline_reaches_ready(tmp_path: Path, monkeypatch) 
 
     source_path = tmp_path / "wedding.mp4"
     subtitle_path = tmp_path / "wedding.srt"
-    _create_source(ffmpeg, source_path)
+    clip = os.getenv("CINEMA_TEST_CLIP")
+    if clip:
+        shutil.copyfile(clip, source_path)
+    else:
+        _create_source(ffmpeg, source_path)
     subtitle_path.write_text(
         "1\n00:00:00,000 --> 00:00:03,000\nWelcome to the wedding.\n\n"
         "2\n00:00:03,000 --> 00:00:07,500\nA real end-to-end pipeline test.\n",
@@ -103,6 +107,24 @@ def test_real_upload_worker_pipeline_reaches_ready(tmp_path: Path, monkeypatch) 
     settings.shaka_packager_binary = packager
     monkeypatch.setattr(ingest_api, "SessionLocal", factory)
     monkeypatch.setattr(playback_api, "SessionLocal", factory)
+
+    # Observe the actual storage handoff. A completed input must be gone
+    # before the next track starts, including the audio-only invocations.
+    from app.worker import handlers
+    package_track = handlers.package_track
+    packaged = []
+
+    def observe_track(root, row, *args, **kwargs):
+        source = Path(row.path)
+        assert not (root / ".packaging").exists()
+        size = source.stat().st_size
+        count = package_track(root, row, *args, **kwargs)
+        assert not source.exists()
+        assert Path(row.path).is_file() and not (root / ".packaging").exists()
+        packaged.append((row.id, size, sum(p.stat().st_size for p in Path(row.path).parent.iterdir())))
+        return count
+
+    monkeypatch.setattr(handlers, "package_track", observe_track)
 
     try:
         video_upload = UploadFile(
@@ -132,7 +154,7 @@ def test_real_upload_worker_pipeline_reaches_ready(tmp_path: Path, monkeypatch) 
         services = ProductionServices(
             ffmpeg_binary=ffmpeg,
             packager_binary=packager,
-            use_videotoolbox=False,
+            use_videotoolbox=True,
         )
         runtime = WorkerRuntime(
             factory,
@@ -231,19 +253,42 @@ def test_real_upload_worker_pipeline_reaches_ready(tmp_path: Path, monkeypatch) 
             )
             assert iframe is not None and iframe.ready and Path(iframe.playlist_path).is_file()
             assert qc is not None and qualification is not None
+            import json
+            proofs = [json.loads(q.evidence_json) for q in session.scalars(
+                select(PlaybackQualification).where(PlaybackQualification.asset_version_id == version.id)
+            )]
+            assert {q["capability_family"] for q in proofs} == {"hevc-sdr", "h264-sdr"}
+            assert all(q["hardware"] and q["first_frame"] and q["audio_start"] and
+                       q["subtitles_available"] and q["displayed_width"] > 0 for q in proofs)
+            assert Path(version.source_path).is_file()
+            report = json.loads(qc.report_json)
+            print("Playback", [(q["capability_family"], q["decoder"], q["displayed_width"]) for q in proofs])
+            print("Final checks", [(r["codec"], r["width"], round(r["score"], 2), r["status"],
+                  r["longest_sync_run"]) for r in report["video_renditions"]])
             assert published_dir.is_dir()
             assert (published_dir / "master.m3u8").is_file()
             assert not staging_dir.exists()
             # CLEANUP reclaimed the encode intermediates; rows point at
             # the packaged playlists players actually read.
             assert not (published_dir / "video").exists()
+            assert not (published_dir / ".package-receipts").exists()
+            assert not (published_dir / ".packaging").exists()
+            assert {i for i, _, _ in packaged} == {r.id for r in [*videos, *audios]}
+            sizes = [n for _, n, _ in packaged[:len(videos) + len(audios)]]
+            assert sizes == sorted(sizes, reverse=True)
+            print("Packaging sizes (input, output)", [(a, b) for _, a, b in packaged])
             assert all("package" in row.path for row in videos)
 
         playback = playback_api.playback(result["asset_id"])
-        assert playback.master_manifest_url == f"/media/{result['asset_id']}/master.m3u8"
+        assert playback.master_manifest_url == f"/media/{result['asset_id']}/v/1/master.m3u8"
         assert len(playback.subtitle_urls) == 1
-        assert playback.media_family_manifests
+        assert {"hevc-sdr", "h264-sdr"} <= set(playback.media_family_manifests)
         assert playback.quality is not None
+        if clip and max(v.width for v in videos) == 3840:
+            assert playback.family_widths["hevc-sdr"] == [1280, 1920, 2560, 3840]
+            assert playback.family_widths["h264-sdr"] == [1280, 1920]
+            assert all(q["displayed_width"] == (3840 if q["capability_family"] == "hevc-sdr" else 1920)
+                       for q in proofs)
     finally:
         settings.library_root = original_settings["library_root"]
         settings.ffmpeg_binary = original_settings["ffmpeg_binary"]

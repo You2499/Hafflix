@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +20,8 @@ from app.db import (
     VideoRendition,
 )
 from app.ingest.integrity import validate_source
+from app.qc.decisions import verified_samples
+from app.qc.identity import families, package_identity, player_identity
 from app.qc.manifests import validate_hls_master
 from app.storage.filesystem import LibraryStorage
 
@@ -77,6 +81,7 @@ def build_publication_evidence(
     asset: Asset,
     version: AssetVersion,
     job: ProcessingJob | None = None,
+    notify: Callable[[float, str], None] | None = None,
 ) -> PublicationEvidenceResult:
     failures: list[str] = []
     version_dir = storage.version_dir(asset.id, version.version)
@@ -89,6 +94,8 @@ def build_publication_evidence(
     if not source_verified:
         failures.append("SOURCE_VERIFIED")
 
+    if notify:
+        notify(40, "Checking video, audio and subtitle files")
     videos = tuple(
         session.scalars(
             select(VideoRendition).where(VideoRendition.asset_version_id == version.id)
@@ -126,6 +133,8 @@ def build_publication_evidence(
     if not package_ready:
         failures.append("PACKAGE_READY")
 
+    if notify:
+        notify(50, "Checking manifests and segment alignment")
     master = version_dir / "master.m3u8"
     manifest_valid = validate_hls_master(master)[0] if master.is_file() else False
     manifests_ready = manifest_valid and bool(videos)
@@ -148,16 +157,31 @@ def build_publication_evidence(
         .where(QCReport.asset_version_id == version.id)
         .order_by(QCReport.created_at.desc())
     )
-    qc_pass = qc is not None and qc.passed
+    if notify:
+        notify(65, "Matching quality and browser results to this package")
+    package = package_identity(version_dir, version.source_sha256)
+    required = families(version_dir)
+    player = player_identity()
+    report = json.loads(qc.report_json) if qc else {}
+    qc_pass = bool(qc and qc.passed and report.get("package_identity") == package
+                   and report.get("families") == required and verified_samples(report, videos))
     if not qc_pass:
         failures.append("QC_PASS")
 
-    qualification = session.scalar(
-        select(PlaybackQualification)
-        .where(PlaybackQualification.asset_version_id == version.id)
-        .order_by(PlaybackQualification.id.desc())
-    )
-    browser_pass = qualification is not None and qualification.passed
+    proven = set()
+    for row in session.scalars(select(PlaybackQualification).where(
+        PlaybackQualification.asset_version_id == version.id,
+    )):
+        data = json.loads(row.evidence_json)
+        if (row.passed and data.get("package_identity") == package
+                and data.get("player_identity") == player
+                and data.get("capability_family") == row.capability_family
+                and all(data.get(k) is True for k in (
+                    "manifest_retrievable", "first_frame", "audio_start", "subtitles_available", "hardware",
+                    "top_resolution", "sustained",
+                ))):
+            proven.add(row.capability_family)
+    browser_pass = bool(required) and proven == set(required)
     if not browser_pass:
         failures.append("BROWSER_PASS")
 

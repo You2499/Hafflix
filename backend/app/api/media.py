@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import time
+import stat
 from email.utils import formatdate
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 
 from app.config import settings
-from app.db import Asset, AssetVersion, SessionLocal
+from app.db import AssetVersion, SessionLocal
+from app.package.forecast import with_forecast
+from app.package.legacy import corrected_master
 from app.security.playback import (
-    PROTECTED_MEDIA_EXTS,
     is_protected_media_path,
     require_playback_ticket,
 )
@@ -33,8 +36,8 @@ MIME_TYPES: dict[str, str] = {
 }
 
 # Cache version directories in memory to eliminate SQLite queries on every 6-second segment
-# Mapping: asset_id -> (published_dir_path, expiry_timestamp)
-_PUBLISHED_DIR_CACHE: dict[str, tuple[Path, float]] = {}
+# Only immutable (asset_id, version) pairs are cached.
+_PUBLISHED_DIR_CACHE: dict[tuple[str, int], tuple[Path, float]] = {}
 _CACHE_TTL_SECONDS = 60.0
 
 IMAGE_EXTS = {".webp", ".jpg", ".jpeg", ".png"}
@@ -73,55 +76,43 @@ def _image_response(
     return FileResponse(path=str(path), media_type=media_type, headers=headers, stat_result=stat)
 
 
-def _resolve_published_dir(asset_id: str, storage: LibraryStorage) -> Path:
+def _resolve_published_dir(
+    asset_id: str, storage: LibraryStorage, number: int | None = None,
+) -> Path:
+    # Cache immutable identities only. Legacy URLs must follow the latest
+    # publication immediately, including across separate API/worker processes.
     now = time.monotonic()
-    cached = _PUBLISHED_DIR_CACHE.get(asset_id)
-    if cached and cached[1] > now and cached[0].is_dir():
+    key = (asset_id, number or 0)
+    cached = _PUBLISHED_DIR_CACHE.get(key)
+    if number and cached and cached[1] > now and cached[0].is_dir():
         return cached[0]
-
     with SessionLocal() as session:
-        version = session.scalar(
-            select(AssetVersion)
-            .where(
-                AssetVersion.asset_id == asset_id,
-                AssetVersion.status == "PUBLISHED",
-            )
-            .order_by(AssetVersion.version.desc())
-            .limit(1)
+        query = select(AssetVersion).where(
+            AssetVersion.asset_id == asset_id, AssetVersion.status == "PUBLISHED",
         )
+        if number is not None:
+            query = query.where(AssetVersion.version == number)
+        version = session.scalar(query.order_by(AssetVersion.version.desc()).limit(1))
         if version and version.published_path:
-            p = Path(version.published_path)
-            if p.is_dir():
-                _PUBLISHED_DIR_CACHE[asset_id] = (p, now + _CACHE_TTL_SECONDS)
-                return p
-
-        asset = session.get(Asset, asset_id)
-        if asset is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Asset {asset_id} not found",
-            )
-
-        published_dir: Path | None = None
-        for v in range(10, 0, -1):
-            cand = storage.published_dir(asset_id, v)
-            if cand.is_dir():
-                published_dir = cand
-                break
-
-        if published_dir is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Published media for asset {asset_id} not found",
-            )
-
-        _PUBLISHED_DIR_CACHE[asset_id] = (published_dir, now + _CACHE_TTL_SECONDS)
-        return published_dir
+            path = Path(version.published_path)
+            if path.is_dir():
+                if number:
+                    if len(_PUBLISHED_DIR_CACHE) >= 512:
+                        _PUBLISHED_DIR_CACHE.clear()
+                    _PUBLISHED_DIR_CACHE[key] = (path, now + _CACHE_TTL_SECONDS)
+                return path
+    raise HTTPException(status_code=404, detail="Published version not found")
 
 
 @router.get("/{asset_id}/{file_path:path}")
 @router.head("/{asset_id}/{file_path:path}")
-async def serve_media(
+async def serve_media(asset_id: str, file_path: str, request: Request) -> Response:
+    # SQLite lookups and stat/resolve may block. Keep concurrent HLS
+    # transfers flowing on the event loop during a cache miss.
+    return await run_in_threadpool(_resolve_media, asset_id, file_path, request)
+
+
+def _resolve_media(
     asset_id: str,
     file_path: str,
     request: Request,
@@ -132,6 +123,17 @@ async def serve_media(
         asset_id = parts[0]
         file_path = parts[1]
 
+    if asset_id in {".", ".."} or any(part in {".", ".."} for part in file_path.split("/")):
+        raise HTTPException(status_code=403, detail="Invalid media path")
+    number = None
+    if file_path.startswith("v/"):
+        _, digits, file_path = file_path.split("/", 2) if file_path.count("/") >= 2 else ("", "", "")
+        if not digits.isascii() or not digits.isdecimal() or len(digits) > 9 or int(digits) < 1:
+            raise HTTPException(status_code=404, detail="Invalid media version")
+        number = int(digits)
+    if (file_path.split("/", 1)[0] == "versions" or
+            any(part.startswith(".") for part in file_path.split("/"))):
+        raise HTTPException(status_code=404, detail="Invalid media path")
     storage = LibraryStorage(settings.library_root)
 
     # Movie delivery artifacts and scrubber sprite atlases require a short-lived,
@@ -140,11 +142,16 @@ async def serve_media(
     if is_protected_media_path(file_path):
         require_playback_ticket(request, asset_id)
 
+    if number or is_protected_media_path(file_path):
+        root = _resolve_published_dir(asset_id, storage, number)
+        return published_response(root, file_path, request, pinned=number is not None)
+
     # Check direct asset file (e.g. custom uploaded cover images, posters)
     try:
         asset_root = (storage.library_root / "assets" / asset_id).resolve()
         candidate_direct = (asset_root / file_path).resolve()
-        if candidate_direct.is_file() and candidate_direct.is_relative_to(asset_root):
+        if (candidate_direct.is_file() and candidate_direct.is_relative_to(asset_root)
+                and candidate_direct.suffix.lower() in IMAGE_EXTS):
             ext = candidate_direct.suffix.lower()
             media_type = MIME_TYPES.get(ext, "application/octet-stream")
             headers = {
@@ -154,19 +161,19 @@ async def serve_media(
                 ),
                 "X-Accel-Buffering": "no",
             }
-            if ext in IMAGE_EXTS:
-                return _image_response(candidate_direct, media_type, request, headers)
-            headers["Cache-Control"] = "private, max-age=3600"
-            return FileResponse(
-                path=str(candidate_direct),
-                media_type=media_type,
-                headers=headers,
-            )
+            return _image_response(candidate_direct, media_type, request, headers)
     except (FileNotFoundError, OSError):
         pass
 
     published_dir = _resolve_published_dir(asset_id, storage)
 
+    return published_response(published_dir, file_path, request)
+
+
+def published_response(
+    published_dir: Path, file_path: str, request: Request, *, pinned: bool = False,
+) -> Response:
+    # Shared by production and the isolated, authenticated qualification origin.
     # Path traversal security sandbox
     try:
         resolved_dir = published_dir.resolve(strict=True)
@@ -182,7 +189,11 @@ async def serve_media(
             detail=f"Media file {file_path} not found",
         ) from None
 
-    if not target.is_file():
+    try:
+        file_stat = target.stat()
+    except FileNotFoundError:
+        file_stat = None
+    if file_stat is None or not stat.S_ISREG(file_stat.st_mode):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Media file {file_path} not found",
@@ -201,20 +212,32 @@ async def serve_media(
     if ext in IMAGE_EXTS:
         return _image_response(target, media_type, request, base_headers)
 
-    # Playlists must never be cached (they change during processing/publish).
-    # Segments/sprites are content-addressed per version: private immutable-year.
     if ext == ".m3u8":
         cache_control = "no-store, no-cache, must-revalidate"
     else:
-        cache_control = "private, max-age=31536000, immutable"
+        cache_control = "private, max-age=60, must-revalidate" if pinned else "private, no-cache"
 
     headers = {**base_headers, "Cache-Control": cache_control}
     if ext == ".m3u8":
         headers["Pragma"] = "no-cache"
         headers["Expires"] = "0"
+        master = corrected_master(target) if target.parent == resolved_dir else None
+        if (target.parent == resolved_dir and target.name.startswith("master")
+                and "vod-budget=1" in request.headers.get("accept", "")):
+            master = with_forecast(target, master or target.read_bytes())
+        if master:
+            headers["Content-Length"] = str(len(master))
+            return Response(
+                b"" if request.method == "HEAD" else master, headers=headers, media_type=media_type,
+            )
 
-    return FileResponse(
-        path=str(target),
-        media_type=media_type,
-        headers=headers,
+    response = FileResponse(
+        path=str(target), media_type=media_type, headers=headers, stat_result=file_stat,
     )
+    # Fewer threadpool reads per multi-megabyte CMAF fragment. Starlette
+    # still handles byte ranges, HEAD and If-Range.
+    response.chunk_size = 256 * 1024
+    if not request.headers.get("range") and ext != ".m3u8":
+        if request.headers.get("if-none-match") == response.headers.get("etag"):
+            return Response(status_code=304, headers={**headers, "ETag": response.headers["etag"]})
+    return response

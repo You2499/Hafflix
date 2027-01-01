@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import os
-import queue
+from collections import deque
 import shutil
 import subprocess
 import threading
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 import time
@@ -16,6 +15,8 @@ import cv2
 import numpy as np
 
 from app.analysis.scenes import SceneBoundary
+from app.media.probe import probe_file
+from app.media.videotoolbox import VT_INPUT, download_filter
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,11 @@ class SceneComplexity:
     detail_score: float
     cut_density: float
     combined_score: float
+    peak_time: float | None = None
+    peak_motion: float = 0.0
+    detail_time: float | None = None
+    peak_detail: float = 0.0
+    previews: tuple[tuple[float, float, float], ...] = ()
 
 
 def _sample_times(scene: SceneBoundary, samples: int) -> list[float]:
@@ -58,7 +64,7 @@ def _normalized_motion(frames: list[np.ndarray]) -> float:
 def _finalize_scores(
     scene: SceneBoundary, frames: list[np.ndarray]
 ) -> SceneComplexity:
-    """Shared scoring formula for both the fast and legacy paths."""
+    """Score detail and cut density from representative frames."""
     if not frames:
         return SceneComplexity(
             ordinal=scene.ordinal,
@@ -91,23 +97,72 @@ def _finalize_scores(
     )
 
 
-def _score_single_scene(
-    capture: cv2.VideoCapture, scene: SceneBoundary, samples_per_scene: int
-) -> SceneComplexity:
-    """Pure compute on a caller-owned capture — safe on worker threads."""
-    frames: list[np.ndarray] = []
-    for time_seconds in _sample_times(scene, samples_per_scene):
-        capture.set(cv2.CAP_PROP_POS_MSEC, time_seconds * 1000.0)
-        ok, frame = capture.read()
-        if ok:
-            h, w = frame.shape[:2]
-            if w > 640:
-                frame = cv2.resize(
-                    frame, (640, int(h * 640 / w)), interpolation=cv2.INTER_AREA
-                )
-            frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+class _SceneSamples:
+    """Bounded detail samples and a rolling motion peak, even on very long shots."""
 
-    return _finalize_scores(scene, frames)
+    def __init__(self, scene: SceneBoundary, count: int, fps: float):
+        self.scene = scene
+        self.ideals = _sample_times(scene, count)
+        self.closest: dict[int, tuple[float, np.ndarray]] = {}
+        self.previous: np.ndarray | None = None
+        self.recent: deque[float] = deque(maxlen=max(1, round(2 * fps)))
+        self.fps = fps
+        self.total = 0.0
+        self.count = 0
+        self.peak = 0.0
+        self.center = None
+        self.detail_time: float | None = None
+        self.peak_detail = 0.0
+        self.previews: dict[int, tuple[float, float, float, float]] = {}
+
+    def add(self, t: float, frame: np.ndarray) -> None:
+        # Use the existing downscaled luma stream. A highly textured frame
+        # may be entirely still and far from either end of a long shot.
+        _, stddev = cv2.meanStdDev(cv2.Laplacian(frame, cv2.CV_32F))
+        detail = float(stddev[0, 0]) ** 2
+        if detail > self.peak_detail:
+            self.peak_detail, self.detail_time = detail, t
+        # Retain scalar scores only. Penalize fades and boundary frames.
+        brightness = cv2.mean(frame)[0] / 255.0
+        sharpness = detail / (detail + 250)
+        distance = min(t - self.scene.start_seconds, self.scene.end_seconds - t)
+        rank = (0.35 + 0.65 * sharpness) * min(1.0, 5 * min(brightness, 1 - brightness))
+        rank *= 1 if distance >= 0.35 else 0.7
+        bucket = int((t - self.scene.start_seconds) // 4)
+        if bucket not in self.previews or rank > self.previews[bucket][0]:
+            self.previews[bucket] = (rank, t, sharpness, brightness)
+        for i, ideal in enumerate(self.ideals):
+            if i not in self.closest or abs(t - ideal) < abs(self.closest[i][0] - ideal):
+                self.closest[i] = (t, frame)
+        if self.previous is not None:
+            delta = min(1.0, cv2.mean(cv2.absdiff(frame, self.previous))[0] / 85.0)
+            self.total += delta
+            self.count += 1
+            self.recent.append(delta)
+            if len(self.recent) == self.recent.maxlen:
+                motion = sum(self.recent) / len(self.recent)
+                if motion > self.peak:
+                    self.peak = motion
+                    self.center = t - len(self.recent) / (2 * self.fps)
+        self.previous = frame
+
+    def finish(self) -> SceneComplexity:
+        frames = dict(self.closest.values())
+        score = replace(
+            _finalize_scores(self.scene, list(frames.values())),
+            detail_time=self.detail_time, peak_detail=self.peak_detail,
+            previews=tuple((t, sharpness, level) for _, t, sharpness, level in self.previews.values()),
+        )
+        if not self.count:
+            return score
+        mean = self.total / self.count
+        peak = max(self.peak, mean)
+        motion = 0.6 * mean + 0.4 * peak
+        return replace(
+            score, motion_score=motion, peak_motion=peak,
+            peak_time=self.center or (score.start_seconds + score.end_seconds) / 2,
+            combined_score=0.50 * motion + 0.35 * score.detail_score + 0.15 * score.cut_density,
+        )
 
 
 def _decode_fps() -> float:
@@ -124,21 +179,6 @@ def _decode_fps() -> float:
     except ValueError:
         return 2.0
     return min(5.0, max(1.0, fps))
-
-
-def _source_dimensions(source: Path) -> tuple[int, int]:
-    """Native (w, h) without decoding a frame — property reads only."""
-    capture = cv2.VideoCapture(str(source))
-    try:
-        if not capture.isOpened():
-            raise RuntimeError("unable to open source for complexity analysis")
-        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    finally:
-        capture.release()
-    if width <= 0 or height <= 0:
-        raise RuntimeError("unable to determine source dimensions")
-    return width, height
 
 
 def _read_exact(stream: Any, size: int) -> bytes | None:
@@ -167,23 +207,12 @@ def _score_scenes_fast_single_pass(
     on_log: Callable[[str, str], None] | None,
     on_progress: Callable[[float, dict[str, Any] | None], None] | None,
 ) -> tuple[SceneComplexity, ...]:
-    """Score every scene from ONE sequential hardware decode — no seeks.
-
-    The legacy path issued ~2 timestamp seeks per scene against full-res
-    4K HEVC in software: on long GOPs each seek decodes hundreds of
-    throwaway frames, so cost grows as O(scenes x GOP length) and a
-    1,025-scene fast-cut action title takes ~8 hours at 0.1 scenes/sec.
-
-    This path instead runs a single ``-hwaccel videotoolbox`` ffmpeg decode
-    at ``fps=2,scale=640px`` straight to gray rawvideo and picks, per scene,
-    the decoded frames nearest to that scene's ideal sample times. Seeking
-    (and its GOP penalty) disappears entirely; short scenes whose ideals
-    collapse onto one decoded frame naturally score a single sample
-    (motion 0) instead of paying for a second seek. A 110-minute 4K feature
-    decodes in ~7 minutes — roughly a 60x speedup.
-    """
+    """Score adjacent frames on one sequential VideoToolbox decode."""
+    if not use_hwaccel:
+        raise RuntimeError("Complexity analysis requires VideoToolbox")
     fps = _decode_fps()
-    native_w, native_h = _source_dimensions(source)
+    video = probe_file(source).video
+    native_w, native_h = video.width, video.height
     target_w = 640
     # Mirror ffmpeg's scale=640:-2 rounding so the filter output always
     # matches the rawvideo frame size we parse below: force exact dims.
@@ -192,20 +221,13 @@ def _score_scenes_fast_single_pass(
         target_w, target_h = native_w, native_h
 
     ordered = tuple(sorted(scenes, key=lambda scene: scene.start_seconds))
-    ideals: dict[int, list[float]] = {
-        scene.ordinal: _sample_times(scene, samples_per_scene) for scene in ordered
-    }
     frame_size = target_w * target_h
-    tolerance = 0.5 / fps
-
-    cmd = [ffmpeg_binary, "-hide_banner", "-nostdin"]
-    if use_hwaccel:
-        cmd += ["-hwaccel", "videotoolbox"]
+    cmd = [ffmpeg_binary, "-hide_banner", "-nostdin", *VT_INPUT]
     cmd += [
         "-i",
         str(source),
         "-vf",
-        f"fps={fps:g},scale={target_w}:{target_h}",
+        f"fps={fps:g},scale_vt={target_w}:{target_h},{download_filter(video.is_10bit)}",
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -215,7 +237,7 @@ def _score_scenes_fast_single_pass(
 
     total_scenes = len(ordered)
     by_ordinal: dict[int, SceneComplexity] = {}
-    buckets: dict[int, list[tuple[float, np.ndarray]]] = {}
+    samples = _SceneSamples(ordered[0], samples_per_scene, fps)
     start_time = time.monotonic()
     last_progress_time = 0.0
     last_log_time = 0.0
@@ -277,24 +299,12 @@ def _score_scenes_fast_single_pass(
             )
 
     def _finalize(scene: SceneBoundary) -> None:
-        candidates = buckets.pop(scene.ordinal, [])
-        if not candidates:
-            scored = _finalize_scores(scene, [])
-            by_ordinal[scene.ordinal] = scored
-            _report(scored)
-            return
-        picked: list[np.ndarray] = []
-        picked_ids: set[int] = set()
-        for ideal in ideals[scene.ordinal]:
-            best = min(
-                range(len(candidates)), key=lambda i: abs(candidates[i][0] - ideal)
-            )
-            if best not in picked_ids:
-                picked_ids.add(best)
-                picked.append(candidates[best][1])
-        scored = _finalize_scores(scene, picked)
+        nonlocal samples
+        scored = samples.finish()
         by_ordinal[scene.ordinal] = scored
         _report(scored)
+        if scene_idx + 1 < total_scenes:
+            samples = _SceneSamples(ordered[scene_idx + 1], samples_per_scene, fps)
 
     proc = subprocess.Popen(
         cmd,
@@ -309,8 +319,7 @@ def _score_scenes_fast_single_pass(
         # zero errors (proven on 10-bit HEVC + videotoolbox — including hangs
         # AT EOF after delivering every frame, which wedges proc.wait()
         # below). 90s without a frame kills the child: _read_exact then hits
-        # EOF and the post-loop wait is bounded too, so every hang degrades
-        # into the software/legacy fallback with logs instead of silence.
+        # EOF and the post-loop wait is bounded too, so a failed decoder stops the job.
         # Matches scenes.py STALL_TIMEOUT_S.
         frame_clock = {"last": time.monotonic()}
         silence_limit = 90.0
@@ -329,8 +338,8 @@ def _score_scenes_fast_single_pass(
                     if on_log:
                         try:
                             on_log(
-                                f"Complexity {'HW' if use_hwaccel else 'SW'} pass silent for "
-                                f"{silence_limit:.0f}s — killing it and falling back…",
+                                "Complexity VideoToolbox pass silent for "
+                                f"{silence_limit:.0f}s — stopping analysis",
                                 "WARNING",
                             )
                         except Exception:
@@ -350,6 +359,8 @@ def _score_scenes_fast_single_pass(
                 raise InterruptedError("Complexity analysis cancelled by user")
             raw = _read_exact(proc.stdout, frame_size)
             if raw is None:
+                if proc.wait(timeout=10) != 0:
+                    raise RuntimeError("VideoToolbox complexity decode failed")
                 break
             frame_clock["last"] = time.monotonic()
             frame_time = decoded / fps
@@ -359,7 +370,7 @@ def _score_scenes_fast_single_pass(
             # stays at a few seconds of 640px frames, never the whole film.
             while (
                 scene_idx < total_scenes
-                and frame_time > ordered[scene_idx].end_seconds + tolerance
+                and frame_time >= ordered[scene_idx].end_seconds
             ):
                 if heartbeat:
                     heartbeat()
@@ -368,9 +379,8 @@ def _score_scenes_fast_single_pass(
             if scene_idx >= total_scenes:
                 break
             frame = np.frombuffer(raw, dtype=np.uint8).reshape((target_h, target_w))
-            buckets.setdefault(ordered[scene_idx].ordinal, []).append(
-                (frame_time, frame)
-            )
+            if frame_time >= ordered[scene_idx].start_seconds:
+                samples.add(frame_time, frame)
             if decoded % 30 == 0:
                 if heartbeat:
                     heartbeat()
@@ -416,208 +426,16 @@ def _score_scenes_fast_single_pass(
     if timed_out.is_set():
         raise RuntimeError(
             f"ffmpeg produced no frames for {silence_limit:.0f}s "
-            f"({'hwaccel' if use_hwaccel else 'software'} pass)"
+            "(VideoToolbox)"
         )
 
     if decoded == 0:
         raise RuntimeError(
-            f"ffmpeg produced no frames ({'hwaccel' if use_hwaccel else 'software'} pass)"
+            "ffmpeg produced no frames (VideoToolbox)"
         )
     if completed < total_scenes:
         raise RuntimeError("ffmpeg pass ended before all scenes were scored")
     return tuple(by_ordinal[scene.ordinal] for scene in scenes)
-
-
-def _score_scenes_fast(
-    source: Path,
-    scenes: tuple[SceneBoundary, ...],
-    samples_per_scene: int,
-    ffmpeg_binary: str | None,
-    cancel: Callable[[], bool] | None,
-    heartbeat: Callable[[], None] | None,
-    on_log: Callable[[str, str], None] | None,
-    on_progress: Callable[[float, dict[str, Any] | None], None] | None,
-    trust_hw: bool | None = None,
-) -> tuple[SceneComplexity, ...]:
-    """Hardware pass first, software single-pass fallback, else raise.
-
-    trust_hw=False (HW smoke already failed for this file) skips the HW
-    attempt outright — same verdict scenes.py reached seconds earlier.
-    None keeps legacy order. Explicit True/False honors tests/ops.
-    """
-    binary = ffmpeg_binary or shutil.which("ffmpeg") or "ffmpeg"
-    attempts: list[bool] = []
-    hw_allowed = trust_hw is not False and os.getenv("CINEMA_COMPLEXITY_NO_HW", "").strip().lower() not in (
-        "1",
-        "true",
-        "yes",
-    )
-    if hw_allowed:
-        attempts.append(True)
-    elif on_log and trust_hw is False:
-        try:
-            on_log("Complexity: HW already failed smoke — software pass only.", "INFO")
-        except Exception:
-            pass
-    attempts.append(False)
-    last_error: Exception | None = None
-    for use_hw in attempts:
-        try:
-            if on_log:
-                mode = "hardware-accelerated" if use_hw else "software"
-                on_log(
-                    f"Fast complexity: single {mode} pass at "
-                    f"{_decode_fps():g} fps / 640px — no per-scene seeks",
-                    "INFO",
-                )
-            return _score_scenes_fast_single_pass(
-                source,
-                scenes,
-                samples_per_scene,
-                binary,
-                use_hw,
-                cancel,
-                heartbeat,
-                on_log,
-                on_progress,
-            )
-        except InterruptedError:
-            raise
-        except Exception as exc:  # SW retry, then legacy
-            last_error = exc
-            if on_log:
-                on_log(
-                    f"Fast complexity {('HW' if use_hw else 'SW')} pass failed "
-                    f"({exc}); {'retrying in software' if use_hw else 'falling back to legacy seeks'}",
-                    "WARNING",
-                )
-            continue
-    assert last_error is not None
-    raise last_error
-
-
-def _score_scenes_opencv(
-    source: Path,
-    scenes: tuple[SceneBoundary, ...],
-    samples_per_scene: int,
-    cancel: Callable[[], bool] | None,
-    heartbeat: Callable[[], None] | None,
-    on_log: Callable[[str, str], None] | None,
-    on_progress: Callable[[float, dict[str, Any] | None], None] | None,
-) -> tuple[SceneComplexity, ...]:
-    """Legacy path: parallel chunked OpenCV timestamp seeks (full-res SW).
-
-    Kept as the last-resort fallback when ffmpeg is unavailable — same
-    math, same callbacks, just O(scenes x GOP length) cost on 4K HEVC.
-    """
-    # Parallelize across scenes in contiguous chunks: each worker opens ONE
-    # warm capture and reuses it for its whole chunk (a fresh open + cold
-    # seek per scene on 4K HEVC costs more than the scoring itself).
-    # All session callbacks stay on this thread.
-    workers = max(2, min(4, (os.cpu_count() or 4) // 2))
-    source_str = str(source)
-    chunks = [scenes[i::workers] for i in range(workers)]
-    chunks = [chunk for chunk in chunks if chunk]
-
-    def _score_chunk(
-        chunk: tuple[SceneBoundary, ...],
-        out: "queue.Queue[tuple[int, SceneComplexity | BaseException]]",
-        stop: threading.Event,
-    ) -> None:
-        capture = cv2.VideoCapture(source_str)
-        try:
-            if not capture.isOpened():
-                out.put((-1, RuntimeError("unable to open source for complexity analysis")))
-                return
-            for scene in chunk:
-                if stop.is_set():
-                    return
-                try:
-                    out.put((scene.ordinal, _score_single_scene(capture, scene, samples_per_scene)))
-                except Exception as exc:  # noqa: BLE001 — forwarded to the main thread
-                    out.put((scene.ordinal, exc))
-                    return
-        finally:
-            capture.release()
-
-    by_ordinal: dict[int, SceneComplexity] = {}
-    scene_by_ordinal = {scene.ordinal: scene for scene in scenes}
-    total_scenes = len(scenes)
-    start_time = time.monotonic()
-    last_progress_time = 0.0
-    last_log_time = 0.0
-    completed = 0
-    stop_event = threading.Event()
-    results: "queue.Queue[tuple[int, SceneComplexity | BaseException]]" = queue.Queue()
-
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cinema-score") as pool:
-        for chunk in chunks:
-            pool.submit(_score_chunk, chunk, results, stop_event)
-        while completed < total_scenes:
-            if cancel and cancel():
-                stop_event.set()
-                raise InterruptedError("Complexity analysis cancelled by user")
-            if heartbeat:
-                heartbeat()
-            try:
-                ordinal, payload = results.get(timeout=5.0)
-            except queue.Empty:
-                continue
-            if isinstance(payload, BaseException):
-                stop_event.set()
-                raise payload
-            scene = scene_by_ordinal[ordinal]
-            by_ordinal[ordinal] = payload
-            completed += 1
-            scored = payload
-
-            now = time.monotonic()
-            elapsed = max(0.05, now - start_time)
-            scenes_per_sec = completed / elapsed
-            fps = scenes_per_sec * samples_per_scene
-            rem_scenes = total_scenes - completed
-            stage_eta = max(0, int(rem_scenes / max(0.01, scenes_per_sec)))
-            pct = round((completed / total_scenes) * 100.0, 1)
-
-            mins = int(scene.start_seconds // 60)
-            secs = int(scene.start_seconds % 60)
-            hours = int(scene.start_seconds // 3600)
-            time_str = f"{hours:02d}:{mins % 60:02d}:{secs:02d}"
-
-            if on_progress and (now - last_progress_time >= 0.35 or completed == 1 or completed == total_scenes):
-                last_progress_time = now
-                on_progress(
-                    pct,
-                    {
-                        "scene": f"{completed}/{total_scenes}",
-                        "scene_index": completed,
-                        "scene_total": total_scenes,
-                        "stage_percent": pct,
-                        "fps": round(fps, 1),
-                        "speed": f"{scenes_per_sec:.1f} sc/s",
-                        "time": time_str,
-                        "eta_seconds": stage_eta,
-                        "motion_score": round(scored.motion_score, 2),
-                        "detail_score": round(scored.detail_score, 2),
-                        "combined_score": round(scored.combined_score, 2),
-                    "step": (
-                        f"Scoring scene {completed}/{total_scenes} · "
-                        f"Motion: {scored.motion_score:.2f} · "
-                        f"Detail: {scored.detail_score:.2f}"
-                    ),
-                    },
-                )
-
-            if on_log and (now - last_log_time >= 6.0 or completed == 1 or completed == total_scenes):
-                last_log_time = now
-                on_log(
-                    f"Analyzed complexity: {completed}/{total_scenes} scenes ({pct:.0f}%) | "
-                    f"Speed: {scenes_per_sec:.1f} sc/s | {fps:.1f} fps | ETA: {stage_eta}s | Motion: {scored.motion_score:.2f}",
-                    "INFO",
-                )
-
-    ordered = tuple(by_ordinal[scene.ordinal] for scene in scenes)
-    return ordered
 
 
 def score_scenes(
@@ -636,47 +454,11 @@ def score_scenes(
     if not scenes:
         return ()
 
-    # Same ~5s HW smoke scenes.py runs: a fail skips the HW attempt below
-    # instead of paying another silent hang. Cheap, bounded, never raises.
-    verdict = trust_hw
-    if verdict is None:
-        try:
-            from app.analysis.scenes import probe_hw_decode
-
-            verdict = probe_hw_decode(
-                source,
-                ffmpeg_binary or shutil.which("ffmpeg") or "ffmpeg",
-                on_log=on_log,
-            )
-        except Exception:
-            verdict = None
-
-    force_legacy = os.getenv("CINEMA_COMPLEXITY_LEGACY", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-    if not force_legacy:
-        try:
-            return _score_scenes_fast(
-                source,
-                scenes,
-                samples_per_scene,
-                ffmpeg_binary,
-                cancel,
-                heartbeat,
-                on_log,
-                on_progress,
-                verdict,
-            )
-        except InterruptedError:
-            raise
-        except Exception as exc:  # legacy fallback, never fail the stage here
-            if on_log:
-                on_log(
-                    f"Fast complexity unavailable ({exc}); falling back to legacy seeks",
-                    "WARNING",
-                )
-    return _score_scenes_opencv(
-        source, scenes, samples_per_scene, cancel, heartbeat, on_log, on_progress
+    if trust_hw is False:
+        raise RuntimeError("VideoToolbox decode probe failed")
+    if on_log:
+        on_log(f"Scoring motion via VideoToolbox at {_decode_fps():g} fps", "INFO")
+    return _score_scenes_fast_single_pass(
+        source, scenes, samples_per_scene, ffmpeg_binary or shutil.which("ffmpeg") or "ffmpeg",
+        True, cancel, heartbeat, on_log, on_progress,
     )

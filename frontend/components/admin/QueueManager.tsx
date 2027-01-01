@@ -134,13 +134,13 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
                           />
                         </div>
                         <span className="tnum font-sans text-[11px] text-[#A8A8A8]">
-                          {job.progressPercent.toFixed(0)}%
+                          {Math.floor(job.progressPercent)}%
                         </span>
                       </div>
                     </td>
 
                     <td className="tnum px-4 font-sans text-xs text-[#A8A8A8]">
-                      {isRunning ? formatDurationSeconds(job.etaSeconds) : isDone ? "Done" : "--"}
+                      {isRunning ? job.etaSeconds == null ? "Estimating…" : formatDurationSeconds(job.etaSeconds) : isDone ? "Done" : "--"}
                     </td>
 
                     <td className="px-4 text-right">

@@ -1,14 +1,19 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-import os
+import subprocess
+from functools import lru_cache
 import time
 from typing import Any
 
 import cv2
 from PIL import Image
 
+from app.analysis.preview_geometry import measure_insets, preview_index
 from app.analysis.thumbnails import ThumbnailChoice
+from app.config import settings
+from app.media.probe import probe_file
+from app.media.videotoolbox import VT_INPUT, download_filter
 
 
 def _format_vtt_time(seconds: float) -> str:
@@ -110,7 +115,7 @@ def _extract_frame(
     out-of-range attempts (negative or past EOF) are skipped, and decode
     failures fall through to the next nudge. Raises only when every
     nudge fails (e.g. the source vanished mid-job); the atlas builder
-    catches even that and substitutes a placeholder so one bad timestamp
+    catches even that and uses the nearest decoded image so one bad timestamp
     can never fail a thousand-frame stage.
     """
     if time_seconds < 0:
@@ -160,81 +165,22 @@ def _extract_frame(
     raise RuntimeError(f"unable to extract thumbnail at {time_seconds:.3f}s")
 
 
+@lru_cache(maxsize=8)
+def _thumbnail_depth(source: str, mtime_ns: int) -> bool:
+    return probe_file(Path(source)).video.is_10bit
+
+
 def _extract_frame_at(source: str, time_seconds: float, width: int, height: int) -> Image.Image:
-    """Single extract at an exact timestamp (no quality judgment)."""
-    # For unit tests or mocks that monkeypatch cv2.VideoCapture:
-    if getattr(cv2.VideoCapture, "__module__", "") != "cv2":
-        capture = cv2.VideoCapture(source)
-        try:
-            if not capture.isOpened():
-                raise RuntimeError("unable to open source for thumbnail extraction")
-            capture.set(cv2.CAP_PROP_POS_MSEC, time_seconds * 1000.0)
-            ok, frame = capture.read()
-        finally:
-            capture.release()
-        if not ok:
-            raise RuntimeError(f"unable to extract thumbnail at {time_seconds:.3f}s")
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        return Image.fromarray(rgb).resize((width, height), Image.Resampling.LANCZOS)
-
-    # Fast input seek via ffmpeg (seeks to nearest keyframe in container header in ~20ms):
-    # -threads 2: each worker decodes with 2 threads instead of grabbing all
-    # cores (4 workers x auto-threads thrashed on 8-core boxes). Paired with
-    # 6 workers below this packs ~12 decode threads onto the machine instead
-    # of 4 workers fighting over the same cores.
-    # -skip_frame nokey: emit the seek keyframe itself instead of decoding
-    # forward to the exact timestamp. Thumbnails need a representative
-    # picture, not a frame-accurate one, and skipping the 4K forward-decode
-    # chain is the single biggest speedup here (typically 5-10x per extract
-    # on HEVC). Worst case the picture is up to one keyframe interval early.
-    try:
-        import io
-        import subprocess
-        cmd = [
-            "ffmpeg",
-            "-hide_banner",
-            "-nostdin",
-            "-threads",
-            "2",
-            "-ss",
-            f"{time_seconds:.3f}",
-            "-skip_frame",
-            "nokey",
-            "-i",
-            source,
-            "-frames:v",
-            "1",
-            "-vf",
-            f"scale={width}:{height}:flags=fast_bilinear",
-            "-f",
-            "image2",
-            "-c:v",
-            "bmp",
-            "-",
-        ]
-        res = subprocess.run(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=15,
-        )
-        if res.returncode == 0 and res.stdout:
-            return Image.open(io.BytesIO(res.stdout)).convert("RGB")
-    except Exception:
-        pass
-
-    capture = cv2.VideoCapture(source)
-    try:
-        if not capture.isOpened():
-            raise RuntimeError("unable to open source for thumbnail extraction")
-        capture.set(cv2.CAP_PROP_POS_MSEC, time_seconds * 1000.0)
-        ok, frame = capture.read()
-    finally:
-        capture.release()
-    if not ok:
-        raise RuntimeError(f"unable to extract thumbnail at {time_seconds:.3f}s")
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    return Image.fromarray(rgb).resize((width, height), Image.Resampling.LANCZOS)
+    """Seek and scale on VideoToolbox. Transfer only the thumbnail to Pillow."""
+    depth = _thumbnail_depth(source, Path(source).stat().st_mtime_ns)
+    cmd = [
+        settings.ffmpeg_binary, "-v", "error", "-nostdin", *VT_INPUT,
+        "-ss", f"{time_seconds:.3f}", "-i", source, "-map", "0:V:0", "-frames:v", "1",
+        "-vf", f"scale_vt={width}:{height},{download_filter(depth)},format=rgb24",
+        "-f", "rawvideo", "-",
+    ]
+    raw = subprocess.check_output(cmd, stderr=subprocess.PIPE, timeout=30)
+    return Image.frombytes("RGB", (width, height), raw)
 
 
 def build_thumbnail_atlas(
@@ -267,6 +213,7 @@ def build_thumbnail_atlas(
     max_per_sheet = columns * max_rows_per_sheet
     total_sheets = max(1, (len(choices) + max_per_sheet - 1) // max_per_sheet)
     entries: list[str] = []
+    measurements = []
     first_atlas_path = output_dir / ("thumb-atlas.webp" if total_sheets == 1 else "thumb-atlas-0.webp")
     vtt_path = output_dir / "thumbs.vtt"
     poster_path = output_dir / "poster.webp"
@@ -277,28 +224,24 @@ def build_thumbnail_atlas(
             output_dir / ("thumb-atlas.webp" if total_sheets == 1 else f"thumb-atlas-{i}.webp")
             for i in range(total_sheets)
         ]
-        if all(f.is_file() and f.stat().st_size > 0 for f in sheet_files):
+        saved = vtt_path.read_text(encoding="utf-8")
+        if (saved.startswith(f"WEBVTT\n\nNOTE preview-grid={columns},{width},{height}\n")
+                and saved.count("#xywh=") == len(choices)
+                and all(f.is_file() and f.stat().st_size > 0 for f in sheet_files)):
             if on_log:
                 on_log(f"Reusing verified thumbnail atlas on disk ({total_sheets} sheets, {len(choices)} thumbs)", "SUCCESS")
             if on_progress:
                 on_progress(100.0, {"sheet": f"{total_sheets}/{total_sheets}", "frames": len(choices)})
             return first_atlas_path, vtt_path
 
-    # Phase 1 — extract every frame in parallel. Each worker owns a
-    # private capture (seeks dominate); assembly stays ordered below.
-    # 6 workers x 2 threads each: extraction is one-ffmpeg-per-photo, so
-    # throughput scales with worker count until the CPUs saturate. The old
-    # cap of 4 left cores idle on 8-core boxes; beyond 6 the decoders just
-    # thrash each other (each 4K HEVC decode is already multithreaded).
-    workers = max(2, min(6, (os.cpu_count() or 4)))
+    # Limit simultaneously open 4K decoder sessions on shared-memory Macs.
+    workers = 2
     source_str = str(source)
     total_choices = len(choices)
-    images: dict[int, Image.Image] = {}
     start_time = time.monotonic()
     last_progress_time = 0.0
     last_log_time = 0.0
     extracted = 0
-    fallbacks = 0
     # EOF-aware nudges need the container duration. Prefer the caller's
     # memoized probe (zero extra ffprobe); fall back to one best-effort
     # probe here rather than failing past-EOF nudges blindly.
@@ -306,150 +249,134 @@ def build_thumbnail_atlas(
     if resolved_duration is None:
         resolved_duration = _probe_duration_seconds(source_str)
 
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cinema-thumb") as pool:
-        future_to_idx = {
-            pool.submit(
-                _extract_frame,
-                source_str,
-                choice.time_seconds,
-                width,
-                height,
-                resolved_duration,
-            ): idx
-            for idx, choice in enumerate(choices)
-        }
-        for future in as_completed(future_to_idx):
-            idx = future_to_idx[future]
-            try:
-                images[idx] = future.result()
-            except Exception as exc:  # one bad frame must never fail the stage
-                fallbacks += 1
-                images[idx] = Image.new("RGB", (width, height), (16, 16, 16))
-                choice_time = choices[idx].time_seconds
-                # Throttle per-frame warnings: a dead source would otherwise
-                # emit thousands of log rows. First few at WARNING, rest at
-                # DEBUG, plus a summary after the loop.
-                if on_log and fallbacks <= 3:
-                    on_log(
-                        f"[THUMBNAILS] Thumbnail at {choice_time:.3f}s unavailable "
-                        f"({exc}); using placeholder ({fallbacks} so far)",
-                        "WARNING",
-                    )
-                elif on_log and fallbacks == 4:
-                    on_log(
-                        "[THUMBNAILS] Further thumbnail fallbacks will be counted silently",
-                        "WARNING",
-                    )
-            extracted += 1
-            if heartbeat:
-                heartbeat()
-
-            now = time.monotonic()
-            elapsed = max(0.05, now - start_time)
-            fps = extracted / elapsed
-            rem_frames = total_choices - extracted
-            stage_eta = max(0, int(rem_frames / max(0.01, fps)))
-            pct = round((extracted / total_choices) * 100.0, 1)
-            choice = choices[idx]
-            mins = int(choice.time_seconds // 60)
-            secs = int(choice.time_seconds % 60)
-            hours = int(choice.time_seconds // 3600)
-            time_str = f"{hours:02d}:{mins % 60:02d}:{secs:02d}"
-
-            if on_progress and (now - last_progress_time >= 0.35 or extracted == 1 or extracted == total_choices):
-                last_progress_time = now
-                on_progress(
-                    pct,
-                    {
-                        "frame": extracted,
-                        "frames_total": total_choices,
-                        "stage_percent": pct,
-                        "fps": round(fps, 1),
-                        "speed": f"{fps:.1f} fps",
-                        "time": time_str,
-                        "eta_seconds": stage_eta,
-                        "step": f"Extracting frame {extracted}/{total_choices}",
-                    },
-                )
-
-            if on_log and (now - last_log_time >= 6.0 or extracted == 1 or extracted == total_choices):
-                last_log_time = now
-                on_log(
-                    f"[THUMBNAILS] Extracted frame {extracted}/{total_choices} ({pct:.0f}%) | "
-                    f"{fps:.1f} fps | ETA: {stage_eta}s",
-                    "INFO",
-                )
-
-    if fallbacks and on_log:
-        on_log(
-            f"[THUMBNAILS] {fallbacks}/{total_choices} thumbnails used placeholders "
-            f"(undecodable timestamps skipped, atlas stays complete)",
-            "WARNING",
-        )
-
-    # Phase 2 — assemble sheets in choice order (pixel-identical layout).
-    # Poster = sharpest non-blank extracted frame by measured quality (the
-    # extraction gate already scored every image; reusing it here beats the
-    # old fixed 25%-index pick landing on a fade). Strict > keeps the
-    # earliest frame on ties, so output stays deterministic.
+    # Queue a single sprite sheet at a time. Futures retain their image
+    # results, so a feature-length queue otherwise grows to hundreds of MB.
     poster_image: Image.Image | None = None
     poster_score = float("-inf")
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cinema-thumb") as pool:
+        for sheet_idx in range(total_sheets):
+            sheet_choices = choices[sheet_idx * max_per_sheet : (sheet_idx + 1) * max_per_sheet]
+            images: dict[int, Image.Image] = {}
+            future_to_idx = {
+                pool.submit(
+                    _extract_frame,
+                    source_str,
+                    choice.time_seconds,
+                    width,
+                    height,
+                    resolved_duration,
+                ): idx
+                for idx, choice in enumerate(sheet_choices, start=sheet_idx * max_per_sheet)
+            }
+            for future in as_completed(future_to_idx):
+                idx = future_to_idx.pop(future)
+                try:
+                    images[idx] = future.result()
+                except Exception as exc:
+                    if on_log:
+                        on_log(f"Thumbnail {idx} unavailable after nearby seeks ({exc})", "WARNING")
+                extracted += 1
+                if heartbeat:
+                    heartbeat()
 
-    for sheet_idx in range(total_sheets):
-        sheet_choices = choices[sheet_idx * max_per_sheet : (sheet_idx + 1) * max_per_sheet]
-        sheet_rows = max(1, (len(sheet_choices) + columns - 1) // columns)
-        sheet_atlas = Image.new("RGB", (columns * width, sheet_rows * height))
-        sheet_filename = "thumb-atlas.webp" if total_sheets == 1 else f"thumb-atlas-{sheet_idx}.webp"
+                now = time.monotonic()
+                elapsed = max(0.05, now - start_time)
+                fps = extracted / elapsed
+                rem_frames = total_choices - extracted
+                stage_eta = max(0, int(rem_frames / max(0.01, fps)))
+                pct = round((extracted / total_choices) * 100.0, 1)
+                choice = choices[idx]
+                mins = int(choice.time_seconds // 60)
+                secs = int(choice.time_seconds % 60)
+                hours = int(choice.time_seconds // 3600)
+                time_str = f"{hours:02d}:{mins % 60:02d}:{secs:02d}"
 
-        tiles: list[tuple[int, int, int, int]] = []
-        for local_idx, choice in enumerate(sheet_choices):
-            global_idx = sheet_idx * max_per_sheet + local_idx
-            image = images[global_idx]
-            x = (local_idx % columns) * width
-            y = (local_idx // columns) * height
-            sheet_atlas.paste(image, (x, y))
-            tiles.append((global_idx, x, y, choice.time_seconds))
+                if on_progress and (now - last_progress_time >= 0.35 or extracted == 1 or extracted == total_choices):
+                    last_progress_time = now
+                    on_progress(
+                        pct,
+                        {
+                            "frame": extracted,
+                            "frames_total": total_choices,
+                            "stage_percent": pct,
+                            "fps": round(fps, 1),
+                            "speed": f"{fps:.1f} fps",
+                            "time": time_str,
+                            "eta_seconds": stage_eta,
+                            "step": f"Extracting frame {extracted}/{total_choices}",
+                        },
+                    )
 
-            measured = _frame_quality(image)
-            if measured > poster_score:
-                poster_score = measured
-                poster_image = image.copy()
+                if on_log and (now - last_log_time >= 6.0 or extracted == 1 or extracted == total_choices):
+                    last_log_time = now
+                    on_log(
+                        f"[THUMBNAILS] Extracted frame {extracted}/{total_choices} ({pct:.0f}%) | "
+                        f"{fps:.1f} fps | ETA: {stage_eta}s",
+                        "INFO",
+                    )
 
-        sheet_path = output_dir / sheet_filename
-        sheet_atlas.save(sheet_path, "WEBP", quality=82, method=6)
-        # Version sprite URLs with the just-written mtime: sheets are
-        # immutable-year cached, so a re-generated atlas must be a new
-        # cache entry or scrub previews go stale.
-        try:
-            sheet_v = int(sheet_path.stat().st_mtime)
-        except OSError:
-            sheet_v = 0
-        for global_idx, x, y, start_seconds in tiles:
-            start_str = _format_vtt_time(start_seconds)
-            next_time = (
-                choices[global_idx + 1].time_seconds
-                if global_idx + 1 < len(choices)
-                else start_seconds + 2.0
-            )
-            end_str = _format_vtt_time(next_time)
-            entries.append(
-                f"{start_str} --> {end_str}\n"
-                f"{sheet_filename}?v={sheet_v}#xywh={x},{y},{width},{height}"
-            )
-        if heartbeat:
-            heartbeat()
-        pct = round(((sheet_idx + 1) / total_sheets) * 100.0, 1)
-        if on_progress:
-            on_progress(pct, {
-                "sheet": f"{sheet_idx + 1}/{total_sheets}",
-                "frames": len(choices),
-                "step": f"Completed sheet {sheet_idx + 1}/{total_sheets}",
-            })
-        if on_log:
-            on_log(
-                f"Generated thumbnail sprite sheet {sheet_idx + 1}/{total_sheets} ({pct:.0f}%)",
-                "INFO",
-            )
+            if not images:
+                raise RuntimeError("Thumbnail extraction failed for a complete VideoToolbox sheet")
+            # A damaged timestamp can share its nearest decoded neighbor.
+            valid = tuple(images)
+            for missing in set(range(sheet_idx * max_per_sheet, sheet_idx * max_per_sheet + len(sheet_choices))) - images.keys():
+                nearest = min(valid, key=lambda k: (abs(choices[k].time_seconds - choices[missing].time_seconds), k))
+                images[missing] = images[nearest]
+            sheet_rows = max(1, (len(sheet_choices) + columns - 1) // columns)
+            sheet_atlas = Image.new("RGB", (columns * width, sheet_rows * height))
+            sheet_filename = "thumb-atlas.webp" if total_sheets == 1 else f"thumb-atlas-{sheet_idx}.webp"
+
+            tiles: list[tuple[int, int, int, float]] = []
+            for local_idx, choice in enumerate(sheet_choices):
+                global_idx = sheet_idx * max_per_sheet + local_idx
+                image = images[global_idx]
+                measurements.append(measure_insets(image))
+                x = (local_idx % columns) * width
+                y = (local_idx // columns) * height
+                sheet_atlas.paste(image, (x, y))
+                tiles.append((global_idx, x, y, choice.time_seconds))
+
+                measured = _frame_quality(image)
+                if measured > poster_score:
+                    poster_score = measured
+                    poster_image = image.copy()
+
+            sheet_path = output_dir / sheet_filename
+            sheet_atlas.save(sheet_path, "WEBP", quality=82, method=4)
+            sheet_atlas.close()
+            # Version sprite URLs with the just-written mtime: sheets are
+            # immutable-year cached, so a re-generated atlas must be a new
+            # cache entry or scrub previews go stale.
+            try:
+                sheet_v = int(sheet_path.stat().st_mtime)
+            except OSError:
+                sheet_v = 0
+            for global_idx, x, y, start_seconds in tiles:
+                cue_start = ((choices[global_idx - 1].time_seconds + start_seconds) / 2
+                             if global_idx else 0.0)
+                start_str = _format_vtt_time(cue_start)
+                next_time = ((choices[global_idx + 1].time_seconds + start_seconds) / 2
+                             if global_idx + 1 < len(choices) else
+                             resolved_duration if resolved_duration and resolved_duration > cue_start else start_seconds + 2.0)
+                end_str = _format_vtt_time(next_time)
+                entries.append(
+                    f"{start_str} --> {end_str}\n"
+                    f"{sheet_filename}?v={sheet_v}#xywh={x},{y},{width},{height}"
+                )
+            if heartbeat:
+                heartbeat()
+            pct = round((extracted / total_choices) * 100.0, 1)
+            if on_progress:
+                on_progress(pct, {
+                    "sheet": f"{sheet_idx + 1}/{total_sheets}",
+                    "frames": len(choices),
+                    "step": f"Completed sheet {sheet_idx + 1}/{total_sheets}",
+                })
+            if on_log:
+                on_log(
+                    f"Generated thumbnail sprite sheet {sheet_idx + 1}/{total_sheets} ({pct:.0f}%)",
+                    "INFO",
+                )
 
     if poster_image is not None:
         poster_path = output_dir / "poster.webp"
@@ -457,7 +384,7 @@ def build_thumbnail_atlas(
 
     vtt_path = output_dir / "thumbs.vtt"
     vtt_path.write_text(
-        "WEBVTT\n\n" + "\n\n".join(entries) + "\n",
+        preview_index(entries, measurements, width, height, columns),
         encoding="utf-8",
     )
     return first_atlas_path, vtt_path

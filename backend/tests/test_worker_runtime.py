@@ -83,7 +83,8 @@ def test_worker_runtime_claims_and_runs_one_job(tmp_path: Path) -> None:
 
             return JobScheduler().claim_next(session, worker_id, lease_seconds)
 
-        def run_job(self, session: Session, job: ProcessingJob) -> None:
+        def run_job(self, session: Session, job: ProcessingJob, *, code_baseline: float | None) -> None:
+            assert code_baseline == 123.0
             job.status = JobStatus.COMPLETED.value
             session.commit()
 
@@ -94,7 +95,7 @@ def test_worker_runtime_claims_and_runs_one_job(tmp_path: Path) -> None:
         worker_id="worker-test",
     )
 
-    result = runtime.run_once()
+    result = runtime.run_once(code_baseline=123.0)
 
     assert result.claimed is not None
     assert result.claimed.job_id == "job-1"
@@ -103,3 +104,37 @@ def test_worker_runtime_claims_and_runs_one_job(tmp_path: Path) -> None:
         job = session.get(ProcessingJob, "job-1")
         assert job is not None
         assert job.status == JobStatus.COMPLETED.value
+
+def test_active_or_published_jobs_cannot_be_requeued(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import pytest
+    from app.api import processing
+    factory = _session_factory(tmp_path)
+    monkeypatch.setattr(processing, "SessionLocal", factory)
+    for state in ["QUEUED", "RUNNING", "COMPLETED"]:
+        with factory() as session:
+            job = session.get(ProcessingJob, "job-1") or _seed_job(session)
+            job.status = state
+            session.commit()
+        with pytest.raises(HTTPException) as rejected:
+            processing.retry_processing_job("job-1")
+        assert rejected.value.status_code == 409
+
+
+def test_delayed_retry_does_not_spin(tmp_path):
+    from app.worker.scheduler import JobScheduler
+    from app.db import utc_now
+    from datetime import timedelta
+    from app.worker.recovery import classify_failure
+
+    decision = classify_failure("No space left on device", 1, 3, "PACKAGE")
+    assert decision.retryable and decision.delay_seconds == 300
+    assert not classify_failure("VideoToolbox unsupported input", 1, 3, "VIDEO").retryable
+    with _session_factory(tmp_path)() as session:
+        job = _seed_job(session)
+        job.lease_expires_at = utc_now() + timedelta(seconds=decision.delay_seconds)
+        session.commit()
+        assert JobScheduler().claim_next(session, "test") is None
+        job.lease_expires_at = utc_now() - timedelta(seconds=1)
+        session.commit()
+        assert JobScheduler().claim_next(session, "test")

@@ -9,12 +9,6 @@ import {
   updateCapabilityReport,
 } from "@/core/playback/playbackHandle";
 import {
-  decideFamilySwitch,
-  DOWN_BUFFER_S,
-  DOWN_EMERGENCY_BUFFER_S,
-  UP_BUFFER_S,
-} from "@/core/playback/familySwitch";
-import {
   parseMasterPlaylist,
 } from "@/core/playback/playlist";
 import { useMutation, useConvex, useQuery } from "convex/react";
@@ -92,7 +86,8 @@ export function PlayerShell({
   // Unresolved (loading) → false: the quality button stays hidden until
   // the server confirms it is on.
   const flagValues = useQuery(api.featureFlags.resolve, { userId: viewerId, keys: ["quality-menu"] });
-  const qualityMenuEnabled = flagValues?.["quality-menu"] ?? false;
+  const [canSelectQuality, setCanSelectQuality] = useState(false);
+  const qualityMenuEnabled = canSelectQuality && !!flagValues?.["quality-menu"];
   const creditsStart =
     movieDoc?.creditsStart ??
     source?.creditsStartSeconds ??
@@ -266,6 +261,7 @@ export function PlayerShell({
     };
   }, [pendingLevel]);
   const [family, setFamily] = useState<MediaFamily | null>(null);
+  const familyRef = useRef<MediaFamily | null>(null);
   // Every published rung per family, parsed from each master playlist once
   // per title. Powers the grouped quality menu; live levels for the
   // attached family still arrive via the hls-levels event.
@@ -274,11 +270,10 @@ export function PlayerShell({
   // effect-local capabilityRef is unreachable from event handlers).
   const capabilityStore = useRef<BrowserCapability | null>(null);
 
-  // Pre-parse every published family manifest once per title so the
-  // quality menu can list all rungs (720p lives on H.264 only). Failures
-  // leave that family out of the menu; the attached family's live levels
-  // still arrive via hls-levels.
+  // The active adapter supplies its playable levels. Fetch other families
+  // only when the menu can use them, after the first manifest has arrived.
   useEffect(() => {
+    if (!qualityMenuEnabled || !family) return;
     let cancelled = false;
     // One controller per family fetch: a hanging tunnel master must die
     // with the title change, not survive it.
@@ -286,7 +281,7 @@ export function PlayerShell({
     const entries = Object.entries(source.mediaFamilyManifests) as Array<[MediaFamily, string]>;
     void Promise.all(
       entries.map(async ([fam, url]) => {
-        if (!url) return;
+        if (!url || fam === family) return;
         const controller = new AbortController();
         controllers.set(url, controller);
         const timeout = window.setTimeout(() => controller.abort(), 8000);
@@ -317,7 +312,7 @@ export function PlayerShell({
       cancelled = true;
       for (const controller of controllers.values()) controller.abort();
     };
-  }, [source]);
+  }, [source, qualityMenuEnabled, family]);
 
   const attachVideoRef = useCallback((el: HTMLVideoElement | null) => {
     videoRef.current = el;
@@ -386,20 +381,41 @@ export function PlayerShell({
     // Demotion state lives in refs (not state) so the fatal handler always
     // sees the current family without re-subscribing listeners.
     const capabilityRef: { current: BrowserCapability | null } = { current: null };
-    const familyRef: { current: MediaFamily | null } = { current: null };
+    familyRef.current = null;
     const demotedRef: { current: MediaFamily[] } = { current: [] };
     const switchSucceededRef: { current: boolean } = { current: false };
-    const lastSwitchAtRef: { current: number } = { current: Date.now() };
-    const switchInFlightRef: { current: boolean } = { current: false };
-    const autoSwitchCountRef: { current: number } = { current: 0 };
 
-    const telemetry = (event: string) => {
+    const attachedAt = performance.now();
+    let firstPlaying = true;
+    let waitingSince: number | null = null;
+    let lastSeekReport = -Infinity;
+    const telemetry = (event: string, details: Record<string, number> = {}) => {
       if (preview) return;
+      let snapshot;
+      try {
+        snapshot = getPlaybackHandle(video)?.getSnapshot();
+      } catch { /* The attachment may already have been released. */ }
+      let ahead = 0;
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (video.buffered.start(i) <= video.currentTime && video.buffered.end(i) >= video.currentTime) {
+          ahead = video.buffered.end(i) - video.currentTime;
+          break;
+        }
+      }
       void recordPlaybackTelemetry(
         source.assetId,
         sessionId,
         event,
         Number.isFinite(video.currentTime) ? video.currentTime : null,
+        {
+          ...details, engine: snapshot?.engine, family: snapshot?.family,
+          width: video.videoWidth, height: video.videoHeight, bufferMs: Math.round(ahead * 1000),
+          requested: snapshot?.requestedLevel ?? snapshot?.nextLoadLevel,
+          loaded: snapshot?.loadLevel, current: snapshot?.currentLevel,
+          dropped: snapshot?.droppedFrames, decoded: snapshot?.decodedFrames,
+          bps: snapshot?.measuredBandwidth ?? snapshot?.bandwidthEstimate,
+          automatic: snapshot?.autoEnabled, version: snapshot?.playerVersion,
+        },
       ).catch(() => undefined);
     };
 
@@ -572,6 +588,13 @@ export function PlayerShell({
       telemetry("play");
     };
     const onPlaying = () => {
+      if (firstPlaying) {
+        firstPlaying = false;
+        telemetry("playing", { startupMs: Math.round(performance.now() - attachedAt) });
+      } else if (waitingSince !== null) {
+        telemetry("recovered", { stallMs: Math.round(performance.now() - waitingSince) });
+      }
+      waitingSince = null;
       // Data is flowing — any earlier block is genuinely resolved.
       setIsPlaying(true);
       setIsStalled(false);
@@ -592,26 +615,27 @@ export function PlayerShell({
       } catch {
         // fall through — assume genuine stall if state is unreadable
       }
+      if (!firstPlaying && !video.paused && waitingSince === null) {
+        waitingSince = performance.now();
+        telemetry("waiting");
+      }
       setIsStalled(true);
       attemptAutoplay();
     };
     const onPause = () => {
+      waitingSince = null;
       setIsPlaying(false);
       persist(true);
       telemetry("pause");
     };
-    // Seek grace for the bandwidth watcher: post-seek video.buffered is
-    // 2+ ranges (pre-seek tail + post-seek head) and single-range readers
-    // report 0 until the new head attaches. Without a grace window the
-    // watcher fires an emergency family teardown mid-seek — the worst
-    // moment. Tracked here so bandwidthTick can stand down.
-    const lastSeekAtRef: { current: number } = { current: 0 };
     const onSeekingGrace = () => {
-      lastSeekAtRef.current = Date.now();
-      telemetry("seeking");
+      waitingSince = null;
+      if (performance.now() - lastSeekReport > 1500) {
+        telemetry("seeking");
+        lastSeekReport = performance.now();
+      }
     };
     const onSeekedGrace = () => {
-      lastSeekAtRef.current = Date.now();
       persist(true);
       const triggerTime = completionTriggerTimeRef.current;
       if (
@@ -637,15 +661,19 @@ export function PlayerShell({
     };
 
     const onHlsLevels = (e: Event) => {
-      const custom = e as CustomEvent<{ levels: QualityLevel[] }>;
+      const custom = e as CustomEvent<{ levels: QualityLevel[]; family?: MediaFamily }>;
       if (!custom.detail?.levels) return;
-      // Seed the menu map: upfront pre-parse plus these live levels cover
-      // every family section (pre-parse wins when both exist).
-      const fam = familyRef.current;
+      const fam = custom.detail.family ?? familyRef.current;
+      const canSelect = getPlaybackHandle(video)?.supportsManualQuality !== false;
+      setCanSelectQuality(canSelect);
       if (fam) {
-        setFamilyLevels((prev) =>
-          prev[fam]?.length ? prev : { ...prev, [fam]: custom.detail.levels },
-        );
+        setFamilyLevels((prev) => ({ ...prev, [fam]: custom.detail.levels }));
+      }
+      if (!canSelect) {
+        pendingIntentRef.current = null;
+        setLockedQuality(null);
+        setPendingLevel(null);
+        return;
       }
       // Flush a manual intent queued while the handle was missing
       // (attach window): the engine exists now, so apply it once.
@@ -659,6 +687,7 @@ export function PlayerShell({
       }
     };
     const onHlsLevelSwitched = (e: Event) => {
+      telemetry("level_switched");
       const custom = e as CustomEvent<{ height: number; width?: number; bitrate: number; levelIndex: number; auto: boolean }>;
       if (custom.detail) {
         // No toast: quality changes apply silently. (Removed: every auto
@@ -732,6 +761,7 @@ export function PlayerShell({
         FAMILY_PREFERENCE.filter(
           (candidate) =>
             available.includes(candidate) &&
+            familyDecodable(capability, candidate) &&
             !demotedRef.current.includes(candidate) &&
             rankOf(candidate) > rankOf(current),
         )[0];
@@ -749,8 +779,7 @@ export function PlayerShell({
     };
 
     // Shared re-attach core: detach, attach the target family, restore
-    // playhead + playing state, update mode. Used by fatal demotion AND
-    // bandwidth switching. Sets switchSucceededRef for the caller's flow.
+    // playhead and playing state after a decoder failure.
     const switchToFamily = async (next: MediaFamily, reason: string): Promise<void> => {
       const capability = capabilityRef.current;
       // Throw (not silent return): actuateSwitch spends budget only on
@@ -774,7 +803,6 @@ export function PlayerShell({
         familyRef.current = family;
         setFamily(family);
         setPlaybackFatal(false);
-        lastSwitchAtRef.current = Date.now();
         updateCapabilityReport(video, {
           family,
           demoted: [...demotedRef.current],
@@ -817,180 +845,8 @@ export function PlayerShell({
     video.addEventListener("hls-level-switched", onHlsLevelSwitched);
     video.addEventListener("playing", onPlaying);
 
-    // Buffer-only cross-family watcher (1s tick): hls.js ABR only adapts
-    // WITHIN one codec, so a family the network can't afford would stall
-    // instead of stepping cheaper (and a rich family is never reached
-    // upward). Rules — <4s: step down NOW (stall protector); 4–10s: step
-    // down only if falling across 3 straight 1s samples with no fragment
-    // appended (segment lumpiness alone must not fake a stall); 10–16s:
-    // dead zone, hold; >16s: step up after 3 confirmations spaced ≥5s apart
-    // and no switch of any kind in the last 45s. Manual locks, pauses,
-    // fatal UI, in-flight switches, the cooldown and the lifetime budget
-    // all stand the watcher down. Trend + confirmation state lives in refs
-    // below; the pure thresholds live in decideFamilySwitch.
-    const trendRef: { current: { at: number; buffer: number; end: number }[] } = { current: [] };
-    const upConfirmRef: { current: { count: number; at: number } } = { current: { count: 0, at: 0 } };
-    const readForwardBuffer = (): { buffer: number; end: number } => {
-      try {
-        const ct = video.currentTime;
-        for (let i = 0; i < video.buffered.length; i += 1) {
-          if (video.buffered.start(i) <= ct && video.buffered.end(i) >= ct) {
-            return { buffer: video.buffered.end(i) - ct, end: video.buffered.end(i) };
-          }
-        }
-      } catch {
-        // ignore — treated as empty buffer below
-      }
-      return { buffer: 0, end: 0 };
-    };
-    const bandwidthTick = async (): Promise<void> => {
-      if (disposed || switchInFlightRef.current) return;
-      // Single-family titles (pure HEVC) adapt seamlessly within Hls.js
-      // ABR — stand down cross-family interval polling completely.
-      const availableFamilies = Object.keys(source.mediaFamilyManifests) as MediaFamily[];
-      if (availableFamilies.length <= 1) return;
-
-      const current = familyRef.current;
-      const handle = getPlaybackHandle(video);
-      const snap = handle?.getSnapshot() ?? null;
-      // Manual quality lock: the viewer chose; never second-guess.
-      if (!current || video.paused || (snap && !snap.autoEnabled)) {
-        trendRef.current = [];
-        upConfirmRef.current = { count: 0, at: 0 };
-        return;
-      }
-      // Seek grace: post-seek buffered is multi-range and single-range
-      // readers report 0 until the new head attaches. Never tear down
-      // the engine in the 3s after any seeking/seeked event, and never
-      // while the element reports seeking (native seek stalls report
-      // waiting with healthy buffer — autoplay below also stands down).
-      try {
-        if (video.seeking) {
-          trendRef.current = [];
-          return;
-        }
-      } catch {
-        // ignore — fall through to time-based grace
-      }
-      if (Date.now() - lastSeekAtRef.current < 3000) {
-        trendRef.current = [];
-        upConfirmRef.current = { count: 0, at: 0 };
-        return;
-      }
-      // Lifetime budget caps everything (even emergencies — infinite
-      // teardowns are worse than one stall). The 45s cooldown is checked
-      // per path below: gray/up honor it, emergency bypasses it.
-      if (autoSwitchCountRef.current >= 4) return;
-      // NOTE: cooldown/budget checked again at actuation; emergency (<4s)
-      // bypasses the cooldown but never the lifetime budget.
-      const { buffer: forwardBufferS, end: rangeEnd } = readForwardBuffer();
-      const now = Date.now();
-      const available = (Object.keys(source.mediaFamilyManifests) as MediaFamily[]);
-      const proven = capabilityStore.current;
-      const orderedAvailable = FAMILY_PREFERENCE.filter(
-        (f) => available.includes(f) && (!proven || familyDecodable(proven, f)),
-      );
-      const decide = () =>
-        decideFamilySwitch({ current, orderedAvailable, forwardBufferS });
-
-      // Emergency floor: stalling now is worse than any re-attach cost —
-      // but still rate-limited (10s cooldown) and evidence-backed (falling
-      // trend, see below), or startup would burn all 4 lifetime teardowns
-      // in 4 seconds resetting a zero buffer over and over.
-      if (forwardBufferS < DOWN_EMERGENCY_BUFFER_S) {
-        if (autoSwitchCountRef.current >= 4) return;
-        if (Date.now() - lastSwitchAtRef.current < 10_000) return;
-        const target = decide();
-        if (!target || disposed || switchInFlightRef.current) return;
-        trendRef.current = [];
-        upConfirmRef.current = { count: 0, at: 0 };
-        await actuateSwitch(target);
-        return;
-      }
-      // Gray zone: falling across 3 straight 1s samples with no append.
-      if (forwardBufferS < DOWN_BUFFER_S) {
-        upConfirmRef.current = { count: 0, at: 0 };
-        let hist = trendRef.current;
-        const last = hist[hist.length - 1];
-        // Expire stale samples (background-throttled timers arrive minutes
-        // apart — they are not "3 straight seconds"): restart the trend.
-        if (last && now - last.at > 2500) {
-          trendRef.current = [{ at: now, buffer: forwardBufferS, end: rangeEnd }];
-          return;
-        }
-        if (last && rangeEnd > last.end + 0.5) {
-          // A fragment landed — not a stall, restart the trend.
-          trendRef.current = [{ at: now, buffer: forwardBufferS, end: rangeEnd }];
-          return;
-        }
-        hist.push({ at: now, buffer: forwardBufferS, end: rangeEnd });
-        while (hist.length > 3) hist.shift();
-        // Strictly falling with real magnitude (epsilon + minimum total
-        // drop swallows float noise), OR frozen playhead with static buffer
-        // (stall with zero advance is falling by definition).
-        const frozen = (() => {
-          try {
-            return video.paused === false && hist.length === 3 &&
-              Math.abs(hist[2].buffer - hist[0].buffer) < 0.05 &&
-              hist[2].buffer < DOWN_BUFFER_S;
-          } catch {
-            return false;
-          }
-        })();
-        const falling =
-          hist.length === 3 &&
-          (frozen ||
-            (hist[0].buffer > hist[1].buffer &&
-              hist[1].buffer > hist[2].buffer &&
-              hist[0].buffer - hist[2].buffer > 0.3));
-        if (!falling) return;
-        if (Date.now() - lastSwitchAtRef.current < 45_000) return;
-        if (autoSwitchCountRef.current >= 4) return;
-        const target = decide();
-        if (!target || disposed || switchInFlightRef.current) return;
-        trendRef.current = [];
-        await actuateSwitch(target);
-        return;
-      }
-      // Fat buffer: confirm 3 times, ≥5s apart, then climb one rung.
-      trendRef.current = [];
-      if (forwardBufferS > UP_BUFFER_S) {
-        const confirm = upConfirmRef.current;
-        if (now - confirm.at >= 5000) {
-          confirm.count += 1;
-          confirm.at = now;
-        }
-        if (confirm.count < 3) return;
-        if (Date.now() - lastSwitchAtRef.current < 45_000) return;
-        if (autoSwitchCountRef.current >= 4) return;
-        const target = decide();
-        if (!target || disposed || switchInFlightRef.current) return;
-        upConfirmRef.current = { count: 0, at: 0 };
-        await actuateSwitch(target);
-        return;
-      }
-      // Dead zone (10–16s): hold. Reset confirmations so a dip restarts them.
-      upConfirmRef.current = { count: 0, at: 0 };
-    };
-    const actuateSwitch = async (target: MediaFamily): Promise<void> => {
-      // Stamp the cooldown on ATTEMPT (rate-limits retries even when the
-      // attach fails); spend budget only on SUCCESS (failed attempts must
-      // not burn the lifetime allowance).
-      lastSwitchAtRef.current = Date.now();
-      switchInFlightRef.current = true;
-      try {
-        await switchToFamily(target, `bw-switch:${target}`);
-        autoSwitchCountRef.current += 1;
-      } catch {
-        // Stay on the current family; the next tick re-evaluates unless
-        // the auto-switch budget is spent.
-      } finally {
-        switchInFlightRef.current = false;
-      }
-    };
-    const bandwidthTimer = window.setInterval(() => {
-      void bandwidthTick();
-    }, 1000);
+    // Both codecs have their own adaptive ladders. A network dip should
+    // switch a segment, never detach the player and discard its buffer.
     // Stall reconciler (iPad fix): 'waiting' can stick on native HLS even
     // while frames advance. Every 1.5s, if the element is playing with a
     // healthy buffer, release a stale stall so the pill + pinned OSD clear.
@@ -1183,7 +1039,6 @@ export function PlayerShell({
         updateCapabilityReport(video, { family, demoted: [] });
         setMode(family ? `${capability.modeLabel} · ${family}` : capability.modeLabel);
         setFamily(family);
-        lastSwitchAtRef.current = Date.now();
         // A viewer who reaches the player came to watch — start immediately
         // instead of idling on a paused first frame.
         attemptAutoplay();
@@ -1194,7 +1049,6 @@ export function PlayerShell({
 
     return () => {
       disposed = true;
-      window.clearInterval(bandwidthTimer);
       window.clearInterval(stallTimer);
       if (pendingReadyRef.current) {
         video.removeEventListener("loadedmetadata", pendingReadyRef.current);
@@ -1306,8 +1160,7 @@ export function PlayerShell({
   };
 
   const handleSelectAuto = () => {
-    // Auto = ABR within the current attachment. The bandwidth watcher
-    // resumes cross-family decisions on its own once the lock releases.
+    // Resume adaptation within the selected family.
     setLockedQuality(null);
     setPendingLevel(null);
     pendingIntentRef.current = null;
@@ -1319,11 +1172,11 @@ export function PlayerShell({
       return;
     }
     const hls = (video as unknown as { _hls?: {
-      currentLevel: number;
+      nextLevel: number;
       nextAutoLevel: number;
     } })._hls;
     if (!hls) return;
-    hls.currentLevel = -1;
+    hls.nextLevel = -1;
     hls.nextAutoLevel = -1;
   };
 
@@ -1378,6 +1231,12 @@ export function PlayerShell({
   const handleSelectQualityLevel = (targetFamily: MediaFamily, levelIndex: number) => {
     const video = videoRef.current;
     if (!video) return;
+    if (getPlaybackHandle(video)?.supportsManualQuality === false) {
+      setLockedQuality(null);
+      setPendingLevel(null);
+      setMode("Native HLS · Auto");
+      return;
+    }
     // Same-rung no-op: setting nextLevel to the active rung fires no
     // LEVEL_SWITCHED, so UI would spin-till-timeout for zero change.
     // Detect via live handle and clear pending fast instead.
@@ -1445,7 +1304,7 @@ export function PlayerShell({
       }
       return;
     }
-    // Cross-family rung (e.g. 720p, which only exists on H.264): re-attach
+    // For a cross-family request, re-attach
     // the target manifest at the current playhead, then pin the rung.
     // The bandwidth watcher stands down while locked (snap.autoEnabled).
     const capability = capabilityStore.current;
@@ -1457,6 +1316,7 @@ export function PlayerShell({
       .attach(video, source, capability, targetFamily)
       .then((attached) => {
         if (!attached) return;
+        familyRef.current = attached;
         setFamily(attached);
         setMode(`${capability.modeLabel} · ${attached}`);
         const freshHandle = getPlaybackHandle(video);
@@ -1590,6 +1450,7 @@ export function PlayerShell({
         <StatsForNerds
           video={videoEl}
           modeLabel={mode}
+          qualityStatus={source.quality?.qualityStatus}
           isOpen={showStats}
           onClose={() => setShowStats(false)}
         />

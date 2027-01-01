@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import re
-from itertools import pairwise
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from app.package.bandwidth import measure_variant_bitrates
+from app.package.hls import measured_codecs, playlist_attributes
 from app.qc.media import probe_transfer, validate_asset_media
 
 # Declared color range -> bitstream transfer tags that satisfy it.
@@ -17,20 +17,6 @@ _RANGE_TRANSFERS: dict[str | None, set[str]] = {
     "PQ": {"smpte2084"},
     "HLG": {"arib-std-b67"},
 }
-
-_ATTRIBUTE_RE = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
-
-
-def _attributes(line: str) -> dict[str, str]:
-    try:
-        payload = line.split(":", 1)[1]
-    except IndexError:
-        return {}
-    return {
-        key: value[1:-1] if value.startswith('"') and value.endswith('"') else value
-        for key, value in _ATTRIBUTE_RE.findall(payload)
-    }
-
 
 def _uri_is_local(uri: str) -> bool:
     parsed = urlparse(uri)
@@ -88,7 +74,7 @@ def _validate_media_playlist(path: Path) -> tuple[str, ...]:
     max_segment_duration = 0.0
     for line in lines:
         if line.startswith("#EXT-X-MAP:"):
-            uri = _attributes(line).get("URI")
+            uri = playlist_attributes(line).get("URI")
             if not uri:
                 errors.append(f"media playlist {path.name} has EXT-X-MAP without URI")
                 continue
@@ -153,7 +139,7 @@ def _variant_family(codecs: str, video_range: str | None, supplemental: str | No
     return "unknown"
 
 
-def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
+def validate_hls_master(path: Path, *, inspect_asset: bool = True) -> tuple[bool, tuple[str, ...]]:
     if not path.is_file():
         return False, ("HLS master manifest is missing",)
     try:
@@ -170,11 +156,12 @@ def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
         errors.append("manifest is missing HLS version")
 
     audio_uris: list[str] = []
+    rates_by_group: dict[str, list[tuple[int, int]]] = {}
     audio_groups: set[str] = set()
     for line in lines:
         if not line.startswith("#EXT-X-MEDIA:"):
             continue
-        attrs = _attributes(line)
+        attrs = playlist_attributes(line)
         if attrs.get("TYPE") != "AUDIO":
             continue
         group_id = attrs.get("GROUP-ID")
@@ -191,6 +178,13 @@ def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
             continue
         audio_groups.add(group_id)
         audio_uris.append(uri)
+        audio_path = _resolve_reference(path.parent, uri)
+        if audio_path and audio_path.parent.parent == path.parent / "package":
+            rates = measure_variant_bitrates(audio_path.parent.parent, audio_path.parent.name)
+            if not rates:
+                errors.append(f"Unreadable audio bandwidth for {uri}")
+            else:
+                rates_by_group.setdefault(group_id, []).append(rates)
 
     variant_indices = [
         index for index, line in enumerate(lines) if line.startswith("#EXT-X-STREAM-INF:")
@@ -201,9 +195,9 @@ def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
     variant_families: list[str] = []
     variant_uris: list[str] = []
     variant_ranges: dict[str, str | None] = {}
-    ladder_bandwidths: list[tuple[str, int, int]] = []
+    previous_peaks: dict[str, tuple[str, int]] = {}
     for index in variant_indices:
-        attrs = _attributes(lines[index])
+        attrs = playlist_attributes(lines[index])
         uri = (
             lines[index + 1]
             if index + 1 < len(lines) and not lines[index + 1].startswith("#")
@@ -236,8 +230,34 @@ def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
                 errors.append(
                     f"variant {uri} has AVERAGE-BANDWIDTH above peak BANDWIDTH"
                 )
+            elif uri.startswith("package/"):
+                media = _resolve_reference(path.parent, uri)
+                if media and media.parent.parent == path.parent / "package":
+                    try:
+                        actual = measured_codecs(media.parent / "init.mp4")
+                        if (codecs or "").split(",")[0].lower() != actual.lower():
+                            errors.append(f"{uri} CODECS mismatch, expected {actual}")
+                    except ValueError as exc:
+                        errors.append(str(exc))
+                    rates = measure_variant_bitrates(media.parent.parent, media.parent.name)
+                    if rates is None:
+                        errors.append(f"Unreadable video bandwidth for {uri}")
+                    else:
+                        for i, declared in enumerate((peak_value, average_value)):
+                            actual_rate = rates[i] + max(
+                                (r[i] for r in rates_by_group.get(audio_group or "", ())), default=0,
+                            )
+                            if abs(declared - actual_rate) > 1:
+                                errors.append(f"{uri} bandwidth mismatch {declared} vs {actual_rate}")
             elif uri:
-                ladder_bandwidths.append((uri, peak_value, average_value))
+                key = _variant_family(codecs or "", video_range, supplemental)
+                previous = previous_peaks.get(key)
+                if previous and peak_value <= previous[1]:
+                    errors.append(
+                        f"variant {uri} bandwidth {peak_value} must exceed "
+                        f"{previous[0]} bandwidth {previous[1]} within {key}"
+                    )
+                previous_peaks[key] = (uri, peak_value)
         except ValueError:
             errors.append(f"variant {uri} has invalid bandwidth values")
         try:
@@ -271,7 +291,7 @@ def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
             errors.append(f"H.264 SDR variant {uri} has non-SDR video range")
 
     iframe_uris = [
-        _attributes(line).get("URI")
+        playlist_attributes(line).get("URI")
         for line in lines
         if line.startswith("#EXT-X-I-FRAME-STREAM-INF:")
     ]
@@ -285,6 +305,10 @@ def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
             errors.append(f"manifest URI is not a media playlist: {uri}")
             continue
         errors.extend(_validate_media_playlist(resolved))
+
+    # The combined master checks the entire package once.
+    if not inspect_asset:
+        return not errors, tuple(dict.fromkeys(errors))
 
     # Color-truth gate: the packaged file's transfer tag must satisfy the
     # declared VIDEO-RANGE. Catches encoder tag propagation (PQ VUI stamped
@@ -316,16 +340,6 @@ def validate_hls_master(path: Path) -> tuple[bool, tuple[str, ...]]:
     if variant_families and any(family == "unknown" for family in variant_families):
         errors.append("manifest contains an unsupported video capability family")
 
-    # Ladder integrity: ABR ranks rungs by BANDWIDTH, so equal or
-    # decreasing peaks in file order make adaptation blind — fail the
-    # publish instead of shipping a stuck ladder.
-    for (prev_uri, prev_peak, _), (uri, peak, _) in pairwise(ladder_bandwidths):
-        if peak <= prev_peak:
-            errors.append(
-                f"variant {uri} bandwidth {peak} is not above previous rung "
-                f"{prev_uri} bandwidth {prev_peak}: ladder must strictly increase"
-            )
-            break
     # Timeline alignment gate: ZERO TOLERANCE (one-frame epsilon 0.05s).
     # Any measured A/V spread above auto-heals tails or blocks publish.
     # No amber, no warnings-shipped — fixed or failed.

@@ -1,9 +1,23 @@
+import json
+import sys
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from app.encode.ffmpeg import EncodeCommandError, build_audio_copy_command, build_video_command
-from app.encode.planner import _fps_factor, _complexity_factor, build_plan, mean_complexity
+from app.encode.ffmpeg import (
+    EncodeCommandError,
+    build_audio_copy_command,
+    build_video_command,
+    build_video_segment_command,
+)
+from app.encode.planner import (
+    VideoRenditionSpec,
+    _complexity_factor,
+    _fps_factor,
+    build_plan,
+    mean_complexity,
+)
 from app.media.probe import SourceAudioFacts, SourceProbe, SourceVideoFacts
 
 
@@ -48,19 +62,25 @@ def _source(
 
 def test_2160p_source_gets_source_bounded_ladder() -> None:
     plan = build_plan(_source())
-    assert {item.height for item in plan.video_renditions} == {
-        1080,
-        1440,
-        2160,
-    }
-    # Default 4K ladder: 3 HEVC (1080p base, 1440p QHD sweet spot, 2160p top 4K rung).
-    assert len(plan.video_renditions) == 3
-    by_codec: dict[str, list[int]] = {}
-    for item in plan.video_renditions:
-        by_codec.setdefault(item.codec, []).append(item.width)
-    assert "h264" not in by_codec
-    assert sorted(by_codec["hevc"]) == [1920, 2560, 3840]
-    assert "av1" not in by_codec
+    assert [v.width for v in plan.video_renditions if v.codec == "hevc"] == [
+        1280, 1920, 2560, 3840
+    ]
+    assert [v.width for v in plan.video_renditions if v.codec == "h264"] == [
+        1280, 1920
+    ]
+    assert {v.quality_target for v in plan.video_renditions if v.width == 3840} == {94.0}
+    assert all(v.tonemap_sdr and not v.is_10bit for v in plan.video_renditions if v.codec == "h264")
+
+
+@pytest.mark.parametrize("w,h", [(3840, 2160), (2560, 1440), (3840, 1608), (1920, 1080)])
+def test_each_family_has_its_own_quality_target(w, h):
+    plan = build_plan(_source(width=w, height=h))
+    for codec in ("h264", "hevc"):
+        streams = [v for v in plan.video_renditions if v.codec == codec]
+        assert [r.width for r in streams] == ([1280, 1920] if codec == "h264" else
+                                             [r for r in (1280, 1920, 2560, 3840) if r <= w])
+        assert streams[-1].quality_target == 94
+        assert all(r.quality_target == 92 for r in streams[:-1])
 
 
 def test_av1_ladder_opt_in() -> None:
@@ -85,8 +105,8 @@ def test_near_standard_source_earns_its_rung() -> None:
     by_codec: dict[str, list[int]] = {}
     for item in plan.video_renditions:
         by_codec.setdefault(item.codec, []).append(item.width)
-    assert "h264" not in by_codec
-    assert sorted(by_codec["hevc"]) == [1920, 2560, 3840]
+    assert sorted(by_codec["h264"]) == [1280, 1920]
+    assert sorted(by_codec["hevc"]) == [1280, 1920, 2560, 3840]
     top = max(plan.video_renditions, key=lambda item: item.width)
     assert (top.width, top.height) == (3840, 1914)
 
@@ -127,14 +147,18 @@ def test_sdr_plan_does_not_invent_hdr() -> None:
     assert all(item.transfer == "bt709" for item in plan.video_renditions)
 
 
-def test_video_command_selects_software_or_videotoolbox_encoder() -> None:
+def test_video_command_requires_videotoolbox() -> None:
     plan = build_plan(_source(), ("hevc",))
     spec = plan.video_renditions[-1]
-    software = build_video_command(Path("in.mov"), Path("out.mp4"), spec)
+    with pytest.raises(EncodeCommandError, match="VideoToolbox"):
+        build_video_command(Path("in.mov"), Path("out.mp4"), spec, use_videotoolbox=False)
     hardware = build_video_command(Path("in.mov"), Path("out.mp4"), spec, use_videotoolbox=True)
 
-    assert software[software.index("-c:v") + 1] == "libx265"
+    assert hardware[hardware.index("-allow_sw") + 1] == "0"
+    assert hardware[hardware.index("-hwaccel_output_format") + 1] == "videotoolbox_vld"
     assert hardware[hardware.index("-c:v") + 1] == "hevc_videotoolbox"
+    assert "+faststart" not in hardware
+    assert hardware[hardware.index("-pix_fmt") + 1] == "p010le"
 
 
 def test_video_command_propagates_exact_color_metadata() -> None:
@@ -142,6 +166,7 @@ def test_video_command_propagates_exact_color_metadata() -> None:
     spec = plan.video_renditions[-1]
     command = build_video_command(Path("in.mov"), Path("out.mp4"), spec)
 
+    assert command[command.index("-pix_fmt") + 1] == "nv12"
     # H.264 carries SDR only: HDR sources are tone-mapped to BT.709, so an
     # HLG source yields bt709 flags plus the tonemap filter — never HDR.
     assert spec.tonemap_sdr is True
@@ -231,7 +256,6 @@ def test_bitrate_ceiling_scales_with_fps_and_complexity() -> None:
 def test_segment_command_places_duration_before_output_and_drops_probe_tax() -> None:
     # Regression: a stale output_index once planted -t AFTER the output
     # path (ffmpeg ignores it) so every chunk encoded the whole movie.
-    from app.encode.ffmpeg import build_video_segment_command
     plan = build_plan(_source(), ("h264",))
     spec = plan.video_renditions[-1]
     cmd = build_video_segment_command(Path("in.mov"), Path("out.mp4"), spec, 12.0, 26.0, fps=23.976)
@@ -242,3 +266,83 @@ def test_segment_command_places_duration_before_output_and_drops_probe_tax() -> 
     assert cmd[ti + 1].startswith("26.")
     ssi = cmd.index("-ss")
     assert ssi < cmd.index("-i"), "chunk seek must be input seeking (fast)"
+
+
+@pytest.mark.parametrize(("start", "end"), [(52332, 53828), (72509, 78154)])
+def test_ntsc_join_excludes_next_chunks_first_frame(start: int, end: int) -> None:
+    fps = 24000 / 1001
+    spec = VideoRenditionSpec(3840, 2160, "hevc", 94, 28_000_000)
+    cmd = build_video_segment_command(
+        Path("source.mkv"), Path("out.mp4"), spec, start / fps, (end - start) / fps, fps=fps,
+    )
+    limit = cmd.index("-frames:v")
+    assert cmd.index("-i") < limit < cmd.index("out.mp4")
+    assert int(cmd[limit + 1]) == end - start
+
+
+@pytest.mark.parametrize("offset", [0.0, 3.25, 5.9999999])
+def test_late_chunk_keeps_only_the_phase_of_the_keyframe_grid(offset: float) -> None:
+    spec = VideoRenditionSpec(3840, 2160, "hevc", 92.0, 5_692_000)
+
+    def expression(start: float) -> str:
+        cmd = build_video_segment_command(
+            Path("in.mov"), Path("out.mp4"), spec, start, 60.0, use_videotoolbox=True
+        )
+        assert cmd[cmd.index("-ss") + 1] == f"{start:.6f}"
+        return cmd[cmd.index("-force_key_frames") + 1]
+
+    # Input seeking rounds to microseconds, including at a grid boundary.
+    assert expression(7200 + offset) == expression(round(offset, 6) % 6)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires VideoToolbox")
+def test_segment_keyframes_stay_on_grid_without_replaying_past_cuts(tmp_path: Path) -> None:
+    source = tmp_path / "source.mp4"
+    target = tmp_path / "chunk.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=24:d=73",
+            "-c:v", "h264_videotoolbox", "-allow_sw", "0", "-b:v", "150000", str(source),
+        ],
+        check=True,
+    )
+    spec = VideoRenditionSpec(320, 180, "h264", 92.0, 150_000)
+    command = build_video_segment_command(source, target, spec, 60.5, 12.0, fps=24)
+    subprocess.run(command, check=True, capture_output=True)
+    probe = subprocess.check_output(
+        [
+            "ffprobe", "-v", "error", "-show_entries", "packet=pts_time,flags",
+            "-of", "json", str(target),
+        ]
+    )
+    packets = json.loads(probe)["packets"]
+    first_pts = min(float(p["pts_time"]) for p in packets)
+    keys = {
+        round((float(p["pts_time"]) - first_pts) * 24)
+        for p in packets
+        if "K" in p["flags"]
+    }
+    # The chunk opens with a keyframe, then hits movie times 66s and 72s
+    # alongside the normal two-second GOPs. No catch-up burst at the start.
+    assert {0, int(5.5 * 24), int(11.5 * 24)} <= keys
+    assert not keys.intersection(range(1, 24))
+
+
+@pytest.mark.parametrize(
+    "codec,initial,upper", [("hevc", 42_042_440, 59_682_355)]
+)
+def test_uhd_ceiling_has_room_for_outliers(codec, initial, upper) -> None:
+    from dataclasses import replace
+
+    source = _source()
+    source = replace(source, video=replace(source.video, fps=24000 / 1001))
+    plan = build_plan(source, (codec,), complexity_mean=0.3349825528078774)
+    top = plan.video_renditions[-1]
+    assert top.max_bitrate_bps == initial
+    assert top.uhd_limit_bps == upper
+    assert all(v.uhd_limit_bps is None for v in plan.video_renditions[:-1])
+
+def test_avc_only_request_can_never_reintroduce_uhd() -> None:
+    plan = build_plan(_source(), ("h264",))
+    assert [r.width for r in plan.video_renditions] == [1280, 1920]
+    assert all(r.uhd_limit_bps is None for r in plan.video_renditions)

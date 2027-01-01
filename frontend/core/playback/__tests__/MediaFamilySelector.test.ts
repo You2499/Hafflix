@@ -27,6 +27,15 @@ const available: MediaFamily[] = [
 ];
 
 describe("selectMediaFamily", () => {
+  it("only considers a 4K AVC preference for releases which actually contain it", () => {
+    const caps = { ...base, hdr: false, h2644k: true, hevc4k: false };
+    expect(selectMediaFamily(caps, available, [], { "h264-sdr": [1280,1920] })).toBe("hevc-sdr");
+    expect(selectMediaFamily(caps, available, [], { "h264-sdr": [1280,1920,3840] })).toBe("h264-sdr");
+    expect(selectMediaFamily({ ...caps, hevc4k: true }, available)).toBe("hevc-sdr");
+    expect(selectMediaFamily(caps, available, ["h264-sdr"])).toBe("hevc-sdr");
+    expect(selectMediaFamily(caps, ["h264-sdr"], ["h264-sdr"])).toBeNull();
+  });
+
   it("prefers verified Dolby Vision when available", () => {
     expect(
       selectMediaFamily({ ...base, dolbyVisionP5: true }, available),

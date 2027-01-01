@@ -30,28 +30,17 @@ export function familyDecodable(
   // Unqualified probes (timeout/degraded) must prefer SDR-safe: without
   // proof we never serve HDR on strings alone.
   const hdrProven = isHDR && capabilities.qualified !== false;
-  // Firefox has no reliable HEVC/PQ path (decoder licensing gaps, no HDR
-  // rendering): cap it to the universal SDR ladder by policy. Revisit when
-  // Firefox HEVC matures past string matches into working MSE decode.
+  // Keep Firefox on AVC until the media-source probe has succeeded.
   const allowHevc = capabilities.hevc && !capabilities.firefoxCapped;
   // Verified HEVC for MSE stacks: a media-source decode proof, not a MIME
   // string. Native Apple stacks (VideoToolbox) are trusted via hevc flag.
-  const hevcProven =
-    capabilities.nativeHls && capabilities.hevc
-      ? true
-      : capabilities.hevcVerified === true;
+  const hevcProven = capabilities.hevcVerified ?? (capabilities.nativeHls && capabilities.hevc);
   // HDR needs proven decode, not just an HEVC string: pre-109 Chromium
   // lies, and "can play HEVC" never meant "can play PQ". Native Apple
   // stacks (VideoToolbox) are trusted via hevc flag; HLG gets its own
   // gate since it degrades gracefully where PQ must not play at all.
-  const hdrDecodable =
-    capabilities.nativeHls && capabilities.hevc
-      ? true
-      : capabilities.hevcHdr === true;
-  const hlgDecodable =
-    capabilities.nativeHls && capabilities.hevc
-      ? true
-      : capabilities.hevcHlg === true;
+  const hdrDecodable = capabilities.hevcHdr ?? (capabilities.nativeHls && capabilities.hevc);
+  const hlgDecodable = capabilities.hevcHlg ?? (capabilities.nativeHls && capabilities.hevc);
 
   // Verified AV1 for MSE stacks; native Apple stacks trusted via flag.
   // (No Firefox cap here — Firefox is AV1's best citizen.)
@@ -70,7 +59,7 @@ export function familyDecodable(
     return capabilities.dolbyVisionP8 && hdrProven;
   }
   if (family === "hevc-hdr10" || family === "hevc-hlg") {
-    if (!allowHevc || !hdrProven) return false;
+    if (!allowHevc || !hdrProven || !hevcProven) return false;
     return family === "hevc-hlg" ? hlgDecodable : hdrDecodable;
   }
   if (family === "av1-hdr10") {
@@ -89,7 +78,16 @@ export function selectMediaFamily(
   capabilities: BrowserCapability,
   available: readonly MediaFamily[],
   exclude: readonly MediaFamily[] = [],
+  widths: Partial<Record<MediaFamily, number[]>> = {},
 ): MediaFamily | null {
+  // Use the compatible 4K family when HEVC only qualified at HD.
+  if (
+    widths["h264-sdr"]?.some(width => width >= 3800) && capabilities.h2644k && capabilities.hevc4k === false &&
+    !capabilities.dolbyVisionP5 && !capabilities.dolbyVisionP8 &&
+    capabilities.h264 && available.includes("h264-sdr") && !exclude.includes("h264-sdr")
+  ) {
+    return "h264-sdr";
+  }
   const match =
     PREFERENCE.find((family) => {
       if (!available.includes(family)) return false;
@@ -105,6 +103,7 @@ export function selectMediaFamily(
   // h264 baseline decodes virtually everywhere.
   if (
     available.includes("h264-sdr") &&
+    !exclude.includes("h264-sdr") &&
     (capabilities.nativeHls || capabilities.mse)
   ) {
     return "h264-sdr";

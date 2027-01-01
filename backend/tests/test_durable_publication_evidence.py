@@ -112,6 +112,10 @@ def _ready_state(session_factory, tmp_path: Path):
     master = version_dir / "master.m3u8"
     master.write_text("#EXTM3U\n", encoding="utf-8")
 
+    import json
+    from app.qc.identity import package_identity, player_identity
+    (version_dir / "master-h264-sdr.m3u8").write_bytes(master.read_bytes())
+    identity = package_identity(version_dir, version.source_sha256)
     with session_factory() as session:
         session.add_all(
             [
@@ -126,7 +130,17 @@ def _ready_state(session_factory, tmp_path: Path):
                     id="qc-1",
                     asset_version_id=version.id,
                     passed=True,
-                    report_json="{}",
+                    report_json=json.dumps({
+                        "package_identity": identity, "families": ["h264-sdr"],
+                        "video_renditions": [{
+                            "codec": "h264", "width": 1920, "height": 1080,
+                            "target": 94, "score": 96, "windows": [{"score": 96}],
+                            "search_window": {"score": 95, "timestamp": 15}, "chunk_checks": [],
+                            "search_recheck": {"score": 95, "timestamp": 15}, "recheck_status": "met",
+                            "status": "met", "packaged_status": "met",
+                            "search_status": "met", "chunk_status": "unmeasured",
+                        }],
+                    }),
                 ),
                 PlaybackQualification(
                     id="browser-1",
@@ -135,7 +149,13 @@ def _ready_state(session_factory, tmp_path: Path):
                     platform="linux",
                     capability_family="h264-sdr",
                     passed=True,
-                    evidence_json="{}",
+                    evidence_json=json.dumps({
+                        "package_identity": identity, "player_identity": player_identity(),
+                        "capability_family": "h264-sdr", "first_frame": True,
+                        "audio_start": True, "manifest_retrievable": True,
+                        "subtitles_available": True, "hardware": True,
+                        "top_resolution": True, "sustained": True,
+                    }),
                 ),
             ]
         )
@@ -186,3 +206,12 @@ def test_durable_evidence_rejects_missing_real_artifacts_even_when_records_exist
 
     assert not result.evidence.can_publish()
     assert "MANIFESTS_PRESENT" in result.failures
+
+
+def test_modified_package_invalidates_both_proofs(session_factory, tmp_path, monkeypatch):
+    asset, version, job, storage, master = _ready_state(session_factory, tmp_path)
+    _patch_validation(monkeypatch)
+    master.write_text("#EXTM3U\n#changed\n")
+    with session_factory() as session:
+        result = publication_api.build_publication_evidence(session, storage, asset, version, job)
+    assert {"QC_PASS", "BROWSER_PASS"} <= set(result.failures)

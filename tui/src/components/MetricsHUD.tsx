@@ -25,18 +25,30 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = ({ columns, job, metrics })
   const isRunning = job.status === 'RUNNING';
   const isCompleted = job.status === 'COMPLETED';
 
-  const speedStr = isRunning ? (metrics.speed || '1.00x') : '--';
+  const speedStr = isRunning ? (metrics.speed || '--') : '--';
   const fpsStr = isRunning && metrics.fps ? `${metrics.fps.toFixed(0)} fps` : '--';
-  const codecStr = metrics.codec || 'H264';
-  const resStr = metrics.width && metrics.height ? `${metrics.width}x${metrics.height}` : '1080p';
+  const codecStr = metrics.codec || '--';
+  const resStr = metrics.width && metrics.height ? `${metrics.width}x${metrics.height}` : '--';
   const bitrateStr = isRunning ? formatBitrate(metrics.bitrate_kbps) : '--';
   const rungStr = metrics.rendition_index && metrics.rendition_total
     ? `[${metrics.rendition_index}/${metrics.rendition_total}]`
     : metrics.rung_index
-    ? `[${metrics.rung_index}/4]`
-    : '[1/4]';
+    ? `[${metrics.rung_index}/${metrics.rendition_total ?? '?'}]`
+    : '';
   const elapsedStr = formatJobElapsed(job);
-  const etaStr = isRunning ? formatDuration(metrics.eta_seconds ?? job.eta_seconds) : isCompleted ? 'Done' : '--';
+  const range = job.current_stage === 'VIDEO' && job.eta_seconds ? metrics.eta_range : null;
+  const etaStr = range ? `${Math.floor(range[0] / 60)}–${Math.ceil(range[1] / 60)}m`
+    : job.eta_seconds == null ? "Estimating…" : formatDuration(job.eta_seconds);
+
+  if (isRunning && job.current_stage === 'PUBLISH') {
+    return (
+      <Box borderStyle="round" borderColor="#333333" paddingX={1} width={columns}>
+        <Text color="cyanBright" bold>Publishing </Text>
+        <Text wrap="truncate-end">{metrics.step || 'Checking publication prerequisites'}</Text>
+        <Text color="magentaBright"> · ETA {etaStr}</Text>
+      </Box>
+    );
+  }
 
   const colWidth = Math.max(14, Math.floor((columns - 6) / 4));
 

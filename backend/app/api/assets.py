@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from sqlalchemy import delete, select
 
 from app.config import settings
+from app.media.videotoolbox import VT_INPUT, download_filter
 from app.db import (
     Asset,
     AssetVersion,
@@ -304,10 +305,11 @@ def _probe_trickplay_luminance(
         "-hide_banner",
         "-ss",
         str(tail_start),
+        *VT_INPUT,
         "-i",
         str(iframe_m3u8),
         "-vf",
-        "fps=1/2,scale=160:90,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+        f"fps=1/2,scale_vt=160:90,{download_filter(False)},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
         "-f",
         "null",
         "-",

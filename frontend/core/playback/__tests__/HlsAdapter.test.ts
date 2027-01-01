@@ -105,7 +105,7 @@ describe("attachHls", () => {
 
     expect(hlsInstance.startLevel).toBe(-1);
     expect(hlsInstance.nextAutoLevel).toBe(-1);
-    expect(hlsInstance.currentLevel).toBe(-1);
+    expect(hlsInstance.currentLevel).toBe(4); // assigning currentLevel would flush the buffer
   });
 
   it("exposes a quality controller that can lock and unlock rungs", async () => {
@@ -138,7 +138,8 @@ describe("attachHls", () => {
     ];
     saveRecentBandwidth(100_000_000); // 100 Mbps recorded from previous stream/probe
     const pick = probeStartIndex(variants, null, capability);
-    expect(pick).toBe(1); // 2160p chosen directly!
+    expect(pick).toBe(1);
+    expect(probeStartIndex(variants, null, { ...capability, hevc4k: false })).toBe(0);
   });
 
   it("safely defaults to 1080p on cold start when network bandwidth is unprobed, avoiding stalls on slow links", () => {
@@ -215,14 +216,14 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
   });
 
   describe("calculateDynamicUpgradeHeadroom", () => {
-    it("returns 1.00x headroom on saturated buffer (>= 3 segments, e.g. 18s) ignoring jitter", () => {
+    it("preserves a reserve for volatile links with a full buffer", () => {
       const headroom = calculateDynamicUpgradeHeadroom(0.50, 24, 6.0);
-      expect(headroom).toBe(1.00);
+      expect(headroom).toBeCloseTo(1.175);
     });
 
-    it("returns 1.05x headroom on healthy buffer (2 - 3 segments) ignoring jitter", () => {
+    it("caps jitter reserve at 20 percent", () => {
       const headroom = calculateDynamicUpgradeHeadroom(0.85, 14, 6.0);
-      expect(headroom).toBe(1.05);
+      expect(headroom).toBe(1.20);
     });
 
     it("returns 1.20x headroom conservatively on thin buffer (< 2 segments)", () => {
@@ -232,7 +233,7 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
 
     it("adapts proportionally to non-standard pipeline segment durations", () => {
       const headroom4s = calculateDynamicUpgradeHeadroom(0.99, 12, 4.0);
-      expect(headroom4s).toBe(1.00);
+      expect(headroom4s).toBe(1.20);
 
       const headroom8s = calculateDynamicUpgradeHeadroom(0.01, 12, 8.0);
       expect(headroom8s).toBe(1.20);
@@ -302,6 +303,65 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
   });
 
   describe("Native HLS BBA & Telemetry", () => {
+    it("releases the native battery limit in steps and respects gaps, seeking and manual mode", async () => {
+      HlsMock.isSupported.mockReturnValue(false);
+      vi.useFakeTimers();
+      const master = [
+        "#EXTM3U",
+        ...[720, 1080, 2160].flatMap((height, index) => [
+          `#EXT-X-STREAM-INF:BANDWIDTH=${[2, 5, 15][index]}000000,RESOLUTION=${height * 16 / 9}x${height},CODECS="hvc1.2.4.L150.B0"`,
+          `${height}.m3u8`,
+        ]),
+      ].join("\n");
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(master)));
+      let ahead = 10;
+      const callbacks = new Map<string, () => void>();
+      const nativeVideo = {
+        ...video,
+        addEventListener: (event: string, callback: () => void) => callbacks.set(event, callback),
+        removeEventListener: (event: string) => callbacks.delete(event),
+        src: "", paused: true, seeking: false, currentTime: 10,
+        buffered: { length: 2, start: (i: number) => i ? 70 : 0, end: (i: number) => i ? 100 : 10 + ahead },
+        videoWidth: 3840, videoHeight: 2160, webkitPreferredPeakBitRate: 0,
+      };
+      const el = nativeVideo as unknown as HTMLVideoElement;
+      let cleanup: (() => void) | undefined;
+      try {
+        cleanup = await attachHls(el, "/media/test/master.m3u8", capability, "hevc-sdr");
+        const handle = getPlaybackHandle(el)!;
+        const tick = () => {
+          vi.advanceTimersByTime(2600);
+          callbacks.get("timeupdate")!();
+        };
+        nativeVideo.paused = false;
+        ahead = 2;
+        tick();
+        expect(handle.getSnapshot().nextAutoLevel).toBe(0);
+        expect(nativeVideo.webkitPreferredPeakBitRate).toBe(2_100_000);
+        ahead = 12;
+        tick();
+        expect(handle.getSnapshot().nextAutoLevel).toBe(0);
+        ahead = 26;
+        tick();
+        expect(handle.getSnapshot().nextAutoLevel).toBe(1);
+        tick();
+        expect(nativeVideo.webkitPreferredPeakBitRate).toBe(0);
+        ahead = 4;
+        tick();
+        expect(handle.getSnapshot().nextAutoLevel).toBe(1);
+        callbacks.get("seeked")!();
+        expect(nativeVideo.webkitPreferredPeakBitRate).toBe(0);
+        handle.setQualityLevel(2);
+        tick();
+        expect(nativeVideo.webkitPreferredPeakBitRate).toBe(0);
+      } finally {
+        cleanup?.();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
+      expect(callbacks.size).toBe(0);
+    });
+
     it("populates telemetry fields in getSnapshot() for Native HLS matching Hls.js", async () => {
       HlsMock.isSupported.mockReturnValue(false);
       const nativeVideo = {
@@ -360,6 +420,7 @@ describe("Dynamic Adaptation (BBA, Jitter & Segment Proportionality)", () => {
       // Return to auto
       handle?.setQualityLevel(-1);
       expect(handle?.getQualityLevel()).toBe(-1);
+      expect((nativeVideo as HTMLVideoElement & { webkitPreferredPeakBitRate: number }).webkitPreferredPeakBitRate).toBe(0);
       const snap = handle?.getSnapshot();
       expect(snap?.autoEnabled).toBe(true);
     });

@@ -37,7 +37,7 @@ def test_unknown_profile_8_compatibility_requires_fallback() -> None:
     assert build_dolby_vision_delivery(7, 6, 1) is None
 
 
-def test_dolby_vision_encode_command_forces_software_hevc() -> None:
+def test_dolby_vision_encode_command_rejects_software_hevc() -> None:
     spec = VideoRenditionSpec(
         width=1920,
         height=1080,
@@ -51,13 +51,8 @@ def test_dolby_vision_encode_command_forces_software_hevc() -> None:
         dolby_vision_level=6,
         dolby_vision_compatibility_id=1,
     )
-    command = build_video_command(
-        Path("in.mp4"), Path("out.mp4"), spec, use_videotoolbox=True
-    )
-    assert command[command.index("-c:v") + 1] == "libx265"
-    assert command[command.index("-dolbyvision") + 1] == "1"
-    assert command[command.index("-tag:v") + 1] == "dvh1"
-    assert command[command.index("-pix_fmt") + 1] == "yuv420p10le"
+    with pytest.raises(EncodeCommandError, match="Dolby Vision"):
+        build_video_command(Path("in.mp4"), Path("out.mp4"), spec, use_videotoolbox=True)
 
 
 def test_dolby_vision_cannot_be_planned_for_h264() -> None:
@@ -153,6 +148,7 @@ def _source(profile: int | None, level: int | None, compatibility: int | None):
             dolby_vision=profile is not None,
             profile="Main 10",
             pixel_format="yuv420p10le",
+            is_10bit=True,
             dolby_vision_profile=profile,
             dolby_vision_level=level,
             dolby_vision_compatibility_id=compatibility,

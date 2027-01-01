@@ -6,6 +6,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -19,9 +20,12 @@ from app.encode.ffmpeg import (
     build_video_command,
     build_video_concat_command,
     build_video_segment_command,
+    video_filter,
 )
 from app.encode.planner import VideoRenditionSpec
-from app.encode.scene_rate import SceneRateAllocation
+from app.encode.scene_rate import SceneRateAllocation, quiet_chunks
+from app.media.videotoolbox import VT_INPUT, download_filter
+from app.encode.vmaf import run_vmaf
 
 
 @dataclass(frozen=True)
@@ -31,6 +35,7 @@ class EncodedRendition:
     height: int
     codec: str
     bitrate_bps: int
+    chunk_checks: tuple[dict, ...] = ()
 
 
 class Encoder:
@@ -39,22 +44,18 @@ class Encoder:
 
     @staticmethod
     def _resolve_use_videotoolbox(spec: VideoRenditionSpec, use_videotoolbox: bool) -> bool:
-        # AV1 has no Apple Silicon hardware encoder — always software.
-        # Everything else (including tone-mapped SDR) may use VideoToolbox:
-        # tonemap+setparams stamps correct frame tags first (probed: VT
-        # output measures bt709 VUI), so the old software-only rule was
-        # pure caution cost. DV specs ignore this flag entirely —
-        # ffmpeg.py forces libx265 whenever dolby_vision_profile is set.
-        if spec.codec == "av1":
-            return False
-        return use_videotoolbox
+        if not use_videotoolbox or spec.codec not in ("h264", "hevc"):
+            raise ValueError("VideoToolbox is required for video encoding")
+        if spec.dolby_vision_profile is not None:
+            raise ValueError("VideoToolbox cannot preserve Dolby Vision metadata")
+        return True
 
     def encode_video(
         self,
         source: Path,
         spec: VideoRenditionSpec,
         output_dir: Path,
-        use_videotoolbox: bool = False,
+        use_videotoolbox: bool = True,
         cancel: Callable[[], bool] | None = None,
         heartbeat: Callable[[], None] | None = None,
         on_line: Callable[[str], None] | None = None,
@@ -92,13 +93,14 @@ class Encoder:
         spec: VideoRenditionSpec,
         output_dir: Path,
         allocations: Sequence[SceneRateAllocation],
-        use_videotoolbox: bool = False,
+        use_videotoolbox: bool = True,
         cancel: Callable[[], bool] | None = None,
         heartbeat: Callable[[], None] | None = None,
         on_line: Callable[[str], None] | None = None,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
         fps: float | None = None,
         is_vfr: bool = False,
+        verify_centers: Sequence[float] = (),
     ) -> EncodedRendition:
         use_videotoolbox = self._resolve_use_videotoolbox(spec, use_videotoolbox)
         if not allocations:
@@ -118,32 +120,9 @@ class Encoder:
         output_dir.mkdir(parents=True, exist_ok=True)
         target = output_dir / f"{spec.codec}-{spec.width}x{spec.height}.mp4"
         partial = target.with_name(f".{target.name}.partial")
-        forced_cuts = [
-            alloc.start_seconds
-            for alloc in allocations
-            if alloc.start_seconds > 0.05
-        ]
-        # 1616-cut features are ~18 KB of timestamps, far below ARG_MAX —
-        # keep every cut so GOPs align to real scenes instead of silently
-        # dropping most of them.
-
-        # Per-scene budgets: calm scenes encode under a lower ceiling while
-        # complex scenes may peak higher, at the same duration-weighted mean
-        # as the file target. Dolby Vision skips segmentation (per-segment
-        # RPU handling is fragile) and single-chunk inputs keep the
-        # single-pass path below.
+        # Use separate rate budgets for long features with many shots.
         chunks = self._chunk_allocations(allocations)
         chunks = self._cap_chunks(chunks)
-        # Adaptive gate: calm titles (<150 scenes, <=8 chunks, <20min) take
-        # the single-pass path (forced cuts + capped VBR keep ~95% of the
-        # shaping at 4 spawns instead of hundreds). Busy titles take the
-        # chunked path on ANY encoder — including VideoToolbox HW — strictly
-        # sequential (slots=1, one chunk at a time, no parallel): each chunk
-        # is a short HW session (~60-120s) with its own ceiling, stream-copy
-        # concat after. Short HW sessions are more reliable than one 2.5hr
-        # session on fanless Air (VT catatonic bug hits long runs), and the
-        # 60s floor + 80 cap bound spawn tax (~16 min on 8700s x 4 rungs).
-        # No software, no parallel, same hevc_videotoolbox encoder per chunk.
         if (
             spec.dolby_vision_profile is None
             and len(chunks) > 1
@@ -160,6 +139,8 @@ class Encoder:
                 target,
                 partial,
                 chunks,
+                allocations=allocations,
+                verify_centers=verify_centers,
                 use_videotoolbox=use_videotoolbox,
                 cancel=cancel,
                 heartbeat=heartbeat,
@@ -169,6 +150,15 @@ class Encoder:
                 is_vfr=is_vfr,
             )
 
+        # An explicit scene timestamp list replaces the periodic FFmpeg
+        # expression. Keep the six-second HLS grid even during long takes.
+        end = max(alloc.end_seconds for alloc in allocations)
+        cuts = {float(t) for t in range(6, int(end) + 1, 6) if t < end}
+        for alloc in allocations:
+            timestamp = alloc.start_seconds
+            if timestamp > 0.05 and abs(timestamp - round(timestamp / 6) * 6) > 0.05:
+                cuts.add(timestamp)
+        forced_cuts = sorted(cuts)
         command = build_video_command(
             source,
             partial,
@@ -213,11 +203,10 @@ class Encoder:
     def _chunk_allocations(
         allocations: Sequence[SceneRateAllocation],
     ) -> list[tuple[float, float, int]]:
-        """Group scene allocations into (start, duration, bitrate) chunks.
+        """Cut at sustained changes in complexity on a common grid for every codec.
 
-        Chunk bitrate is the duration-weighted mean of its scenes, so the
-        file-wide weighted mean still equals the converged target — bits
-        move from calm scenes to complex ones instead of appearing.
+        Group similar shots to amortize process startup. Bound short groups
+        and keep a sustained hard scene out of the preceding quiet budget.
         """
         items = list(allocations)
         total = sum(max(0.0, a.end_seconds - a.start_seconds) for a in items)
@@ -233,19 +222,25 @@ class Encoder:
             stepped = round(bits / dur / 1000.0) * 1000
             return max(100_000, stepped)
 
+        acc_complexity = 0.0
         for alloc in items:
             dur = max(0.0, alloc.end_seconds - alloc.start_seconds)
+            change = abs(alloc.complexity - acc_complexity / acc_dur) if acc_dur else 0.
+            # Only source complexity controls cuts. Codec-specific clamps
+            # on a scene budget must never move an HLS switching boundary.
+            separate = (
+                acc_dur >= 180 or
+                (acc_dur >= Encoder._MIN_CHUNK_SECONDS and (change >= .10 or dur >= 60)) or
+                (acc_dur >= 24 and dur >= 12 and change >= .30)
+            )
+            if separate and total - consumed >= 30:
+                chunks.append((start, acc_dur, _rate(acc_bits, acc_dur)))
+                start = alloc.start_seconds
+                acc_dur = acc_bits = acc_complexity = 0.
             acc_dur += dur
             acc_bits += dur * alloc.bitrate_bps
+            acc_complexity += dur * alloc.complexity
             consumed += dur
-            remaining = total - consumed
-            if acc_dur >= Encoder._MIN_CHUNK_SECONDS and (
-                remaining <= 0.0 or remaining >= 30.0
-            ):
-                chunks.append((start, acc_dur, _rate(acc_bits, acc_dur)))
-                start = alloc.end_seconds
-                acc_dur = 0.0
-                acc_bits = 0.0
         if acc_dur > 0:
             if chunks and acc_dur < 30.0:
                 prev_start, prev_dur, prev_rate = chunks.pop()
@@ -317,6 +312,38 @@ class Encoder:
 
         return _report
 
+    @staticmethod
+    def _chunk_spec(
+        spec: VideoRenditionSpec,
+        allocations: Sequence[SceneRateAllocation],
+        start: float,
+        duration: float,
+        rate: int,
+    ) -> VideoRenditionSpec:
+        """Apply UHD guardrails after merging and frame-aligning chunks."""
+        if spec.uhd_limit_bps is None:
+            return replace(spec, max_bitrate_bps=rate)
+        title = spec.max_bitrate_bps
+        limit = spec.uhd_limit_bps
+        # Use the actual time span after quantization. A cut can shift
+        # by part of a frame into an adjacent chunk.
+        highest = max(
+            (a.bitrate_bps for a in allocations
+             if a.start_seconds < start + duration and a.end_seconds > start),
+            default=title,
+        )
+        # A weighted average may dilute the very shot that set the VMAF
+        # target. Reduce only all-quiet chunks and never a saturated title.
+        floor = title if highest >= title or title >= limit else spec.min_bitrate_bps
+        # Preserve the local budget of difficult sustained shots, even if
+        # their neighbours are quiet. Sub-two-second flashes use peak room.
+        sustained = max((a.bitrate_bps for a in allocations
+                         if min(a.end_seconds, start + duration) - max(a.start_seconds, start) >= 2),
+                        default=0)
+        average = min(limit, max(floor, rate, int(sustained * 0.90)))
+        peak = 2 * min(limit, max(title, highest, average))
+        return replace(spec, max_bitrate_bps=average, peak_bitrate_bps=peak)
+
     def _encode_segmented(
         self,
         source: Path,
@@ -325,13 +352,15 @@ class Encoder:
         target: Path,
         partial: Path,
         chunks: Sequence[tuple[float, float, int]],
-        use_videotoolbox: bool = False,
+        allocations: Sequence[SceneRateAllocation],
+        use_videotoolbox: bool = True,
         cancel: Callable[[], bool] | None = None,
         heartbeat: Callable[[], None] | None = None,
         on_line: Callable[[str], None] | None = None,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
         fps: float | None = None,
         is_vfr: bool = False,
+        verify_centers: Sequence[float] = (),
     ) -> EncodedRendition:
         # One ffmpeg per chunk (identical codec/color/GOP params, only the
         # ceiling differs) + stream-copy concat. Every chunk starts with an
@@ -348,9 +377,11 @@ class Encoder:
             total_span = sum(dur for _, dur, _ in chunks)
             quantized: list[tuple[float, float, int]] = []
             acc = chunks[0][0]
+            ideal_end = acc
             for index, (_, duration, rate) in enumerate(chunks):
+                ideal_end += duration
                 if index < len(chunks) - 1:
-                    q_dur = max(frame_dur, round(duration / frame_dur) * frame_dur)
+                    q_dur = max(frame_dur, round((ideal_end - acc) / frame_dur) * frame_dur)
                     quantized.append((acc, q_dur, rate))
                     acc += q_dur
                 else:
@@ -365,43 +396,99 @@ class Encoder:
                         quantized.append((acc, max(frame_dur, remainder), rate))
             chunks = quantized
         seg_dir = output_dir / f".segments-{spec.codec}-{spec.width}x{spec.height}"
-        shutil.rmtree(seg_dir, ignore_errors=True)
+        from app.qc.identity import digest, encode_identity, matches_receipt, read_receipt, record_receipt, stamp
+
         seg_dir.mkdir(parents=True, exist_ok=True)
+        # Only unfinished trials are disposable on restart. Completed
+        # chunks and their receipts remain eligible for checkpoint reuse.
+        for stale in seg_dir.glob(".rate-test-*"):
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale)
         seg_paths: list[Path] = []
+        checks: list[dict] = []
+        # Revisit the highest-risk search windows in the actual long GOP
+        # encode. Leave independent holdouts for the final package check.
+        centers = verify_centers[:2] if spec.uhd_limit_bps and fps and not is_vfr else ()
+        trials = {}
+        if fps and not is_vfr and os.getenv("CINEMA_EXACT_RATE_TRIALS") == "1":
+            trials = quiet_chunks(chunks, allocations, verify_centers)
+        recipe = digest(str(source), stamp(source), encode_identity(), spec, fps, is_vfr, centers, trials)
+        complete = False
         try:
             for index, (start, duration, rate) in enumerate(chunks):
                 if cancel is not None and cancel():
                     raise RuntimeError("video encode cancelled")
-                chunk_spec = replace(spec, max_bitrate_bps=rate)
+                chunk_spec = self._chunk_spec(spec, allocations, start, duration, rate)
                 seg_target = seg_dir / f"chunk-{index:05d}.mp4"
                 seg_partial = seg_dir / f".chunk-{index:05d}.partial.mp4"
-                command = build_video_segment_command(
-                    source,
-                    seg_partial,
-                    chunk_spec,
-                    start,
-                    duration,
-                    use_videotoolbox=use_videotoolbox,
-                    fps=fps,
-                    is_vfr=is_vfr,
-                    segment_index=index,
-                )
-                command[0] = self.ffmpeg_binary
-                self._run(
-                    command,
-                    seg_partial,
-                    cancel,
-                    heartbeat=heartbeat,
-                    on_line=on_line,
-                    on_progress=self._offset_progress(
-                        on_progress, start, f"{index + 1}/{len(chunks)}"
-                    ),
-                )
+
+                plan = digest(recipe, start, duration, index, chunk_spec)
+                if matches_receipt(seg_target, plan) and seg_target.stat().st_size:
+                    checks.extend(read_receipt(seg_target)["checks"])
+                    seg_paths.append(seg_target)
+                    if heartbeat:
+                        heartbeat()
+                    report = self._offset_progress(on_progress, start + duration, f"{index + 1}/{len(chunks)}")
+                    if report:
+                        report({"time": "00:00:00.00", "resumed": True})
+                    continue
+
+                def encode_chunk(
+                    destination: Path, budget: VideoRenditionSpec, *,
+                    start: float = start, duration: float = duration, index: int = index,
+                    trial: bool = False, limit: int | None = None,
+                ) -> None:
+                    command = build_video_segment_command(
+                        source,
+                        destination,
+                        budget,
+                        start,
+                        duration,
+                        use_videotoolbox=use_videotoolbox,
+                        fps=fps,
+                        is_vfr=is_vfr,
+                        segment_index=index,
+                    )
+                    command[0] = self.ffmpeg_binary
+                    if limit is not None:
+                        command[command.index("-frames:v") + 1] = str(limit)
+                    if fps and start > 0 and not is_vfr:
+                        # Quantized frame timestamps in a millisecond container
+                        # may round down. Seek just inside the previous interval.
+                        command[command.index("-ss") + 1] = f"{max(0., start - 0.25 / fps):.6f}"
+                    self._run(
+                        command,
+                        destination,
+                        cancel,
+                        heartbeat=heartbeat,
+                        on_line=on_line,
+                        on_progress=None if trial else self._offset_progress(
+                            on_progress, start, f"{index + 1}/{len(chunks)}"
+                        ),
+                    )
+
+                before = len(checks)
+                encode_chunk(seg_partial, chunk_spec)
+                center = next((t for t in centers if start <= t < start + duration), None)
+                if on_progress and fps and ((center is not None and duration >= 2) or index in trials):
+                    on_progress({"phase": "verify"})
+                if center is not None and fps and duration >= 2:
+                    checks.append(self._check_chunk(
+                        source, seg_partial, chunk_spec, start, duration, center, fps, encode_chunk, cancel,
+                    ))
+                elif index in trials and fps:
+                    self._try_smaller_chunk(
+                        seg_partial, chunk_spec, trials[index], duration, fps, encode_chunk,
+                        cancel, heartbeat, on_progress, index,
+                    )
                 os.replace(seg_partial, seg_target)
+                record_receipt(seg_target, plan, tuple(checks[before:]))
                 seg_paths.append(seg_target)
+            if on_progress:
+                on_progress({"phase": "concat"})
             concat_list = seg_dir / "concat.txt"
             concat_list.write_text(
-                "".join(f"file '{path}'\n" for path in seg_paths),
+                "".join(f"file '{path.name}'\n" for path in seg_paths),
                 encoding="utf-8",
             )
             concat_command = build_video_concat_command(concat_list, partial)
@@ -412,20 +499,130 @@ class Encoder:
                 cancel,
                 heartbeat=heartbeat,
                 on_line=on_line,
-                on_progress=on_progress,
+                on_progress=None,  # Stream copy does not encode another frame.
             )
             os.replace(partial, target)
             os.chmod(target, 0o444)
+            complete = True
             return EncodedRendition(
                 target,
                 spec.width,
                 spec.height,
                 spec.codec,
                 spec.max_bitrate_bps,
+                tuple(checks),
             )
         finally:
-            shutil.rmtree(seg_dir, ignore_errors=True)
+            if complete:
+                shutil.rmtree(seg_dir, ignore_errors=True)
+            else:
+                for unfinished in seg_dir.glob(".*.partial.mp4"):
+                    unfinished.unlink(missing_ok=True)
             partial.unlink(missing_ok=True)
+
+    def _try_smaller_chunk(
+        self, original: Path, spec: VideoRenditionSpec, fraction: float, duration: float, fps: float,
+        encode: Callable, cancel, heartbeat, on_progress, index: int,
+    ) -> None:
+        """Keep a lower-rate trial only on exact decoded equality, including timing."""
+        if duration < 2 or fps <= 0 or not 0 < fraction < 1:
+            return
+        before = original.stat().st_size
+        actual_rate = before * 8 / duration
+        rate = max(spec.min_bitrate_bps, round(min(actual_rate, spec.max_bitrate_bps)
+                                               * (1 - fraction) / 1000) * 1000)
+        if (rate >= min(actual_rate, spec.max_bitrate_bps)
+                or shutil.disk_usage(original).free < 2 * before + 64 * 1024**2):
+            return
+        candidate_spec = replace(spec, max_bitrate_bps=rate,
+                                 peak_bitrate_bps=spec.peak_bitrate_bps or spec.max_bitrate_bps * 2)
+        with tempfile.TemporaryDirectory(dir=original.parent, prefix=".rate-test-") as td:
+            trial = Path(td) / "trial.mp4"
+
+            def identical(limit: int | None) -> bool:
+                results = []
+                ten_bit = spec.is_10bit or spec.transfer in ("smpte2084", "arib-std-b67")
+                for name, path in (("base", original), ("new", trial)):
+                    output = Path(td) / (name + ".txt")
+                    cmd = [self.ffmpeg_binary, "-nostdin", "-hide_banner", "-y", "-copyts", *VT_INPUT,
+                           "-i", str(path), "-map", "0:V:0", "-an", "-vf", download_filter(ten_bit),
+                           "-fps_mode", "passthrough", "-enc_time_base:v", "demux"]
+                    if limit:
+                        cmd += ["-frames:v", str(limit)]
+                    cmd += ["-f", "framehash", "-hash", "sha256", str(output)]
+                    self._run(cmd, output, cancel, heartbeat=heartbeat)
+                    results.append(output.read_bytes())
+                return (results[0] == results[1] and
+                        sum(line.startswith(b"0,") for line in results[0].splitlines())
+                        == (limit or round(duration * fps)))
+
+            # Quickly reject incompatible decisions before paying for a
+            # second full encode. Only the complete comparison can approve.
+            encode(trial, candidate_spec, trial=True, limit=12)
+            saved = 0
+            if identical(12):
+                encode(trial, candidate_spec, trial=True)
+                size = trial.stat().st_size
+                if 0 < size < before and identical(None):
+                    os.replace(trial, original)
+                    saved = before - size
+            if on_progress:
+                on_progress({"scene_trial": index + 1, "saved_bytes": saved,
+                             "candidate_bps": rate, "original_bytes": before})
+
+    def _check_chunk(
+        self, source: Path, chunk: Path, spec: VideoRenditionSpec, start: float,
+        duration: float, center: float, fps: float,
+        encode: Callable[[Path, VideoRenditionSpec], None],
+        cancel: Callable[[], bool] | None,
+    ) -> dict:
+        """Retry just this chunk at the UHD limit, once, only on a measured miss."""
+        first = round(min(max(0., center - start - 1.), duration - 2) * fps)
+        timestamp = start + first / fps
+
+        def score(path: Path) -> float:
+            if cancel and cancel():
+                raise RuntimeError("video encode cancelled")
+            result = run_vmaf(
+                source, path, ffmpeg_binary=self.ffmpeg_binary, duration_seconds=2,
+                reference_start=max(0., timestamp - .25 / fps),
+                distorted_start=max(0., (first - .25) / fps),
+                reference_filter=video_filter(spec, None), fps=fps, ten_bit=spec.is_10bit,
+                width=spec.width, height=spec.height,
+            )
+            if result.frames < int(2 * fps) - 2:
+                raise ValueError(f"Truncated chunk sample at {timestamp:.3f}s")
+            return result.guarded_score
+
+        original = score(chunk)
+        rate = spec.max_bitrate_bps
+        evidence = dict(timestamp=round(timestamp, 3), score=original, rate=rate)
+        limit = spec.uhd_limit_bps
+        if original < spec.quality_target and limit and rate < limit:
+            if cancel and cancel():
+                raise RuntimeError("video encode cancelled")
+            retry = chunk.with_suffix(".retry.mp4")
+            # When a quiet scene budget missed narrowly, try the log-rate
+            # midpoint before committing the whole chunk to the ceiling.
+            rates = [limit]
+            if limit >= rate * 8 and spec.quality_target - original <= 5:
+                rates.insert(0, round((rate * limit) ** 0.5 / 1000) * 1000)
+            evidence["initial_score"] = original
+            for retry_rate in rates:
+                if cancel and cancel():
+                    raise RuntimeError("video encode cancelled")
+                try:
+                    encode(retry, replace(spec, max_bitrate_bps=retry_rate, peak_bitrate_bps=2 * retry_rate))
+                    improved = score(retry)
+                    evidence.update(retry_score=improved, retry_rate=retry_rate)
+                    if improved > evidence["score"]:
+                        os.replace(retry, chunk)
+                        evidence.update(score=improved, rate=retry_rate)
+                    if improved >= spec.quality_target:
+                        break
+                finally:
+                    retry.unlink(missing_ok=True)
+        return evidence
 
     def encode_video_sample(
         self,
@@ -434,10 +631,12 @@ class Encoder:
         output_path: Path,
         duration_seconds: float,
         start_seconds: float = 0.0,
-        use_videotoolbox: bool = False,
+        use_videotoolbox: bool = True,
         cancel: Callable[[], bool] | None = None,
         heartbeat: Callable[[], None] | None = None,
         on_line: Callable[[str], None] | None = None,
+        fps: float | None = None,
+        is_vfr: bool = False,
     ) -> Path:
         if duration_seconds <= 0:
             raise ValueError("sample duration must be positive")
@@ -449,11 +648,16 @@ class Encoder:
             partial,
             spec,
             use_videotoolbox=use_videotoolbox,
-            preset=None
-            if use_videotoolbox
-            else ("10" if spec.codec == "av1" else "veryfast"),
+            fps=fps,
+            is_vfr=is_vfr,
         )
         command[0] = self.ffmpeg_binary
+        # Samples reuse the already identified source. Avoid the long full
+        # feature probing budget for each short candidate.
+        for flag in ("-probesize", "-analyzeduration"):
+            if flag in command:
+                i = command.index(flag)
+                del command[i:i + 2]
         if start_seconds > 0:
             input_index = command.index("-i")
             command[input_index:input_index] = ["-ss", f"{start_seconds:.3f}"]
@@ -487,7 +691,7 @@ class Encoder:
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
-                start_new_session=(os.name == "posix"),
+                start_new_session=(os.name == "posix" and not os.getenv("HAFFLIX_MANAGED")),
             )
 
             def _read_stderr(pipe: Any) -> None:
@@ -508,9 +712,13 @@ class Encoder:
 
             last_heartbeat = time.monotonic()
             last_cancel_check = 0.0
+            last_output = last_heartbeat
 
             while process.poll() is None or not line_queue.empty():
                 now = time.monotonic()
+
+                if "-hwaccel" in command and now - last_output > 120:
+                    raise RuntimeError("VideoToolbox stopped reporting progress for 120 seconds")
 
                 # Cancel check
                 if cancel is not None and (now - last_cancel_check >= 0.1):
@@ -530,6 +738,7 @@ class Encoder:
                     try:
                         line = line_queue.get_nowait()
                         drained = True
+                        last_output = time.monotonic()
                         if line:
                             clean = line.rstrip("\r\n")
                             recent_lines.append(clean)
@@ -619,7 +828,7 @@ class Encoder:
     def _terminate(process: subprocess.Popen[str]) -> None:
         if process.poll() is not None:
             return
-        if os.name == "posix" and process.pid is not None:
+        if os.name == "posix" and not os.getenv("HAFFLIX_MANAGED") and process.pid is not None:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except OSError:

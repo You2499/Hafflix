@@ -117,6 +117,17 @@ describe("PlaybackManager lifecycle", () => {
     expect(secondCleanup).not.toHaveBeenCalled();
   });
 
+  it("switches to the advertised AVC ladder only after actual HEVC stream rejection", async () => {
+    const current = video() as unknown as HTMLVideoElement;
+    const manager = PlaybackManager.instance();
+    attachHls.mockRejectedValueOnce(Object.assign(new Error("Unsupported"), { name: "UnsupportedRendition" }));
+    const media = source("/master.m3u8", [], { "h264-sdr": "/hd.m3u8", "hevc-sdr": "/uhd.m3u8" });
+    const result = await manager.attach(current, media, capability);
+    expect(result).toBe("h264-sdr");
+    expect(attachHls.mock.calls.slice(-2).map(c => c[1])).toEqual(["/uhd.m3u8", "/hd.m3u8"]);
+    manager.detach(current);
+  });
+
   it("selects the highest compatible media family and attaches its manifest", async () => {
     const current = video();
     const manager = PlaybackManager.instance();
@@ -135,6 +146,7 @@ describe("PlaybackManager lifecycle", () => {
       "/hevc.m3u8",
       capability,
       "hevc-sdr",
+      undefined, expect.any(AbortSignal),
     );
   });
 
@@ -153,6 +165,7 @@ describe("PlaybackManager lifecycle", () => {
       "/master.m3u8",
       capability,
       null,
+      undefined, expect.any(AbortSignal),
     );
   });
 
@@ -230,5 +243,32 @@ describe("PlaybackManager lifecycle", () => {
     expect(firstCleanup).toHaveBeenCalledTimes(1);
     expect(secondCleanup).not.toHaveBeenCalled();
     expect(first.appendChild).not.toHaveBeenCalled();
+  });
+
+  it("aborts a pending attach when the element is detached", async () => {
+    const manager = new PlaybackManager();
+    const el = video() as unknown as HTMLVideoElement;
+    let finish!: (fn: () => void) => void;
+    attachHls.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const pending = manager.attach(el, source("/first"), capability);
+    manager.detach(el);
+    expect(attachHls.mock.calls[0][5].aborted).toBe(true);
+    const cleanup = vi.fn();
+    finish(cleanup);
+    expect(await pending).toBeNull();
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("never clears a newer src on the same element", async () => {
+    const manager = new PlaybackManager();
+    const el = Object.assign(video(), { removeAttribute: vi.fn(), load: vi.fn() });
+    let finish!: (fn: () => void) => void;
+    attachHls.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const old = manager.attach(el as unknown as HTMLVideoElement, source("/old"), capability);
+    await manager.attach(el as unknown as HTMLVideoElement, source("/new"), capability);
+    finish(vi.fn());
+    expect(await old).toBeNull();
+    expect(el.removeAttribute).not.toHaveBeenCalled();
+    expect(el.load).not.toHaveBeenCalled();
   });
 });

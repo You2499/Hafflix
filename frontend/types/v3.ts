@@ -1,4 +1,5 @@
 export type QualityBadges = {
+  qualityStatus?: "met" | "review" | null;
   resolution: string | null;
   tierKey?: string | null;
   primaryWidth?: number | null;
@@ -131,6 +132,7 @@ export type TelemetryMetrics = {
   stage_percent?: number | null;
   overall_percent?: number | null;
   eta_seconds?: number | null;
+  eta_range?: [number, number] | null;
   elapsed_seconds?: number | null;
   scene?: string | null;
   scene_index?: number | null;
@@ -164,6 +166,7 @@ export type PlaybackSource = {
   title: string;
   masterManifestUrl: string;
   mediaFamilyManifests: Partial<Record<MediaFamily, string>>;
+  familyWidths?: Partial<Record<MediaFamily, number[]>>;
   subtitleUrls: string[];
   subtitles?: SubtitleTrackPayload[];
   iframeIndexUrl: string | null;
@@ -206,11 +209,13 @@ export type BrowserCapability = {
   hevcHdr?: boolean;
   /** HLG decode proven separately — HLG degrades gracefully, unlike PQ. */
   hevcHlg?: boolean;
-  /** HEVC verified through a media-source decode check (HW-backed). */
+  /** Smooth decode reported for the selected playback transport. */
   hevcVerified?: boolean;
+  hevc4k?: boolean;
+  h2644k?: boolean;
   /** AV1 verified through a media-source decode check. */
   av1Verified?: boolean;
-  /** Firefox: no reliable HEVC/PQ path — capped to h264-sdr by policy. */
+  /** Firefox without verified HEVC decoding. */
   firefoxCapped?: boolean;
   /** False when probes timed out: family selection must prefer SDR-safe. */
   qualified?: boolean;

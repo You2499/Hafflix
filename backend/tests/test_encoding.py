@@ -1,6 +1,8 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from app.analysis.complexity import SceneComplexity
 from app.encode.audio import plan_audio_delivery
 from app.encode.encoder import Encoder
@@ -56,6 +58,7 @@ def test_encoder_cancellation_does_not_leave_partial_output(tmp_path: Path) -> N
         max_bitrate_bps=800_000,
     )
     process = MagicMock()
+    process.stderr.readline.return_value = ""
     process.pid = 12345
     process.poll.return_value = None
 
@@ -109,7 +112,7 @@ def test_scene_aware_encoder_uses_continuous_pass_with_forced_key_frames(tmp_pat
     assert len(commands) == 1
     single_command = commands[0]
     assert "-force_key_frames" in single_command
-    assert single_command[single_command.index("-force_key_frames") + 1] == "5.000000"
+    assert single_command[single_command.index("-force_key_frames") + 1] == "5.000000,6.000000"
     assert "-flags" in single_command
     assert "+cgop" in single_command
 
@@ -249,11 +252,9 @@ def test_scene_aware_encoder_skips_segmentation_for_dolby_vision(tmp_path: Path)
         partial.parent.mkdir(parents=True, exist_ok=True)
         partial.write_bytes(b"encoded")
 
-    with patch.object(encoder, "_run", side_effect=fake_run):
+    with patch.object(encoder, "_run", side_effect=fake_run), pytest.raises(ValueError, match="Dolby Vision"):
         encoder.encode_video_scene_aware(source, spec, tmp_path / "video", allocations)
-
-    assert len(commands) == 1
-    assert "concat" not in commands[0]
+    assert commands == []
 
 
 def test_segment_progress_offsets_onto_file_timeline() -> None:
@@ -290,14 +291,11 @@ def test_videotoolbox_resolution_matrix() -> None:
     assert resolve(_rung_spec("h264", tonemap=True), True) is True
     assert resolve(_rung_spec("hevc", tonemap=True), True) is True
     # AV1 has no Apple Silicon hardware encoder, ever.
-    assert resolve(_rung_spec("av1"), True) is False
-    assert resolve(_rung_spec("av1", tonemap=True), True) is False
-    # Plain SDR follows the caller flag.
     assert resolve(_rung_spec("h264"), True) is True
     assert resolve(_rung_spec("hevc"), True) is True
-    assert resolve(_rung_spec("hevc"), False) is False
-    # DV ignores the flag here; ffmpeg.py forces libx265 for DV specs.
-    assert resolve(_rung_spec("hevc", dv=8), True) is True
+    for codec, vt in (("av1", True), ("hevc", False)):
+        with pytest.raises(ValueError, match="VideoToolbox"):
+            resolve(_rung_spec(codec), vt)
 
 
 def _sample_command(tmp_path: Path, codec: str) -> list[str]:
@@ -326,14 +324,67 @@ def _sample_command(tmp_path: Path, codec: str) -> list[str]:
     return commands[0]
 
 
-def test_sample_preset_is_numeric_for_svt_av1(tmp_path: Path) -> None:
-    """Regression: x264-style preset names are a hard ffmpeg error on
-    SVT-AV1 (failed every AV1 quality search outright)."""
-    command = _sample_command(tmp_path, "av1")
-    assert command[command.index("-preset") + 1] == "10"
-
-
-def test_sample_preset_stays_veryfast_for_x264_x265(tmp_path: Path) -> None:
+def test_samples_require_the_production_hardware_codec(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="VideoToolbox"):
+        _sample_command(tmp_path, "av1")
     for codec in ("h264", "hevc"):
         command = _sample_command(tmp_path, codec)
-        assert command[command.index("-preset") + 1] == "veryfast"
+        assert command[command.index("-c:v") + 1] == f"{codec}_videotoolbox"
+        assert command[command.index("-allow_sw") + 1] == "0"
+        assert "-hwaccel" in command
+
+
+def test_resume_skips_only_verified_chunks(tmp_path: Path) -> None:
+    source = tmp_path / "raw.mov"
+    source.write_bytes(b"raw")
+    out = tmp_path / "video"
+    scenes = tuple(SceneComplexity(i, i*30, (i+1)*30, .3, .3, 0, .1 if i < 80 else .9)
+                   for i in range(160))
+    allocations = allocate_scene_bitrates(scenes, 800_000)
+    encoder = Encoder(ffmpeg_binary="ffmpeg")
+    calls = []
+
+    def run(command, partial, cancel, **kwargs):
+        calls.append(partial.name)
+        partial.write_bytes(b"data")
+        if len(calls) == 2:
+            raise RuntimeError("timeout")
+
+    with patch.object(encoder, "_run", side_effect=run):
+        with pytest.raises(RuntimeError, match="timeout"):
+            encoder.encode_video_scene_aware(source, _spec(), out, allocations)
+        assert list(out.rglob("*.receipt"))
+        encoder.encode_video_scene_aware(source, _spec(), out, allocations)
+    assert calls[2] == calls[1] and calls.count(calls[0]) == 1
+    assert not list(out.glob(".segments-*"))
+
+
+def test_rate_trials_are_opt_in_and_part_of_the_checkpoint_recipe(tmp_path, monkeypatch):
+    from app.qc.identity import encode_identity
+
+    source = tmp_path / "raw.mov"
+    source.write_bytes(b"raw")
+    scenes = tuple(SceneComplexity(i, i*30, (i+1)*30, .3, .3, 0, .1 if i < 80 else .9)
+                   for i in range(160))
+    allocations = allocate_scene_bitrates(scenes, 800_000)
+    encoder = Encoder()
+    monkeypatch.delenv("CINEMA_EXACT_RATE_TRIALS", raising=False)
+    default = encode_identity()
+    with patch("app.encode.encoder.quiet_chunks", return_value={}) as plan, patch.object(
+        encoder, "_run", side_effect=RuntimeError("stop before encoding")
+    ):
+        for enabled in (False, True):
+            if enabled:
+                monkeypatch.setenv("CINEMA_EXACT_RATE_TRIALS", "1")
+                assert encode_identity() != default
+            with pytest.raises(RuntimeError, match="stop before encoding"):
+                encoder.encode_video_scene_aware(source, _spec(), tmp_path / "out", allocations, fps=24)
+            assert plan.call_count == int(enabled)
+
+
+def test_same_layout_audio_tracks_stay_distinct():
+    from app.worker.handlers import ProductionHandlers as handlers
+    streams = (SourceAudioFacts("aac", 6, 48000, "en", index=0),
+               SourceAudioFacts("aac", 6, 48000, "fr", index=1))
+    assert [handlers._audio_source("v", handlers._id("v", f"audio:{i}"), streams).language
+            for i in range(3)] == ["en", "fr", "en"]

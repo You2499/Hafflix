@@ -172,6 +172,16 @@ def prune_video_intermediates(
             "dry_run": dry_run,
         }
     if count == 0:
+        # Per-track packaging already retired the MP4s. Remove their small
+        # encoder receipts only once the published package is verified.
+        video_dir = published_dir / "video"
+        if not dry_run and video_dir.is_dir() and not video_dir.is_symlink():
+            for path in video_dir.glob("*/*.receipt"):
+                if not path.parent.is_symlink():
+                    path.unlink(missing_ok=True)
+            for folder in [*video_dir.iterdir(), video_dir]:
+                if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+                    folder.rmdir()
         return {
             "deleted": False,
             "reason": "nothing to prune",

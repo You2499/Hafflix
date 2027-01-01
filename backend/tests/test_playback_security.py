@@ -132,7 +132,7 @@ def test_cookie_max_age_tracks_ticket_expiry(monkeypatch: pytest.MonkeyPatch) ->
     assert 3590 <= cookie_max_age(verified) <= 3600
 
 
-def test_media_endpoint_rejects_protected_ext_without_ticket() -> None:
+def test_media_endpoint_rejects_protected_ext_without_ticket(monkeypatch) -> None:
     """GET /media/<asset>/package/.../playlist.m3u8 without auth must 401
     before touching disk or the database. Artwork (.webp) must NOT 401."""
     import asyncio
@@ -156,10 +156,17 @@ def test_media_endpoint_rejects_protected_ext_without_ticket() -> None:
         asyncio.run(media_api.serve_media("asset-123", "thumbnails/thumb-atlas-0.webp", anon))  # type: ignore[arg-type]
     assert atlas_indexed_exc.value.status_code == 401
 
-    # Public catalog artwork stays public: no 401 (falls through to 404 on this empty test env).
+    # A catalog miss should reach the unauthenticated lookup, even when
+    # running this test alone with an uninitialized database.
+    from unittest.mock import MagicMock
+
+    sessions = MagicMock()
+    sessions.return_value.__enter__.return_value.scalar.return_value = None
+    monkeypatch.setattr(media_api, "SessionLocal", sessions)
     with pytest.raises(HTTPException) as img_exc:
         asyncio.run(media_api.serve_media("no-such-asset", "poster.webp", anon))  # type: ignore[arg-type]
     assert img_exc.value.status_code == 404
+    sessions.assert_called_once()
 
 
 def test_playback_cookie_secure_respects_proxy_headers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,3 +198,54 @@ def test_playback_cookie_secure_respects_proxy_headers(monkeypatch: pytest.Monke
     assert kwargs["httponly"] is True
     assert kwargs["samesite"] == "lax"
 
+
+
+def test_versioned_media_survives_republish_and_respects_ranges(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api import media
+    from app.db import AssetVersion
+
+    db = create_engine(f"sqlite:///{tmp_path}/catalog.sqlite")
+    AssetVersion.__table__.create(db)
+    sessions = sessionmaker(db)
+    monkeypatch.setattr(media, "SessionLocal", sessions)
+    monkeypatch.setattr(media, "_PUBLISHED_DIR_CACHE", {})
+    monkeypatch.setenv("HAFFLIX_PLAYBACK_SECRET", "test-secret")
+
+    def publish(number, data):
+        directory = tmp_path / str(number)
+        directory.mkdir()
+        (directory / "video.m4s").write_bytes(data)
+        with sessions.begin() as session:
+            session.add(AssetVersion(
+                id=str(number), asset_id="asset-123", version=number, status="PUBLISHED",
+                published_path=str(directory), source_sha256="a"*64, source_path="", staging_path="",
+            ))
+
+    app = FastAPI()
+    app.include_router(media.router)
+    legacy = "/media/asset-123/video.m4s"
+    old = "/media/asset-123/v/1/video.m4s"
+    try:
+        with TestClient(app) as client:
+            publish(1, b"abcdef")
+            assert client.get(old).status_code == 401
+            client.cookies.set("hafflix_playback", _ticket(secret="test-secret"))
+            assert client.get(legacy).content == b"abcdef"
+            etag = client.head(old).headers["etag"]
+            publish(2, b"uvwxyz")
+            assert client.get(legacy).content == b"uvwxyz"
+            assert client.get("/media/asset-123/v/2/video.m4s").content == b"uvwxyz"
+            assert client.get("/media/asset-123/v/3/video.m4s").status_code == 404
+            response = client.get(old, headers={"Range": "bytes=2-4"})
+            assert response.status_code == 206 and response.content == b"cde"
+            assert response.headers["content-range"] == "bytes 2-4/6"
+            assert client.get(old, headers={"If-None-Match": etag}).status_code == 304
+            client.cookies.clear()
+            assert client.get(old).status_code == 401
+    finally:
+        db.dispose()

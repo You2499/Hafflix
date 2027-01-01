@@ -190,3 +190,17 @@ def test_pipeline_refuses_ready_without_publish(tmp_path: Path) -> None:
         assert job.status == JobStatus.FAILED.value
         assert job.error_message == "publish stage completed without atomic publication"
         assert session.get(Asset, "a").state == "FAILED"
+
+
+def test_expired_leases_cannot_restart_forever(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'expired.db'}")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as session:
+        session.add(Asset(id="a", title="A", state="READY", master_manifest_url="/live.m3u8"))
+        session.add(ProcessingJob(id="j", asset_id="a", status="RUNNING", current_stage="VIDEO",
+                                  claimed_by="crashed", attempt_count=3, max_attempts=3,
+                                  lease_expires_at=utc_now() - timedelta(seconds=1)))
+        session.commit()
+        assert JobScheduler().claim_next(session, "next") is None
+        assert session.get(ProcessingJob, "j").status == "FAILED"
+        assert session.get(Asset, "a").state == "READY"

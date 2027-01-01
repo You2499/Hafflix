@@ -40,8 +40,8 @@ def build_shaka_command(
     segment_duration: float = DEFAULT_SEGMENT_DURATION,
 ) -> CmafPackagePlan:
     duration = _validate_segment_duration(segment_duration)
-    if not videos:
-        raise ValueError("at least one video input is required")
+    if not videos and not audios:
+        raise ValueError("at least one video or audio input is required")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     command: list[str] = [

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -52,11 +53,11 @@ class ProcessExecutor:
             stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
-            start_new_session=(os.name == "posix"),
+            start_new_session=(os.name == "posix" and not os.getenv("HAFFLIX_MANAGED")),
         )
 
         line_queue: queue.Queue[tuple[str, str] | None] = queue.Queue()
-        collected_stderr: list[str] = []
+        collected_stderr: deque[str] = deque(maxlen=512)
 
         def _reader(pipe: subprocess.PIPE, stream_name: str) -> None:
             try:
@@ -156,14 +157,14 @@ class ProcessExecutor:
         if process.poll() is not None:
             return
         try:
-            if os.name == "posix":
+            if os.name == "posix" and not os.getenv("HAFFLIX_MANAGED"):
                 os.killpg(process.pid, signal.SIGTERM)
             else:
                 process.terminate()
             process.wait(timeout=3)
         except (OSError, subprocess.TimeoutExpired):
             try:
-                if os.name == "posix":
+                if os.name == "posix" and not os.getenv("HAFFLIX_MANAGED"):
                     os.killpg(process.pid, signal.SIGKILL)
                 else:
                     process.kill()

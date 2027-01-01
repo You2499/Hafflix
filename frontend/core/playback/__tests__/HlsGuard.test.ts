@@ -22,6 +22,7 @@ const { hlsInstance, HlsMock, listeners } = vi.hoisted(() => {
     startLevel: -1,
     loadLevel: -1,
     autoLevelCapping: -1,
+    get maxAutoLevel() { return this.levels.length - 1; },
     bandwidthEstimate: 40_000_000,
     attachMedia: vi.fn(),
     destroy: vi.fn(),
@@ -76,7 +77,14 @@ const { hlsInstance, HlsMock, listeners } = vi.hoisted(() => {
       listeners.clear();
     },
   };
-  const constructor = Object.assign(vi.fn(() => instance), {
+  class MockAbr {
+    private plan = 4;
+    forcedAutoLevel = -1;
+    get nextAutoLevel() { return this.plan; }
+    set nextAutoLevel(value: number) { this.plan = value; }
+  }
+  const constructor = Object.assign(vi.fn<(_config: { abrController: typeof MockAbr }) => typeof instance>(() => instance), {
+    DefaultConfig: { abrController: MockAbr },
     isSupported: vi.fn(() => true),
     Events: {
       MEDIA_ATTACHED: "hlsMediaAttached",
@@ -137,68 +145,92 @@ describe("ABR upgrade guard", () => {
     HlsMock.mockImplementation(() => hlsInstance);
   });
 
-  it("overrules a foreign downgrade while the buffer is healthy", async () => {
-    vi.useFakeTimers();
-    try {
-      const video = makeVideo();
-      // Saturated buffer: 40s ahead. Nothing about the tank justifies
-      // stepping down, no matter who ordered it.
-      (video as unknown as { buffered: unknown }).buffered = {
-        length: 1,
-        start: () => 0,
-        end: () => 40,
-      };
-      await attachHls(video, "/master.m3u8", capability, "h264-sdr");
-      listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
-      listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 2 });
-      listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
-
-      // hls.js's own estimator orders 2 -> 1 on stale memory. The Battery
-      // sees 40s of cushion: no downgrade fires, and the door must not touch
-      // the pending upgrade pin sitting in nextLoadLevel either.
-      hlsInstance.nextLoadLevel = 4;
-      listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 1 });
-      expect(hlsInstance.nextLoadLevel).toBe(4);
-      expect(hlsInstance.nextLevel).toBe(-1);
-      expect(hlsInstance.autoLevelEnabled).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
+  it("leaves an emergency estimate free to drop all the way to the lowest rung", async () => {
+    const video = makeVideo();
+    const cleanup = await attachHls(video, "/master.m3u8", capability, "h264-sdr");
+    listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+    hlsInstance.loadLevel = 4;
+    hlsInstance.nextAutoLevel = 0;
+    hlsInstance.bandwidthEstimate = 300_000;
+    listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, { frag: { type: "main", duration: 6 } });
+    expect(hlsInstance.nextLoadLevel).toBe(0);
+    expect(hlsInstance.autoLevelEnabled).toBe(true);
+    expect(hlsInstance.config.minAutoBitrate).toBe(0);
+    cleanup();
   });
 
-  it("holds a premature upgrade via nextLoadLevel with no caps and no manual mode", async () => {
-    vi.useFakeTimers();
+  it("prevents an autonomous promotion during a hold and preserves deeper emergency drops", async () => {
+    const video = makeVideo();
+    let seconds = 12;
+    Object.defineProperty(video, "buffered", {
+      value: { length: 1, start: () => 0, end: () => seconds },
+    });
+    const cleanup = await attachHls(video, "/master.m3u8", capability, "h264-sdr");
     try {
-      const video = makeVideo();
-      // 12s ahead on a 6s grid: dead zone (no downgrade, no climb) — the
-      // only correct answer here is "hold at 2".
-      (video as unknown as { buffered: unknown }).buffered = {
-        length: 1,
-        start: () => 0,
-        end: () => 12,
-      };
-      await attachHls(video, "/master.m3u8", capability, "h264-sdr");
-
-      listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+      const Controller = HlsMock.mock.calls.at(-1)![0].abrController;
+      const abr = new Controller();
+      const receive = () => listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, {
+        frag: { type: "main", duration: 6 },
+      });
+      hlsInstance.loadLevel = 2;
+      expect(abr.nextAutoLevel).toBe(4);
+      receive();
+      expect(abr.nextAutoLevel).toBe(2);
+      abr.nextAutoLevel = 0;
+      expect(abr.nextAutoLevel).toBe(0);
+      abr.nextAutoLevel = 4;
+      seconds = 25;
+      receive();
+      expect(abr.nextAutoLevel).toBe(3);
       expect(hlsInstance.autoLevelEnabled).toBe(true);
+    } finally { cleanup(); }
+  });
 
-      // Settle on rung 3 (index 2).
-      listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 2 });
-      listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
+  it("holds the current level between the battery thresholds", async () => {
+    const video = makeVideo();
+    Object.defineProperty(video, "buffered", {
+      value: { length: 1, start: () => 0, end: () => 12 },
+    });
+    const cleanup = await attachHls(video, "/master.m3u8", capability, "h264-sdr");
+    listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+    hlsInstance.loadLevel = 2;
+    listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, { frag: { type: "main", duration: 6 } });
+    expect(hlsInstance.nextLoadLevel).toBe(-1);
+    expect(hlsInstance.autoLevelEnabled).toBe(true);
+    cleanup();
+  });
 
-      // A 2 -> 3 attempt with a dead-zone buffer must be left alone: the
-      // door writes nothing on opposed moves, so a pending upgrade pin from
-      // an earlier fire survives. Simulate one sitting in nextLoadLevel.
-      hlsInstance.bandwidthEstimate = 1_000_000;
-      hlsInstance.nextLoadLevel = 4;
-      listeners.get(HlsMock.Events.LEVEL_SWITCHING)?.(null, { level: 3 });
-
-      // Untouched pin, no cap, still fully auto.
+  it("recovers full quality after temporary decoder pressure without a persistent cap", async () => {
+    vi.useFakeTimers();
+    const video = makeVideo();
+    let frames = 100;
+    let dropped = 0;
+    Object.defineProperties(video, {
+      paused: { value: false },
+      buffered: { value: { length: 1, start: () => 0, end: () => 30 } },
+      getVideoPlaybackQuality: { value: () => ({ totalVideoFrames: frames, droppedVideoFrames: dropped }) },
+    });
+    const cleanup = await attachHls(video, "/master.m3u8", capability, "h264-sdr");
+    try {
+      listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+      hlsInstance.loadLevel = 4;
+      listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, { frag: { type: "main", duration: 6 } });
+      const sample = (loss: number) => {
+        frames += 50;
+        dropped += loss;
+        vi.advanceTimersByTime(2000);
+      };
+      sample(0);
+      sample(12);
+      expect(hlsInstance.nextLoadLevel).toBe(-1);
+      sample(12);
+      expect(hlsInstance.nextLoadLevel).toBe(3);
+      hlsInstance.loadLevel = 3;
+      sample(0);
       expect(hlsInstance.nextLoadLevel).toBe(4);
       expect(hlsInstance.autoLevelCapping).toBe(-1);
-      expect(hlsInstance.nextLevel).toBe(-1);
-      expect(hlsInstance.autoLevelEnabled).toBe(true);
     } finally {
+      cleanup();
       vi.useRealTimers();
     }
   });
@@ -229,7 +261,7 @@ describe("ABR upgrade guard", () => {
     expect(hlsInstance.autoLevelEnabled).toBe(true);
   });
 
-  it("ratchets minAutoLevel on downgrades and real switches, releases on manual", async () => {
+  it("leaves the lowest rung available after downgrades, switches and manual selection", async () => {
     const video = makeVideo();
     (video as unknown as { buffered: unknown }).buffered = {
       length: 1,
@@ -239,7 +271,7 @@ describe("ABR upgrade guard", () => {
     await attachHls(video, "/master.m3u8", capability, "h264-sdr");
     listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
 
-    // Thin buffer on rung 4: battery downgrades and floors the ratchet.
+    hlsInstance.bandwidthEstimate = 1_000_000;
     hlsInstance.loadLevel = 3;
     listeners
       .get(HlsMock.Events.FRAG_BUFFERED)?.(null, {
@@ -247,14 +279,11 @@ describe("ABR upgrade guard", () => {
         stats: { total: 8000 },
       });
     expect(hlsInstance.nextLoadLevel).toBe(2);
-    expect(hlsInstance.config.minAutoBitrate).toBe(6_000_000);
+    expect(hlsInstance.config.minAutoBitrate).toBe(0);
 
-    // Real switches re-ratchet to reality.
     listeners.get(HlsMock.Events.LEVEL_SWITCHED)?.(null, { level: 2 });
-    expect(hlsInstance.config.minAutoBitrate).toBe(6_000_000);
+    expect(hlsInstance.config.minAutoBitrate).toBe(0);
 
-    // Manual control (either direction) drops the ratchet entirely so a
-    // human pick below the floor is never vetoed.
     const { getPlaybackHandle } = await import("../playbackHandle");
     const handle = getPlaybackHandle(video);
     handle?.setQualityLevel(0);
@@ -316,47 +345,63 @@ describe("ABR upgrade guard", () => {
     }
   });
 
-  it("flushes once per genuine rung change and never below the cushion floor", async () => {
-    vi.useFakeTimers();
-    try {
+  it.each([["hevc-sdr", 4], ["h264-sdr", 2]] as const)(
+    "uses the full %s ladder on a small screen after two fast main segments", async (family, count) => {
       const video = makeVideo();
-      // Fat buffer: 40s ahead on a 6s grid — above the 3.5-segment climb bar.
-      (video as unknown as { buffered: unknown }).buffered = {
-        length: 1,
-        start: () => 0,
-        end: () => 40,
-      };
-      await attachHls(video, "/master.m3u8", capability, "h264-sdr");
-      listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+      let buffered = 6;
+      Object.defineProperties(video, {
+        clientWidth: { value: 320 }, clientHeight: { value: 180 },
+        buffered: { value: { length: 1, start: () => 0, end: () => buffered } },
+      });
+      const original = hlsInstance.levels;
+      hlsInstance.levels = original.slice(1, 1 + count).map(level => ({
+        ...level, videoCodec: count === 4 ? "hvc1.1.6.L153.B0" : level.videoCodec,
+      }));
+      const cleanup = await attachHls(video, "/master.m3u8", { ...capability, hevc: true }, family);
+      try {
+        listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+        hlsInstance.loadLevel = 0;
+        const load = (sn: number) => listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, {
+          frag: { type: "main", sn, duration: 6 },
+          stats: { total: 2_000_000, loading: { start: 100, end: 400 } },
+        });
+        load(1);
+        expect(hlsInstance.nextLoadLevel).toBe(-1);
+        buffered = 11;
+        load(2);
+        expect(hlsInstance.nextLoadLevel).toBe(count - 1);
+        expect(hlsInstance.autoLevelEnabled).toBe(true);
+        expect(hlsInstance.trigger).not.toHaveBeenCalled();
+      } finally {
+        cleanup();
+        hlsInstance.levels = original;
+      }
+    },
+  );
 
-      // Playing rung 2 (index 1) of 5: first upgrade to rung 3 flushes once,
-      // starting at or beyond the ~20s cushion floor (currentTime 0).
-      hlsInstance.loadLevel = 1;
-      const fragEvent = { frag: { duration: 6 }, stats: { total: 8000 } };
-      listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, fragEvent);
-      expect(hlsInstance.nextLoadLevel).toBe(2);
-      expect(hlsInstance.trigger).toHaveBeenCalledTimes(1);
-      const flushArgs = (hlsInstance.trigger as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][1] as {
-        startOffset: number;
-      };
-      expect(flushArgs.startOffset).toBeGreaterThanOrEqual(20);
-
-      // Dwell passes, switch still pending (load level lags): same target
-      // again — rung moves, nothing dumps (memory, not dwell, blocks it).
-      await vi.advanceTimersByTimeAsync(2500);
-      listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, fragEvent);
-      expect(hlsInstance.nextLoadLevel).toBe(2);
-      expect(hlsInstance.trigger).toHaveBeenCalledTimes(1);
-
-      // Genuine new rung (switch completed, climbing again): dumps once more.
-      hlsInstance.loadLevel = 2;
-      await vi.advanceTimersByTimeAsync(2500);
-      listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, fragEvent);
-      expect(hlsInstance.nextLoadLevel).toBe(3);
-      expect(hlsInstance.trigger).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
+  it("only promotes sustainable video loads and keeps the buffered data", async () => {
+    const video = makeVideo();
+    Object.defineProperty(video, "buffered", {
+      value: { length: 1, start: () => 0, end: () => 40 },
+    });
+    await attachHls(video, "/master.m3u8", capability, "h264-sdr");
+    listeners.get(HlsMock.Events.MANIFEST_PARSED)?.();
+    hlsInstance.loadLevel = 1;
+    const buffered = (type: string, sn: number | string) =>
+      listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, {
+        frag: { type, duration: 6, sn }, stats: { total: 8000 },
+      });
+    buffered("audio", 3);
+    buffered("main", "initSegment");
+    expect(hlsInstance.nextLoadLevel).toBe(-1);
+    hlsInstance.bandwidthEstimate = 2_000_000;
+    buffered("main", 3);
+    expect(hlsInstance.nextLoadLevel).toBe(-1);
+    hlsInstance.bandwidthEstimate = 15_000_000;
+    buffered("main", 4);
+    expect(hlsInstance.nextLoadLevel).toBe(2);
+    expect(hlsInstance.trigger).not.toHaveBeenCalled();
+    expect(hlsInstance.autoLevelEnabled).toBe(true);
   });
 });
 
@@ -384,4 +429,60 @@ describe("isIosDevice", () => {
     vi.stubGlobal("navigator", { userAgent: UA_WINDOWS, maxTouchPoints: 0 });
     expect(isIosDevice()).toBe(false);
   });
+});
+
+it("uses real segment budgets on small screens and releases them for emergency, seek and manual mode", async () => {
+  hlsInstance.__resetAuto();
+  HlsMock.mockImplementation(() => hlsInstance);
+  const video = makeVideo();
+  const events = new Map<string, () => void>();
+  Object.defineProperties(video, {
+    clientWidth: { value: 320 }, currentTime: { value: 2996 },
+    buffered: { value: { length: 1, start: () => 2996, end: () => 3014 } },
+    addEventListener: { value: (key: string, fn: () => void) => events.set(key, fn) },
+  });
+  const orig = hlsInstance.levels;
+  hlsInstance.levels = orig.slice(1).map(level => ({ ...level, videoCodec: "hvc1.2.4.L153.B0" }));
+  hlsInstance.bandwidthEstimate = 12_000_000;
+  const pairs = Array.from({ length: 550 }, (_, i) => [(i + 1) * 6000, 3000]).flat();
+  const master = "#EXTM3U\n" + hlsInstance.levels.map(l =>
+    '#EXT-X-STREAM-INF:BANDWIDTH=' + l.bitrate + ',RESOLUTION=' + l.width + 'x' + l.height +
+    ',CODECS="hvc1.2.4.L153.B0"\n' + l.width + '.m3u8\n#VOD-BUDGET:' +
+    l.width + '.m3u8:' + JSON.stringify(pairs)).join("\n");
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(master)));
+  vi.stubGlobal("window", { location: { hostname: "localhost", origin: "http://localhost" } });
+  let stop: (() => void) | undefined;
+  try {
+    stop = await attachHls(video, "/master.m3u8", { ...capability, hevc: true }, "hevc-sdr");
+    hlsInstance.loadLevel = 1;
+    const Controller = HlsMock.mock.calls.at(-1)![0].abrController;
+    const abr = new Controller();
+    abr.nextAutoLevel = 1;
+    const receive = () => listeners.get(HlsMock.Events.FRAG_BUFFERED)?.(null, {
+      frag: { type: "main", duration: 6 },
+      stats: { total: 1_500_000, loading: { start: 0, end: 1000 } },
+    });
+    receive();
+    receive();
+    expect(abr.nextAutoLevel).toBe(3);
+    abr.forcedAutoLevel = 0;
+    abr.nextAutoLevel = 0;
+    expect(abr.nextAutoLevel).toBe(0);
+    abr.forcedAutoLevel = -1;
+    events.get("seeking")!();
+    expect(abr.nextAutoLevel).toBe(0);
+    receive();
+    expect(abr.nextAutoLevel).toBe(3);
+    listeners.get(HlsMock.Events.ERROR)?.(null, { type: "networkError", fatal: false });
+    expect(abr.nextAutoLevel).toBe(0);
+    receive();
+    receive();
+    hlsInstance.nextLevel = 1;
+    expect(abr.nextAutoLevel).toBe(0);
+  } finally {
+    stop?.();
+    hlsInstance.levels = orig;
+    hlsInstance.__resetAuto();
+    vi.unstubAllGlobals();
+  }
 });

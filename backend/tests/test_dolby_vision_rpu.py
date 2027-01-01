@@ -10,7 +10,7 @@ choke point: no DV spec survives without positively verified RPU.
 from pathlib import Path
 
 from app.encode import dolby_vision as dv_module
-from app.encode import planner as planner_module
+import pytest
 from app.encode.dolby_vision import (
     DolbyVisionRpuError,
     dolby_vision_fallback_kind,
@@ -117,29 +117,8 @@ def test_fallback_kinds() -> None:
     assert dolby_vision_fallback_kind(7, 1) is None
 
 
-def test_verified_plan_keeps_dv_when_rpu_present(monkeypatch) -> None:
-    monkeypatch.setattr(
-        planner_module, "probe_dolby_vision_rpu", lambda *args, **kwargs: True
-    )
-    notes: list[tuple[int, str]] = []
-    plan = build_verified_plan(
-        _dv_source(),
-        source_path=Path("in.mkv"),
-        on_dolby_vision_fallback=lambda profile, kind: notes.append((profile, kind)),
-    )
-    try:
-        hevc = [s for s in plan.video_renditions if s.codec == "hevc"]
-        assert hevc and all(s.dolby_vision_profile == 8 for s in hevc)
-        assert plan.preserve_dolby_vision is True
-        assert notes == []
-    finally:
-        dv_module.clear_dolby_vision_rpu_cache()
-
-
-def test_verified_plan_downgrades_p8_to_hdr10_without_rpu(monkeypatch) -> None:
-    monkeypatch.setattr(
-        planner_module, "probe_dolby_vision_rpu", lambda *args, **kwargs: False
-    )
+def test_verified_plan_uses_p8_base_even_with_rpu(monkeypatch) -> None:
+    monkeypatch.setattr(dv_module, "probe_dolby_vision_rpu", lambda *args: True)
     notes: list[tuple[int, str]] = []
     plan = build_verified_plan(
         _dv_source(),
@@ -164,26 +143,9 @@ def test_verified_plan_downgrades_p8_to_hdr10_without_rpu(monkeypatch) -> None:
         dv_module.clear_dolby_vision_rpu_cache()
 
 
-def test_verified_plan_tonemaps_p5_without_rpu(monkeypatch) -> None:
-    monkeypatch.setattr(
-        planner_module, "probe_dolby_vision_rpu", lambda *args, **kwargs: False
-    )
-    plan = build_verified_plan(
-        _dv_source(profile=5, compatibility=None), source_path=Path("in.mkv")
-    )
-    try:
-        assert plan.preserve_dolby_vision is False
-        assert plan.preserve_hdr is False
-        for spec in plan.video_renditions:
-            assert spec.dolby_vision_profile is None
-            assert spec.tonemap_sdr is True
-            assert (spec.color_primaries, spec.transfer, spec.matrix) == (
-                "bt709",
-                "bt709",
-                "bt709",
-            )
-    finally:
-        dv_module.clear_dolby_vision_rpu_cache()
+def test_verified_plan_refuses_unsupported_p5() -> None:
+    with pytest.raises(ValueError, match="VideoToolbox"):
+        build_verified_plan(_dv_source(profile=5, compatibility=None))
 
 
 def test_verified_plan_skips_probe_for_non_dv(monkeypatch) -> None:
@@ -241,7 +203,5 @@ def test_dv_specs_never_get_setparams() -> None:
         dolby_vision_level=6,
         dolby_vision_compatibility_id=1,
     )
-    command = build_video_command(Path("in.mkv"), Path("out.mp4"), spec)
-    vf = command[command.index("-vf") + 1]
-    assert "setparams" not in vf
-    assert "-dolbyvision" in command
+    with pytest.raises(ValueError, match="Dolby Vision"):
+        build_video_command(Path("in.mkv"), Path("out.mp4"), spec)

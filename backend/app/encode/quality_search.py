@@ -19,6 +19,9 @@ class QualitySearchPolicy:
     # log-flat near 92, so further bisection buys ~15-30% bits for ~0 score.
     # Action titles use a tighter 0.5 (see iterations_for_title).
     early_stop_vmaf: float = 0.8
+    # Multi-window scoring can reject a low candidate after one slice,
+    # while the cap requires measuring every slice.
+    defer_maximum: bool = False
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.target_vmaf <= 100.0:
@@ -48,12 +51,7 @@ def is_action_title(scenes: tuple[SceneComplexity, ...]) -> bool:
 
 
 def iterations_for_title(scenes: tuple[SceneComplexity, ...]) -> int:
-    """5 guesses for action (narrow 0.5M-44M to ~1M), 3 otherwise.
-
-    Cost is samples only (each eval is N x 3-4s VT encodes + VMAF) and
-    runs strictly sequential (slots=1) so M2 Air thermals are unaffected
-    beyond ~15-20 min extra on action titles. No parallel, no software.
-    """
+    """Allow a deeper measured search on action material."""
     return 5 if is_action_title(scenes) else 3
 
 
@@ -91,31 +89,38 @@ def search_bitrate(
     low = policy.minimum_bitrate_bps
     high = policy.maximum_bitrate_bps
 
-    max_score = float(metric(high, multiplier))
-    if not math.isfinite(max_score):
-        raise ValueError("quality metric returned a non-finite VMAF score")
-    if max_score < policy.target_vmaf:
-        return QualitySearchResult(high, max_score, multiplier, target_reached=False)
-
-    best_rate = high
-    best_score = max_score
-    if abs(best_score - policy.target_vmaf) <= policy.early_stop_vmaf:
-        return QualitySearchResult(best_rate, best_score, multiplier)
-    for _ in range(policy.iterations):
-        if low >= high:
-            break
-        candidate = ((low + high) // 2) // 1000 * 1000
-        candidate = min(max(candidate, low), high)
-        score = float(metric(candidate, multiplier))
+    def measure(rate: int) -> float:
+        score = float(metric(rate, multiplier))
         if not math.isfinite(score):
             raise ValueError("quality metric returned a non-finite VMAF score")
+        return score
+
+    best_rate = high
+    best_score: float | None = None
+    if not policy.defer_maximum or low == high:
+        best_score = measure(high)
+        if best_score < policy.target_vmaf:
+            return QualitySearchResult(high, best_score, multiplier, target_reached=False)
+
+    for _ in range(policy.iterations):
+        if low >= high or (
+            best_score is not None and best_score - policy.target_vmaf <= policy.early_stop_vmaf
+        ):
+            break
+        candidate = max(low, ((low + high) // 2) // 1000 * 1000)
+        score = measure(candidate)
         if score >= policy.target_vmaf:
             best_rate = candidate
             best_score = score
             high = max(low, candidate - 1000)
         else:
             low = min(high, candidate + 1000)
-        if abs(best_score - policy.target_vmaf) <= policy.early_stop_vmaf:
-            break
+            if best_score is None:
+                # Only pay for the cap if the midpoint did not pass. A
+                # below-target cap must be measured in full and reported.
+                best_score = measure(high)
+                if best_score < policy.target_vmaf:
+                    return QualitySearchResult(high, best_score, multiplier, target_reached=False)
 
+    assert best_score is not None
     return QualitySearchResult(best_rate, best_score, multiplier)

@@ -57,6 +57,7 @@ class ProcessingStage(StrEnum):
 
 
 class QualityBadges(ApiModel):
+    quality_status: str | None = None
     resolution: str | None = None
     tier_key: str | None = None
     primary_width: int | None = None
@@ -168,6 +169,7 @@ class PlaybackSource(ApiModel):
     title: str
     master_manifest_url: str
     media_family_manifests: dict[str, str] = Field(default_factory=dict)
+    family_widths: dict[str, list[int]] = Field(default_factory=dict)
     subtitle_urls: list[str] = Field(default_factory=list)
     subtitles: list[SubtitleTrackPayload] = Field(default_factory=list)
     iframe_index_url: str | None = None

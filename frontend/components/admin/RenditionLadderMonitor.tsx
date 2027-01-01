@@ -92,9 +92,13 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
   const [rungEpoch, setRungEpoch] = useState(0);
   useEffect(() => {
     let cancelled = false;
+    let inflight = false;
+    const controller = new AbortController();
     const load = async () => {
+      if (inflight) return;
+      inflight = true;
       try {
-        const res = await fetch(`/api/v3/processing/${jobId}/renditions`, { cache: "no-store" });
+        const res = await fetch(`/api/v3/processing/${jobId}/renditions`, { cache: "no-store", signal: controller.signal });
         if (!res.ok || cancelled) return;
         const rows = (await res.json()) as Array<{
           index: number; codec: string; width: number; height: number; bitrate_bps: number; ready: boolean;
@@ -121,13 +125,16 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
         }
         setRungEpoch((epoch: number) => epoch + 1);
       } catch {
-        // Ignored — live logs still drive in-flight state.
+        // Live logs can still drive in-flight state.
+      } finally {
+        inflight = false;
       }
     };
     void load();
     const timer = window.setInterval(load, 15000);
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearInterval(timer);
     };
   }, [jobId]);
@@ -144,6 +151,7 @@ export const RenditionLadderMonitor: React.FC<RenditionLadderMonitorProps> = mem
     for (const entry of logs) {
       if (entry.id <= foldedIdRef.current) continue;
       foldedIdRef.current = Math.max(foldedIdRef.current, entry.id);
+      if (entry.stage !== currentStage) continue;
       const payload = entry.payload;
       // Stage-level rollups (DEBUG "[VIDEO] Progress X%") carry no rung.
       if (!payload) {

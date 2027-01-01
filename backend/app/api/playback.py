@@ -23,15 +23,19 @@ from app.security.playback import (
     request_ticket,
     require_playback_ticket,
 )
-from app.storage.filesystem import media_file_url, version_artwork_url
+from app.storage.filesystem import version_artwork_url
 
 router = APIRouter(prefix="/api/v3/playback", tags=["playback"])
 
 
 def _versioned_artwork(asset_id: str, url: str | None) -> str | None:
-    from app.config import settings
-
     return version_artwork_url(asset_id, url, settings.library_root)
+
+
+def _media_root(asset_id: str, version: AssetVersion) -> str:
+    if not version.published_path:
+        return f"/media/{asset_id}"
+    return f"/media/{asset_id}/v/{version.version}"
 
 
 def _subtitle_url(asset_id: str, version: AssetVersion, track: SubtitleTrack) -> str:
@@ -47,7 +51,7 @@ def _subtitle_url(asset_id: str, version: AssetVersion, track: SubtitleTrack) ->
             relative_path = track_path.relative_to(root)
         except ValueError:
             continue
-        return f"/media/{asset_id}/{relative_path.as_posix()}"
+        return f"{_media_root(asset_id, version)}/{relative_path.as_posix()}"
     raise HTTPException(
         status_code=500,
         detail="Subtitle track path is outside its asset version",
@@ -103,7 +107,7 @@ def _thumbnail_vtt_url(
     """
     if version is None or not isinstance(thumbnail_set, ThumbnailSet):
         return None
-    url = f"/media/{asset_id}/thumbnails/thumbs.vtt"
+    url = f"{_media_root(asset_id, version)}/thumbnails/thumbs.vtt"
     roots = (
         Path(version.published_path) if version.published_path else None,
         Path(version.staging_path) if version.staging_path else None,
@@ -146,7 +150,7 @@ def _iframe_url(
             relative_path = track_path.relative_to(root)
         except ValueError:
             continue
-        url = f"/media/{asset_id}/{relative_path.as_posix()}"
+        url = f"{_media_root(asset_id, version)}/{relative_path.as_posix()}"
         try:
             if track_path.is_file():
                 url += f"?v={int(track_path.stat().st_mtime)}"
@@ -197,7 +201,7 @@ def _media_family_manifests(
         found_path = False
         for base in base_dirs:
             if base and (base / f"master-{family}.m3u8").is_file():
-                manifests[family] = f"/media/{asset_id}/master-{family}.m3u8"
+                manifests[family] = f"{_media_root(asset_id, version)}/master-{family}.m3u8"
                 found_path = True
                 break
         if not found_path:
@@ -275,15 +279,22 @@ def playback(asset_id: str, request: Request = None, response: Response = None) 
                 IFrameSet.ready.is_(True),
             )
         )
+        master = (f"{_media_root(asset.id, version)}/master.m3u8"
+                  if version and version.published_path else asset.master_manifest_url)
+        widths: dict[str, list[int]] = {}
+        for row in video_renditions:
+            family = _media_family(row.codec, row.hdr_format, row.dolby_vision_profile)
+            widths.setdefault(family, []).append(row.width)
         return PlaybackSource(
+            family_widths={key: sorted(set(values)) for key, values in widths.items()},
             asset_id=asset.id,
             title=asset.title,
-            master_manifest_url=asset.master_manifest_url,
+            master_manifest_url=master,
             media_family_manifests=_media_family_manifests(
                 asset.id,
                 version,
                 video_renditions,
-                asset.master_manifest_url,
+                master,
             ),
             subtitle_urls=_subtitle_urls(asset.id, version, subtitle_tracks),
             subtitles=_subtitle_tracks(asset.id, version, subtitle_tracks),

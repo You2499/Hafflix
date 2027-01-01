@@ -13,6 +13,7 @@ import { fetchWithTimeout } from "./api-client";
 interface ProbeResult {
   bps: number;
   at: number;
+  network: string;
 }
 
 const CACHE_TTL_MS = 120_000;
@@ -22,15 +23,23 @@ const PROBE_HOP_TIMEOUT_MS = 6000;
 
 const BANDWIDTH_STORAGE_KEY = "hafflix_recent_bandwidth_bps";
 const BANDWIDTH_STORAGE_TS_KEY = "hafflix_recent_bandwidth_ts";
-const SESSION_BANDWIDTH_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+// A user can change networks while a modal or a previous movie is open.
+const SESSION_BANDWIDTH_TTL_MS = 60_000;
+const BANDWIDTH_NETWORK_KEY = "hafflix_recent_network";
+function networkKey(): string {
+  if (typeof navigator === "undefined") return "";
+  const net = (navigator as Navigator & { connection?: { type?: string; effectiveType?: string } }).connection;
+  return [net?.type, net?.effectiveType].join("/");
+}
 
-let memoryBandwidth: { bps: number; at: number } | null = null;
+let memoryBandwidth: ProbeResult | null = null;
 
 export function saveRecentBandwidth(bps: number): void {
   if (!bps || bps <= 0 || !Number.isFinite(bps)) return;
-  memoryBandwidth = { bps, at: Date.now() };
+  memoryBandwidth = { bps, at: Date.now(), network: networkKey() };
   if (typeof window !== "undefined" && typeof sessionStorage !== "undefined") {
     try {
+      sessionStorage.setItem(BANDWIDTH_NETWORK_KEY, networkKey());
       sessionStorage.setItem(BANDWIDTH_STORAGE_KEY, String(Math.round(bps)));
       sessionStorage.setItem(BANDWIDTH_STORAGE_TS_KEY, String(Date.now()));
     } catch {
@@ -44,9 +53,9 @@ export function getRecentBandwidth(): number | null {
     try {
       const saved = sessionStorage.getItem(BANDWIDTH_STORAGE_KEY);
       const ts = sessionStorage.getItem(BANDWIDTH_STORAGE_TS_KEY);
-      if (saved && ts) {
+      if (saved && ts && sessionStorage.getItem(BANDWIDTH_NETWORK_KEY) === networkKey()) {
         const age = Date.now() - Number(ts);
-        if (age <= SESSION_BANDWIDTH_TTL_MS) {
+        if (age >= 0 && age <= SESSION_BANDWIDTH_TTL_MS) {
           const bps = Number(saved);
           if (bps > 0 && Number.isFinite(bps)) return bps;
         }
@@ -56,7 +65,8 @@ export function getRecentBandwidth(): number | null {
     }
   }
   if (memoryBandwidth) {
-    if (Date.now() - memoryBandwidth.at <= SESSION_BANDWIDTH_TTL_MS) {
+    const age = Date.now() - memoryBandwidth.at;
+    if (age >= 0 && age <= SESSION_BANDWIDTH_TTL_MS && memoryBandwidth.network === networkKey()) {
       return memoryBandwidth.bps;
     }
   }
@@ -65,9 +75,11 @@ export function getRecentBandwidth(): number | null {
 
 export function resetRecentBandwidthForTesting(): void {
   memoryBandwidth = null;
+  cache.clear();
   if (typeof sessionStorage !== "undefined") {
     try {
       sessionStorage.removeItem(BANDWIDTH_STORAGE_KEY);
+      sessionStorage.removeItem(BANDWIDTH_NETWORK_KEY);
       sessionStorage.removeItem(BANDWIDTH_STORAGE_TS_KEY);
     } catch {
       // ignore
@@ -76,16 +88,23 @@ export function resetRecentBandwidthForTesting(): void {
 }
 
 const cache = new Map<string, ProbeResult>();
+const pendingProbes = new Map<string, Promise<void>>();
+
+export function titleProbePending(assetId: string): boolean {
+  return pendingProbes.has(assetId);
+}
 
 export function getProbedBandwidth(assetId: string): number | null {
   const hit = cache.get(assetId);
   if (hit) {
-    if (Date.now() - hit.at <= CACHE_TTL_MS) {
+    const age = Date.now() - hit.at;
+    if (age >= 0 && age <= CACHE_TTL_MS && hit.network === networkKey()) {
+      if (memoryBandwidth && memoryBandwidth.at > hit.at) return getRecentBandwidth();
       return hit.bps;
     }
     cache.delete(assetId);
   }
-  return getRecentBandwidth();
+  return null;
 }
 
 function parseBandwidth(masterText: string): Array<{ uri: string; bw: number }> {
@@ -93,7 +112,7 @@ function parseBandwidth(masterText: string): Array<{ uri: string; bw: number }> 
   const out: Array<{ uri: string; bw: number }> = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
-    const bw = line.match(/AVERAGE-BANDWIDTH=(\d+)|BANDWIDTH=(\d+)/);
+    const bw = line.match(/AVERAGE-BANDWIDTH=(\d+)/) ?? line.match(/BANDWIDTH=(\d+)/);
     if (line.startsWith("#EXT-X-STREAM-INF:") && bw) {
       for (let j = i + 1; j < lines.length; j += 1) {
         const next = lines[j].trim();
@@ -108,8 +127,20 @@ function parseBandwidth(masterText: string): Array<{ uri: string; bw: number }> 
 
 /** Measure mid-rung segment throughput for a title using a lightweight ~512KB Range probe. Never throws. */
 export async function probeTitleBandwidth(assetId: string, ticket?: string): Promise<void> {
+  if (getProbedBandwidth(assetId) != null || getRecentBandwidth()) return;
+  const pending = pendingProbes.get(assetId);
+  if (pending) return pending;
+  const probe = measureTitleBandwidth(assetId, ticket).finally(() => pendingProbes.delete(assetId));
+  pendingProbes.set(assetId, probe);
+  return probe;
+}
+
+async function measureTitleBandwidth(assetId: string, ticket?: string): Promise<void> {
+  const network = networkKey();
+  const start = Date.now();
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), PROBE_HOP_TIMEOUT_MS);
   try {
-    if (getProbedBandwidth(assetId) != null) return;
     const resolvedTicket =
       ticket ??
       (() => {
@@ -129,7 +160,7 @@ export async function probeTitleBandwidth(assetId: string, ticket?: string): Pro
     };
     const meta = await fetchWithTimeout(
       `/api/v3/playback/${encodeURIComponent(assetId)}`,
-      { cache: "no-store", credentials: "include", headers: authHeaders },
+      { cache: "no-store", credentials: "include", headers: authHeaders, signal: controller.signal, redirect: "error" },
       PROBE_HOP_TIMEOUT_MS,
     );
     if (!meta.ok) return;
@@ -139,22 +170,26 @@ export async function probeTitleBandwidth(assetId: string, ticket?: string): Pro
       typeof window !== "undefined" && window.location?.origin
         ? window.location.origin
         : "http://localhost:3000";
-    const masterUrl = new URL(source.masterManifestUrl, origin).toString();
+    const local = (path: string, base: string) => {
+      const url = new URL(path, base);
+      if (url.origin !== origin) throw new Error("Non-local media URL");
+      return url.toString();
+    };
+    const masterUrl = local(source.masterManifestUrl, origin);
     const masterRes = await fetchWithTimeout(
       masterUrl,
-      { cache: "no-store", credentials: "include", headers: authHeaders },
+      { cache: "no-store", credentials: "include", headers: authHeaders, signal: controller.signal, redirect: "error" },
       PROBE_HOP_TIMEOUT_MS,
     );
     if (!masterRes.ok) return;
     const variants = parseBandwidth(await masterRes.text());
     if (variants.length === 0) return;
-    // With 3-rung HEVC ladder (1080p, 1440p, 2160p), index 1 is the 1440p QHD sweet spot
     const mid = variants[Math.floor(variants.length / 2)];
 
-    const playlistUrl = new URL(mid.uri, masterUrl).toString();
+    const playlistUrl = local(mid.uri, masterUrl);
     const playlistRes = await fetchWithTimeout(
       playlistUrl,
-      { cache: "no-store", credentials: "include", headers: authHeaders },
+      { cache: "no-store", credentials: "include", headers: authHeaders, signal: controller.signal, redirect: "error" },
       PROBE_HOP_TIMEOUT_MS,
     );
     if (!playlistRes.ok) return;
@@ -164,7 +199,7 @@ export async function probeTitleBandwidth(assetId: string, ticket?: string): Pro
       .map((l) => l.trim())
       .find((l) => l && !l.startsWith("#"));
     if (!segmentLine) return;
-    const segmentUrl = new URL(segmentLine, playlistUrl).toString();
+    const segmentUrl = local(segmentLine, playlistUrl);
 
     // Fast ~512KB Range request to measure real goodput without downloading a full 6MB chunk
     const started = performance.now();
@@ -172,6 +207,8 @@ export async function probeTitleBandwidth(assetId: string, ticket?: string): Pro
       segmentUrl,
       {
         cache: "no-store",
+        signal: controller.signal,
+        redirect: "error",
         credentials: "include",
         headers: {
           ...authHeaders,
@@ -180,16 +217,28 @@ export async function probeTitleBandwidth(assetId: string, ticket?: string): Pro
       },
       PROBE_HOP_TIMEOUT_MS,
     );
-    if (!segRes.ok && segRes.status !== 206) return;
+    const length = Number(segRes.headers.get("content-length"));
+    if (segRes.status !== 206 || !(length > 0 && length <= 524288)) {
+      await segRes.body?.cancel();
+      return;
+    }
     const bytes = (await segRes.arrayBuffer()).byteLength;
-    if (bytes < 16 * 1024) return;
+    if (bytes !== length || bytes < 64 * 1024) return;
     const seconds = Math.max(0.05, (performance.now() - started) / 1000);
     const bps = (bytes * 8) / seconds;
+    if (controller.signal.aborted || networkKey() !== network ||
+        (memoryBandwidth && memoryBandwidth.at >= start)) return;
     if (bps > 0 && Number.isFinite(bps)) {
-      cache.set(assetId, { bps, at: Date.now() });
+      for (const [key, value] of cache) {
+        if (Date.now() - value.at > CACHE_TTL_MS) cache.delete(key);
+      }
+      cache.set(assetId, { bps, at: Date.now(), network });
       saveRecentBandwidth(bps);
     }
   } catch {
-    // Measurement is best-effort; the player falls back to its own probe.
+    // Measurement is optional.
+  } finally {
+    clearTimeout(deadline);
+    controller.abort();
   }
 }

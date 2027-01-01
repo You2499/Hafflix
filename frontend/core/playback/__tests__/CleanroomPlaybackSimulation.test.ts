@@ -2,7 +2,7 @@ if (typeof globalThis.self === "undefined") {
   (globalThis as unknown as { self: typeof globalThis }).self = globalThis;
 }
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import Hls from "hls.js";
 import {
   calculateDynamicUpgradeHeadroom,
@@ -10,19 +10,13 @@ import {
   evaluateBbaTransition,
 } from "../HlsAdapter";
 
-/**
- * CLEANROOM SIMULATION TEST SUITE: Real Hls.js Runtime & Edge Tunnel Dynamics
- *
- * This cleanroom test bench verifies the exact network conditions, Hls.js internals,
- * and high-latency relay characteristics that caused remote users to freeze on Rung 1 (1080p)
- * despite having high download speeds.
- *
- * It uses the REAL Hls.js class instance and its actual controllers (AbrController,
- * LevelController, StreamController) rather than mock object stubs.
- */
-describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)", () => {
+function controller(hls: Hls) {
+  return (hls as unknown as {
+    levelController: { _levels: unknown[]; currentLevelIndex: number };
+  }).levelController;
+}
 
-  // Real movie asset ladder from user's library (aec7cccd4d7347ec91f5dde61b203d36)
+describe("Playback simulation with the installed hls.js controller", () => {
   const realLadder = [
     {
       attrs: { "VIDEO-RANGE": "SDR", RESOLUTION: "1920x802", "FRAME-RATE": "23.976" },
@@ -49,7 +43,7 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
   ];
 
   describe("SCENARIO 1: Bug Reproduction (BEFORE FIXES) Under Real Hls.js Runtime", () => {
-    it("proves hls.nextAutoLevel is a no-op that leaves the player permanently trapped at Rung 0", () => {
+    it("nextAutoLevel alone does not switch the active loading level", () => {
       const hls = new Hls({ enableWorker: false });
       const switchingEvents: number[] = [];
       hls.on(Hls.Events.LEVEL_SWITCHING, (_event, data) => {
@@ -57,8 +51,8 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       });
 
       // Inject the real 2-rung ladder into LevelController
-      ((hls as any).levelController as unknown as { _levels: unknown[] })._levels = realLadder;
-      (hls as any).levelController.currentLevelIndex = 0;
+      controller(hls)._levels = realLadder;
+      controller(hls).currentLevelIndex = 0;
 
       expect(hls.loadLevel).toBe(0); // Starts at 1080p
 
@@ -69,18 +63,12 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       // In real Hls.js, nextAutoLevel setter does NOT notify LevelController:
       expect(hls.loadLevel).toBe(0); // STILL AT 1080p!
       expect(switchingEvents.length).toBe(0); // NO LEVEL SWITCHING EVENT WAS EVER FIRED!
-      expect((hls as any).levelController.currentLevelIndex).toBe(0); // Level controller unchanged
+      expect(controller(hls).currentLevelIndex).toBe(0); // Level controller unchanged
 
       hls.destroy();
     });
 
-    it("reproduces the 197.9% jitter spike caused by 36s stop-and-go buffer starvation", () => {
-      // With maxMaxBufferLength: 36 on an 8s grid:
-      // 4.6 segments = 36.75s forward buffer.
-      // Hls.js ceases all fragment requests for 12.3s.
-      // TCP connection collapses to initcwnd over slow-start relay.
-      // Next fragment takes 450ms for 1MB -> ~2.2 Mbps burst.
-      // Then goes back to sleep for 12 seconds.
+    it("detects variable throughput in a bursty session", () => {
       const throughputSamplesFromBuggySession = [
         2_202_792,  // Active chunk
         500_000,    // Slow-start packet chunk
@@ -90,15 +78,7 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       ];
 
       const jitter = calculateThroughputJitter(throughputSamplesFromBuggySession);
-      // Measured coefficient of variation is high (> 0.65)
       expect(jitter).toBeGreaterThan(0.50);
-
-      // In the old code, calculateDynamicUpgradeHeadroom scaled with jitter:
-      // baseHeadroom = min(1.60, 1.30 + jitter) -> inflated to 1.60x!
-      // Even with 4 segments buffer, 1.60 * 0.88 = 1.408x required headroom!
-      // This required a 5.42 Mbps rung to have > 7.6 Mbps measured speed,
-      // which a cold slow-start 1MB chunk over throttled relay could never show!
-
     });
   });
 
@@ -111,8 +91,8 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       });
 
       // Inject the real 2-rung ladder into LevelController
-      ((hls as any).levelController as unknown as { _levels: unknown[] })._levels = realLadder;
-      (hls as any).levelController.currentLevelIndex = 0;
+      controller(hls)._levels = realLadder;
+      controller(hls).currentLevelIndex = 0;
 
       expect(hls.loadLevel).toBe(0);
 
@@ -128,21 +108,11 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
       hls.destroy();
     });
 
-    it("verifies pure BBA headroom is 1.00x on saturated buffer regardless of 200% tunnel jitter", () => {
-      // 200% volatile jitter (CV = 2.0)
-      const insaneJitter = 2.0;
-
-      // On 8.0s segment grid, 24.0s forward buffer = 3.0 segments (saturated)
-      const headroom24s = calculateDynamicUpgradeHeadroom(insaneJitter, 24.0, 8.0);
-      expect(headroom24s).toBe(1.00); // ZERO TAX / NO BARRIER!
-
-      // On 8.0s segment grid, 36.75s forward buffer = 4.6 segments (saturated)
-      const headroom36s = calculateDynamicUpgradeHeadroom(insaneJitter, 36.75, 8.0);
-      expect(headroom36s).toBe(1.00); // ZERO TAX / NO BARRIER!
-
-      // On 8.0s segment grid, 16.0s forward buffer = 2.0 segments (healthy)
-      const headroom16s = calculateDynamicUpgradeHeadroom(insaneJitter, 16.0, 8.0);
-      expect(headroom16s).toBe(1.05); // Minimal 5% margin
+    it("keeps the reserve bounded through relay bursts", () => {
+      for (const seconds of [16, 24, 36.75]) {
+        expect(calculateDynamicUpgradeHeadroom(2.0, seconds, 8)).toBe(1.2);
+      }
+      expect(calculateDynamicUpgradeHeadroom(0.1, 24, 8)).toBe(1);
     });
 
     it("verifies evaluateBbaTransition immediately promotes to 4K on saturated buffer", () => {
@@ -221,22 +191,21 @@ describe("Cleanroom Playback Simulation (Real HLS.js & Tunnel Network Physics)",
   });
 
   describe("SCENARIO 4: Extreme Jitter Injection & Volatility Resistance", () => {
-    it("proves extreme jitter cannot block upgrade when forward buffer is saturated", () => {
+    it("limits the reserve under extreme jitter", () => {
       // Volatile network sample set with 195% coefficient of variation
       const volatileSamples = [1_000_000, 45_000_000, 500_000, 60_000_000, 800_000];
       const jitter = calculateThroughputJitter(volatileSamples);
       expect(jitter).toBeGreaterThan(1.0); // Extreme jitter
 
-      // With our fix, saturated buffer grants 1.00x headroom regardless of jitter:
       const headroom = calculateDynamicUpgradeHeadroom(jitter, 30.0, 8.0);
-      expect(headroom).toBe(1.00);
+      expect(headroom).toBe(1.20);
     });
   });
 
   describe("SCENARIO 5: Manual Quality Override & Uncapped Auto Return", () => {
     it("proves manual level selection engages manual mode and returning to auto restores ABR", () => {
       const hls = new Hls({ enableWorker: false });
-      ((hls as any).levelController as unknown as { _levels: unknown[] })._levels = realLadder;
+      controller(hls)._levels = realLadder;
 
       expect(hls.autoLevelEnabled).toBe(true);
 

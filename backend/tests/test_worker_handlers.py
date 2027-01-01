@@ -100,7 +100,7 @@ def test_probe_handler_persists_duration_and_receives_context(tmp_path: Path, mo
         assert session.get(Asset, "a").duration_seconds == 12.5
 
 
-def test_optional_subtitles_do_not_block_browser_qualification(tmp_path: Path) -> None:
+def test_missing_family_manifest_blocks_browser_qualification(tmp_path: Path) -> None:
     session_factory, storage = _session(tmp_path)
     master = storage.version_dir("a", 1) / "master.m3u8"
     master.write_text("#EXTM3U\n#EXT-X-VERSION:7\n", encoding="utf-8")
@@ -152,10 +152,19 @@ def test_optional_subtitles_do_not_block_browser_qualification(tmp_path: Path) -
             previous_outputs={},
         )
 
-        assert ProductionHandlers().browser_qualification(context) == ("BROWSER_PASS",)
+        import pytest
+        with pytest.raises(RuntimeError, match="No family masters"):
+            ProductionHandlers().browser_qualification(context)
 
 
 def test_publish_handler_queries_cast_and_dispatches_convex(tmp_path: Path, monkeypatch) -> None:
+    # This unit test covers catalog dispatch. Avoid loading a multi-GB
+    # recommendation model for a mock movie with no dialogue or pictures.
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "app.analysis.embedding", SimpleNamespace(
+        embedding_engine=SimpleNamespace(embed_movie_multimodal=lambda **kw: ([], [])),
+    ))
     session_factory, storage = _session(tmp_path)
     version_dir = storage.version_dir("a", 1)
     (version_dir / "package").mkdir(parents=True, exist_ok=True)

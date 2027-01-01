@@ -8,7 +8,7 @@ const variants = [
   { name: "720p", width: 1280, height: 720, bitrate: "1800k", bandwidth: 2100000 },
 ];
 
-rmSync(resolve(process.cwd(), "public/e2e-media"), { recursive: true, force: true });
+rmSync(root, { recursive: true, force: true });
 for (const variant of variants) mkdirSync(join(root, variant.name), { recursive: true });
 
 for (const variant of variants) {
@@ -34,19 +34,16 @@ for (const variant of variants) {
       "-map",
       "1:a:0",
       "-c:v",
-      "libx264",
-      "-preset",
-      "ultrafast",
+      "h264_videotoolbox",
+      "-allow_sw", "0",
+      "-realtime", "0",
       "-profile:v",
       "main",
       "-pix_fmt",
       "yuv420p",
       "-g",
       "48",
-      "-keyint_min",
-      "48",
-      "-sc_threshold",
-      "0",
+      "-force_key_frames", "expr:gte(t,n_forced*2)",
       "-b:v",
       variant.bitrate,
       "-maxrate",
@@ -75,7 +72,7 @@ for (const variant of variants) {
       join(root, variant.name, "segment-%03d.m4s"),
       output,
     ],
-    { stdio: "inherit" },
+    { stdio: "inherit", timeout: 60000 },
   );
 }
 

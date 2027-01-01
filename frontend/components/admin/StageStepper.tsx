@@ -8,14 +8,12 @@ import { formatDuration } from "@/lib/formatters";
 
 interface StageStepperProps {
   currentStage: string;
-  progressPercent: number;
   status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
   stages?: JobStageRecord[];
 }
 
 export const StageStepper: React.FC<StageStepperProps> = memo(function StageStepper({
   currentStage,
-  progressPercent,
   status,
   stages = [],
 }) {
@@ -75,7 +73,7 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
                     record?.status === "COMPLETED" ||
                     (currentIdx > -1 && info.index < currentIdx);
                   const isFailed = record?.status === "FAILED";
-                  const stageProgress = record?.progress_percent ?? (isCurrent ? progressPercent : 0);
+                  const stageProgress = record?.progress_percent ?? 0;
                   const clampedProgress = Math.max(0, Math.min(100, stageProgress));
 
                   return (
@@ -123,7 +121,7 @@ export const StageStepper: React.FC<StageStepperProps> = memo(function StageStep
                         <div className="space-y-1 pt-1">
                           <div className="tnum flex items-center justify-between font-sans text-[10px] text-white">
                             <span>Current</span>
-                            <span>{Math.round(clampedProgress)}%</span>
+                            <span>{Math.floor(clampedProgress)}%</span>
                           </div>
                           <div className="h-1 w-full overflow-hidden rounded-[4px] bg-[#222222]">
                             <div

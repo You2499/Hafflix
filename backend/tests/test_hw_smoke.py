@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 import sys
 import time
 from pathlib import Path
@@ -65,7 +66,7 @@ def test_probe_logs_verdict_and_tail(monkeypatch) -> None:
     monkeypatch.setattr(scenes_module, "run_bounded", lambda *a, **k: (1, False, ["boom"]))
     messages: list[str] = []
     assert probe_hw_decode(Path("m.mkv"), "ffmpeg", on_log=lambda m, l="INFO": messages.append(m)) is False
-    assert any("straight to software" in m for m in messages)
+    assert any("hardware decode required" in m for m in messages)
 
 
 class _FakeProc:
@@ -106,17 +107,11 @@ def test_detect_skips_hw_attempt_when_smoke_failed(monkeypatch) -> None:
         return _FakeProc(_showinfo_lines())
 
     monkeypatch.setattr(scenes_module.subprocess, "Popen", _popen)
-    result = scenes_module._ffmpeg_detect_scenes(
-        source=Path("movie.mkv"),
-        duration=30.0,
-        threshold=27.0,
-        min_scene_len_seconds=1.0,
-        ffmpeg_binary="ffmpeg",
-        trust_hw=False,
-    )
-    assert result is not None and len(result) == 3  # 2 cuts -> 3 scenes
-    assert len(commands) == 1  # software only, no HW attempt
-    assert "-hwaccel" not in commands[0]
+    with pytest.raises(scenes_module.SceneAnalysisError, match="VideoToolbox"):
+        scenes_module._ffmpeg_detect_scenes(
+            Path("movie.mkv"), 30, 27, 1, "ffmpeg", trust_hw=False,
+        )
+    assert not commands
 
 
 def test_detect_tries_hw_first_by_default(monkeypatch) -> None:
@@ -143,7 +138,7 @@ def test_detect_scenes_auto_probes_only_when_undecided(monkeypatch, tmp_path: Pa
     src.write_bytes(b"x")
     calls: list[bool | None] = []
 
-    def _probe(source, binary, on_log=None):
+    def _probe(source, binary, on_log=None, **kwargs):
         calls.append(True)
         return False
 
@@ -155,13 +150,13 @@ def test_detect_scenes_auto_probes_only_when_undecided(monkeypatch, tmp_path: Pa
 
     monkeypatch.setattr(scenes_module, "probe_hw_decode", _probe)
     monkeypatch.setattr(scenes_module, "_ffmpeg_detect_scenes", _detect)
-    out = scenes_module.detect_scenes(src, duration_seconds=10.0)
-    assert out[0].end_seconds == 10.0
-    assert calls == [True] and seen == [False]  # probed, verdict honored
+    with pytest.raises(scenes_module.SceneAnalysisError, match="VideoToolbox"):
+        scenes_module.detect_scenes(src, duration_seconds=10.0)
+    assert calls == [True] and seen == []
 
     calls.clear()
     out = scenes_module.detect_scenes(src, duration_seconds=10.0, trust_hw=True)
-    assert calls == []  # explicit verdict skips the smoke entirely
+    assert calls == [] and seen == [True] and len(out) == 1
 
 
 def test_complexity_fast_skips_hw_when_smoke_failed(monkeypatch, tmp_path: Path) -> None:
@@ -175,8 +170,9 @@ def test_complexity_fast_skips_hw_when_smoke_failed(monkeypatch, tmp_path: Path)
 
     monkeypatch.setattr(complexity_module, "_score_scenes_fast_single_pass", _single)
     scenes = (SceneBoundary(1, 0.0, 4.0),)
-    complexity_module._score_scenes_fast(src, scenes, 2, "ffmpeg", None, None, None, None, trust_hw=False)
-    assert flags == [False]  # software only
+    with pytest.raises(RuntimeError, match="VideoToolbox"):
+        complexity_module.score_scenes(src, scenes, trust_hw=False)
+    assert not flags
 
 
 def test_smoke_env_parsing_falls_back_to_defaults(monkeypatch) -> None:

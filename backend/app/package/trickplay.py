@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.media.videotoolbox import VT_INPUT, download_filter
+
 
 @dataclass(frozen=True)
 class IFramePlaylistPlan:
@@ -28,6 +30,7 @@ def build_iframe_playlist_plan(
     height: int = 180,
     interval_seconds: float = TRICKPLAY_INTERVAL_SECONDS,
     version_token: str | None = None,
+    ten_bit: bool = False,
 ) -> IFramePlaylistPlan:
     if width <= 0 or height <= 0:
         raise ValueError("I-frame rendition dimensions must be positive")
@@ -46,16 +49,18 @@ def build_iframe_playlist_plan(
         "-hide_banner",
         "-nostdin",
         "-y",
+        *VT_INPUT,
         "-i",
         str(source),
         "-map",
-        "0:v:0",
+        "0:V:0",
         "-vf",
-        f"scale={width}:{height}:flags=lanczos,fps=1/{interval_seconds:g}",
+        f"fps=1/{interval_seconds:g}:round=up,scale_vt={width}:{height},{download_filter(ten_bit)}",
         "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
+        "h264_videotoolbox",
+        "-allow_sw", "0",
+        "-bf", "0",
+        "-b:v", "160000",
         "-g",
         "1",
         "-keyint_min",

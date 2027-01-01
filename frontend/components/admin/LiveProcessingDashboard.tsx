@@ -171,12 +171,12 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
 
       <StageStepper
         currentStage={activeJob.currentStage}
-        progressPercent={activeJob.progressPercent}
         status={activeJob.status}
         stages={stages}
       />
 
       <MetricsHUD
+        key={activeJob.id + activeJob.currentStage}
         metrics={metrics}
         etaSeconds={activeJob.etaSeconds}
         elapsedSeconds={activeJob.elapsedSeconds}
@@ -185,6 +185,7 @@ export const LiveProcessingDashboard: React.FC<LiveProcessingDashboardProps> = m
       />
 
       <RenditionLadderMonitor
+        key={[activeJob.id, activeJob.currentStage, stages.find(s => s.stage === activeJob.currentStage)?.started_at].join("/")}
         jobId={activeJob.id}
         metrics={metrics}
         logs={logs}

@@ -1,10 +1,22 @@
 from __future__ import annotations
 
-import json
-import shutil
-import subprocess
+import re
 from dataclasses import dataclass
 from pathlib import Path
+
+
+_ATTRIBUTE_RE = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
+
+
+def playlist_attributes(line: str) -> dict[str, str]:
+    try:
+        payload = line.split(":", 1)[1]
+    except IndexError:
+        return {}
+    return {
+        key: value[1:-1] if value.startswith('"') and value.endswith('"') else value
+        for key, value in _ATTRIBUTE_RE.findall(payload)
+    }
 
 
 def av1_codecs(height: int, ten_bit: bool) -> str:
@@ -20,57 +32,35 @@ def av1_codecs(height: int, ten_bit: bool) -> str:
     return f"av01.0.{level}M.{depth}"
 
 
-# ffprobe profile names to hvc1 template heads, verified against actual
-# packaged boxes (Main -> "1.6", Main 10 -> "2.4"). Only the LEVEL travels
-# from measurement; the head is stable per profile.
-_HEVC_TEMPLATE_HEAD = {"Main": "1.6", "Main 10": "2.4"}
-
-
-def measured_codecs(init_path: Path, fallback: str) -> str:
-    """CODECS string measured from a packaged init segment.
-
-    The hardcoded profile/level guesses mismatch real boxes (avc1.640028
-    vs actual 64001F on low rungs; L123 vs actual L120/L150 on HEVC) and
-    strict parsers stall on them. avcC bytes give the exact avc1 string;
-    ffprobe's level corrects the hevc template. Never raises — returns
-    the fallback on any failure.
-    """
+def measured_codecs(init_path: Path, fallback: str | None = None) -> str:
+    """Read AVCDecoderConfigurationRecord / HEVCDecoderConfigurationRecord."""
     try:
-        if not init_path.is_file():
-            return fallback
         data = init_path.read_bytes()
-        marker = data.find(b"avcC")
-        # avcC box: [size:4][type:4][configVer:1][profile:1][constraints:1][level:1]
-        if marker > 0 and marker + 8 <= len(data):
-            profile, constraints, level = data[marker + 5], data[marker + 6], data[marker + 7]
-            return f"avc1.{profile:02X}{constraints:02X}{level:02X}"
-        if b"hvcC" not in data:
-            return fallback
-        ffprobe = shutil.which("ffprobe")
-        if not ffprobe:
-            return fallback
-        out = subprocess.run(
-            [
-                ffprobe, "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "stream=codec_name,profile,level",
-                "-of", "json", str(init_path),
-            ],
-            capture_output=True,
-            timeout=30,
-        )
-        streams = json.loads(out.stdout or "{}").get("streams", [])
-        if out.returncode != 0 or not streams:
-            return fallback
-        stream = streams[0]
-        if (stream.get("codec_name") or "").lower() not in {"hevc", "h265"}:
-            return fallback
-        head = _HEVC_TEMPLATE_HEAD.get(str(stream.get("profile", "")))
-        level = stream.get("level")
-        if head is None or not isinstance(level, int) or level <= 0:
-            return fallback
-        return f"hvc1.{head}.L{level}.B0"
-    except Exception:
+        for marker in (b"avcC", b"hvcC"):
+            pos = data.find(marker)
+            if pos < 4:
+                continue
+            size = int.from_bytes(data[pos-4:pos], "big")
+            if size < 12 or pos + size - 4 > len(data):
+                break
+            box = data[pos+4:pos+size-4]
+            if box[0] != 1:
+                break
+            if marker == b"avcC":
+                return "avc1." + box[1:4].hex().upper()
+            if len(box) < 23:
+                break
+            profile = ("", "A", "B", "C")[box[1] >> 6] + str(box[1] & 31)
+            tier = "H" if box[1] & 32 else "L"
+            # HEVC compatibility flags use reversed bit order in RFC 6381.
+            flags = int(f"{int.from_bytes(box[2:6], 'big'):032b}"[::-1], 2)
+            constraints = "".join(f".{byte:02X}" for byte in box[6:12].rstrip(bytes(1)))
+            return f"hvc1.{profile}.{flags:X}.{tier}{box[12]}{constraints}"
+    except OSError:
+        pass
+    if fallback is not None:
         return fallback
+    raise ValueError(f"Missing or corrupt video configuration in {init_path.name}")
 
 
 @dataclass(frozen=True)

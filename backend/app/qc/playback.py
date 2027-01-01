@@ -13,6 +13,12 @@ class PlaybackQualificationEvidence:
     audio_start: bool
     subtitles_available: bool
     passed: bool
+    decoder: str = ""
+    hardware: bool = False
+    displayed_width: int = 0
+    displayed_height: int = 0
+    top_resolution: bool = False
+    sustained: bool = False
 
 
 def qualify_playback(

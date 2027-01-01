@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from contextlib import suppress
+from math import ceil, isfinite
 from pathlib import Path
 
 _EXTINF_RE = re.compile(r"#EXTINF:\s*([\d.]+)")
@@ -13,8 +13,7 @@ def measure_variant_bitrates(
     """Measure (peak, average) bitrate of a packaged CMAF variant.
 
     Parses ``package/<rendition_id>/playlist.m3u8`` for EXTINF durations and
-    weighs them against the on-disk segment sizes (init.mp4 included in the
-    total). Returns ``(peak_bps, average_bps)`` or ``None`` when the variant
+    weighs them against the on-disk media segments. Returns ``(peak_bps, average_bps)`` or ``None`` when the variant
     cannot be measured (missing playlist/segments), in which case callers
     fall back to the planned encode ceiling.
     """
@@ -24,12 +23,19 @@ def measure_variant_bitrates(
     except OSError:
         return None
 
+    target = 0.0
     durations: list[float] = []
     segment_names: list[str] = []
     pending: float | None = None
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
+            continue
+        if line.startswith("#EXT-X-TARGETDURATION:"):
+            try:
+                target = float(line.partition(":")[2])
+            except ValueError:
+                return None
             continue
         match = _EXTINF_RE.match(line)
         if match:
@@ -39,39 +45,42 @@ def measure_variant_bitrates(
                 pending = None
             continue
         if pending is not None and not line.startswith("#"):
+            filename = line.split("?", 1)[0]
+            if Path(filename).name != filename or filename in {"", ".", ".."}:
+                return None
             durations.append(pending)
-            segment_names.append(line.split("?", 1)[0])
+            segment_names.append(filename)
             pending = None
 
     if not durations or not segment_names:
         return None
 
-    total_bytes = 0
-    peak_bps = 0
-    total_duration = 0.0
-    variant_dir = playlist.parent
-    for name, duration in zip(segment_names, durations, strict=True):
-        if duration <= 0:
-            continue
-        segment = (variant_dir / name).resolve()
-        try:
-            size = segment.stat().st_size
-        except OSError:
-            return None
-        total_bytes += size
-        total_duration += duration
-        peak_bps = max(peak_bps, int((size * 8) / duration))
-
-    init_mp4 = variant_dir / "init.mp4"
-    with suppress(OSError):
-        total_bytes += init_mp4.stat().st_size
-
-    if total_duration <= 0 or total_bytes <= 0 or peak_bps <= 0:
+    if not all(isfinite(d) and d > 0 for d in durations):
         return None
-    average_bps = int((total_bytes * 8) / total_duration)
-    if average_bps <= 0:
+    if not isfinite(target) or target <= 0:
+        target = max(durations)
+    try:
+        sizes = [(playlist.parent / name).stat().st_size for name in segment_names]
+    except OSError:
         return None
-    return max(peak_bps, average_bps), average_bps
+    if not all(sizes):
+        return None
+
+    # RFC 8216 §4.1 measures contiguous media windows. A tiny last
+    # segment or a large initialization box must not dominate the ladder.
+    average = ceil(8 * sum(sizes) / sum(durations))
+    peak = average
+    for first in range(len(sizes)):
+        elapsed = 0.0
+        size = 0
+        for last in range(first, len(sizes)):
+            elapsed += durations[last]
+            if elapsed > 1.5 * target:
+                break
+            size += sizes[last]
+            if elapsed >= 0.5 * target:
+                peak = max(peak, ceil(8 * size / elapsed))
+    return peak, average
 
 
 def enforce_strict_ladder(values: list[int], minimum: int = 1) -> list[int]:

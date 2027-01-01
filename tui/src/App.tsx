@@ -104,6 +104,10 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
       totalTitles: 0,
     },
     publicInfo: {
+      gatewayUrl: '',
+      tunnelUrl: null,
+      tunnelStatus: 'UNKNOWN',
+      edgeProvider: 'Cloudflare',
       funnelUrl: null,
       funnelStatus: 'UNKNOWN',
       tailnet: null,
@@ -171,7 +175,7 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
         freshRenditions = fetchRenditions(dbPath, targetJob.asset_version_id);
         if (!isPausedRef.current) {
           freshLogs = fetchRecentLogs(dbPath, targetJob.id, 80);
-          freshMetrics = extractLatestMetrics(freshLogs);
+          freshMetrics = extractLatestMetrics(freshLogs.filter(row => row.stage === targetJob.current_stage));
         }
       }
 
@@ -198,7 +202,8 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
       const freshHealth: SystemHealth = {
         backendOk: backendHealth.ok,
         backendLatencyMs: backendHealth.latencyMs,
-        workerActive: isWorkerUp,
+        // A standalone worker can own the current job outside the studio supervisor.
+        workerActive: isWorkerUp || freshJobs.some(job => job.lease_active === 1),
         dbOk: true,
         totalJobs: counts.totalJobs,
         runningJobs: counts.runningJobs,
@@ -293,9 +298,12 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
     if (input === 'c') {
       const copyUrl = data.publicInfo.gatewayUrl || data.publicInfo.tunnelUrl || data.publicInfo.funnelUrl;
       if (copyUrl) {
-        copyToClipboard(copyUrl);
+        if (!copyToClipboard(copyUrl)) {
+          setStatusMessage('Clipboard unavailable');
+          return;
+        }
         setCopiedFeedback(true);
-        setStatusMessage('✔ Permanent gateway link copied to clipboard');
+        setStatusMessage('✔ Public URL copied to clipboard');
       } else {
         setStatusMessage('Gateway link not active yet');
       }
@@ -303,8 +311,8 @@ export const App: React.FC<AppProps> = ({ dbPath, backendUrl, logDir, onExit }) 
     }
 
     if (input === 't') {
-      const ok = restartFunnel();
-      setStatusMessage(ok ? '↻ Cloudflare tunnel restarting — supervisor re-attaches shortly' : '▲ Tunnel restart failed');
+      setStatusMessage('Requesting tunnel restart…');
+      void restartFunnel().then(ok => setStatusMessage(ok ? 'Tunnel restarted, waiting for URL' : 'Tunnel restart failed'));
       return;
     }
 

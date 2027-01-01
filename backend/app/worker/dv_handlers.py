@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -8,7 +9,6 @@ from sqlalchemy import select
 
 from app.db import (
     AudioRendition,
-    PlaybackQualification,
     QCReport,
     SubtitleTrack,
     VideoRendition,
@@ -17,11 +17,15 @@ from app.db import (
 from app.encode.dolby_vision import DolbyVisionDelivery, build_dolby_vision_delivery
 from app.encode.planner import VideoRenditionSpec, build_verified_plan
 from app.media.probe import ProbeError, SourceProbe, probe_file
-from app.package.bandwidth import enforce_strict_ladder, measure_variant_bitrates
-from app.package.hls import HlsAudioGroup, HlsAuthor, HlsVideoVariant, av1_codecs, write_master
-from app.qc.browser_runner import run_headless_browser_qualification
+from app.package.bandwidth import measure_variant_bitrates
+from app.package.hls import HlsAudioGroup, HlsAuthor, HlsVideoVariant, measured_codecs, write_master
+from app.domain.models import ProcessingStage
+from app.encode.encoder import Encoder
+from app.qc.decisions import decide
+from app.qc.packaged_video import check_frame_count, inspect_grid, presentation_frames, sample_centers, verify_windows
+from app.qc.identity import families, package_identity
+from app.package.incremental import video_checks
 from app.qc.manifests import validate_hls_master
-from app.qc.playback import qualify_playback
 from app.worker.vmaf_handlers import VmafProductionHandlers
 
 if TYPE_CHECKING:
@@ -57,7 +61,7 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
     def _specs(self, context: StageContext) -> dict[tuple[str, int, int], VideoRenditionSpec]:
         def _note_dolby_vision_fallback(profile: int, fallback: str) -> None:
             context.log(
-                f"[DV] Dolby Vision P{profile} source has no decodable RPU: "
+                f"[DV] Dolby Vision P{profile} uses its hardware-compatible base layer: "
                 f"verifying {fallback.upper()} outputs instead of DV",
                 "WARNING",
             )
@@ -108,6 +112,9 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
             facts: SourceProbe = probe_file(Path(row.path))
         except ProbeError as exc:
             raise RuntimeError(f"encoded rendition probe failed: {exc}") from exc
+        if (facts.video.video_codec, facts.video.width, facts.video.height) != (row.codec, row.width, row.height):
+            raise RuntimeError("Encoded video codec or dimensions differ from plan")
+        row.pixel_format = facts.video.pixel_format
         evidence: dict[str, object] = {
             "path": row.path,
             "codec": facts.video.video_codec,
@@ -175,41 +182,7 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
         for row in videos:
             spec = specs[(row.codec, row.width, row.height)]
             delivery = self._delivery_for_spec(spec)
-            if delivery is not None:
-                if delivery.profile == 8:
-                    base_codec = (
-                        "hvc1.2.4.L153.B0"
-                        if delivery.compatibility_id == 4
-                        else "hvc1.2.4.L150.B0"
-                    )
-                else:
-                    base_codec = delivery.codecs
-                variants.append(
-                    HlsVideoVariant(
-                        uri=f"package/{row.id}/playlist.m3u8",
-                        bandwidth_bps=row.bitrate_bps,
-                        average_bandwidth_bps=row.bitrate_bps,
-                        width=row.width,
-                        height=row.height,
-                        codecs=base_codec,
-                        frame_rate=row.fps,
-                        video_range=delivery.video_range,
-                        supplemental_codecs=delivery.supplemental_codecs,
-                    )
-                )
-                continue
-            video_range = self._hdr_range(spec.transfer) if spec.transfer else "SDR"
-            codecs = (
-                "hvc1.2.4.L150.B0"
-                if row.codec == "hevc" and video_range == "PQ"
-                else "hvc1.2.4.L153.B0"
-                if row.codec == "hevc" and video_range == "HLG"
-                else "hvc1.1.6.L123.B0"
-                if row.codec == "hevc"
-                else av1_codecs(row.height, video_range in ("PQ", "HLG"))
-                if row.codec == "av1"
-                else "avc1.640028"
-            )
+            video_range = delivery.video_range if delivery else self._hdr_range(spec.transfer or "bt709")
             variants.append(
                 HlsVideoVariant(
                     uri=f"package/{row.id}/playlist.m3u8",
@@ -217,9 +190,12 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
                     average_bandwidth_bps=row.bitrate_bps,
                     width=row.width,
                     height=row.height,
-                    codecs=codecs,
+                    codecs=measured_codecs(
+                        self._version_dir(context) / "package" / row.id / "init.mp4"
+                    ),
                     frame_rate=row.fps,
                     video_range=video_range,
+                    supplemental_codecs=delivery.supplemental_codecs if delivery else None,
                 )
             )
 
@@ -255,6 +231,22 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
             row.peak_bitrate_bps = variant.bandwidth_bps
             row.average_bitrate_bps = variant.average_bandwidth_bps
         context.session.commit()
+        # An HLS variant includes its selectable audio. Keep video-only
+        # measurements on the rows, and advertise the largest audio option.
+        package_dir = self._version_dir(context) / "package"
+        audio_rates = []
+        for audio in audios:
+            rates = measure_variant_bitrates(package_dir, audio.id)
+            if rates is None:
+                raise RuntimeError(f"Unable to measure packaged audio {audio.id}")
+            audio_rates.append(rates)
+        audio_peak = max((peak for peak, _ in audio_rates), default=0)
+        audio_avg = max((avg for _, avg in audio_rates), default=0)
+        measured_variants = tuple(
+            replace(v, bandwidth_bps=v.bandwidth_bps + audio_peak,
+                    average_bandwidth_bps=v.average_bandwidth_bps + audio_avg)
+            for v in measured_variants
+        )
         write_master(
             HlsAuthor(measured_variants, groups),
             self._version_dir(context) / "master.m3u8",
@@ -277,35 +269,12 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
         rendition_ids: list[str],
     ) -> tuple[HlsVideoVariant, ...]:
         package_dir = version_dir / "package"
-        measured: list[tuple[int, int]] = []
-        for variant, rendition_id in zip(variants, rendition_ids, strict=False):
-            result = measure_variant_bitrates(package_dir, rendition_id)
-            measured.append(result or (variant.bandwidth_bps, variant.average_bandwidth_bps))
-        order = sorted(
-            range(len(variants)),
-            key=lambda i: (variants[i].width * variants[i].height, variants[i].bandwidth_bps),
-        )
-        peaks = enforce_strict_ladder([measured[i][0] for i in order])
-        avgs = enforce_strict_ladder([measured[i][1] for i in order])
-        peak_by_index = {i: peak for i, peak in zip(order, peaks, strict=True)}
-        avg_by_index = {i: avg for i, avg in zip(order, avgs, strict=True)}
-        rebuilt: list[HlsVideoVariant] = []
-        for index, variant in enumerate(variants):
-            peak = peak_by_index[index]
-            avg = min(avg_by_index[index], peak)
-            rebuilt.append(
-                HlsVideoVariant(
-                    uri=variant.uri,
-                    bandwidth_bps=peak,
-                    average_bandwidth_bps=avg,
-                    width=variant.width,
-                    height=variant.height,
-                    codecs=variant.codecs,
-                    frame_rate=variant.frame_rate,
-                    video_range=variant.video_range,
-                    supplemental_codecs=variant.supplemental_codecs,
-                )
-            )
+        rebuilt = []
+        for variant, rendition_id in zip(variants, rendition_ids, strict=True):
+            rates = measure_variant_bitrates(package_dir, rendition_id)
+            if rates is None:
+                raise RuntimeError(f"Unable to measure packaged video {rendition_id}")
+            rebuilt.append(replace(variant, bandwidth_bps=rates[0], average_bandwidth_bps=rates[1]))
         return tuple(rebuilt)
 
     def _write_family_masters(
@@ -353,7 +322,11 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
                 for v in variants
                 if ("hvc1" in v.codecs or "hev1" in v.codecs)
                 and not v.supplemental_codecs
-                and v.video_range in ("PQ", "HLG")
+                and v.video_range == "PQ"
+            ],
+            "master-hevc-hlg.m3u8": [
+                v for v in variants if "hvc1" in v.codecs and v.video_range == "HLG"
+                and not v.supplemental_codecs
             ],
             "master-hevc-sdr.m3u8": [
                 v
@@ -377,6 +350,7 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
         }
         for filename, bucket in buckets.items():
             if not bucket:
+                (self._version_dir(context) / filename).unlink(missing_ok=True)
                 continue
             write_master(
                 _Author(tuple(bucket), groups),
@@ -386,22 +360,21 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
     def qc(self, context: StageContext) -> tuple[str, ...]:
         asset, version, _ = self._records(context)
 
-        # Checkpoint resume check
-        existing_qc = context.session.scalar(
-            select(QCReport).where(
-                QCReport.asset_version_id == version.id,
-                QCReport.passed.is_(True),
-            )
-        )
-        if existing_qc is not None:
-            context.log("[QC] Verified existing passing QCReport for version (Checkpoint resume)", "INFO")
-            context.update_progress(100.0, {"step": "QC passed (checkpoint resume)", "speed": "Resume"})
-            return ("QC_PASS", "DV_HDR_OUTPUTS_VERIFIED")
-
+        root = self._version_dir(context)
         context.log("[QC] Running full production QC across video, audio, subtitles, and Dolby Vision metadata...", "INFO")
         context.update_progress(10.0, {"step": "Initiating deep QC"})
         master = self._version_dir(context) / "master.m3u8"
         manifest_valid, failures = validate_hls_master(master)
+        family_names = families(root)
+        if not family_names:
+            raise RuntimeError("No family masters to qualify")
+        for family in family_names:
+            ok, problems = validate_hls_master(root / f"master-{family}.m3u8", inspect_asset=False)
+            if not ok:
+                manifest_valid = False
+                failures += problems
+        if not manifest_valid:
+            raise RuntimeError(f"Manifest verification failed: {failures[:5]}")
         specs = self._specs(context)
         videos = tuple(
             context.session.scalars(
@@ -423,11 +396,67 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
         context.update_progress(20.0, {"step": "Master manifest validated", "manifest_valid": manifest_valid})
 
         output_evidence = []
-        valid_videos = [r for r in videos if (r.codec, r.width, r.height) in specs]
+        search = context.previous_outputs.get(ProcessingStage.QUALITY_SEARCH, ())
+        analysis = context.previous_outputs.get(ProcessingStage.COMPLEXITY, ())
+        samples = [float(s.split(":")[1]) for s in search if s.startswith("WINDOW:")]
+        search_windows = {
+            key: json.loads(value) for line in search if line.startswith("SEARCH_WINDOW:")
+            for _, key, value in [line.split(":", 2)]
+        }
+        motion = [float(s.split(":")[1]) for s in analysis if s.startswith("MOTION_PEAK:")]
+        detail = [float(s.split(":")[1]) for s in analysis if s.startswith("DETAIL_PEAK:")]
+        allocations = self._scene_rates_from_outputs(search)
+        reference_grid = None
+        source = self._source(context)
+        probe = self._probe(context).video
+        expected_frames, rounding = presentation_frames(source, self._probe(context))
+        context.heartbeat()
+        valid_videos = sorted(
+            (r for r in videos if (r.codec, r.width, r.height) in specs),
+            key=lambda r: (-r.width, r.codec),
+        )
+        covered: list[float] = []
         context.log(f"[QC] [2/4] Verifying {len(valid_videos)} video rendition bitstreams & Dolby Vision metadata on disk...", "INFO")
         for idx, row in enumerate(valid_videos, start=1):
             spec = specs[(row.codec, row.width, row.height)]
             res = self._verify_rendition(row, self._delivery_for_spec(spec))
+            grid, longest = inspect_grid(root / "package" / row.id)
+            boundaries = [frame for _, frame, _ in grid]
+            boundaries.append(grid[-1][1] + grid[-1][2])
+            check_frame_count(expected_frames, boundaries[-1], f"{row.codec} {row.height}p", rounding)
+            if reference_grid is not None and (len(boundaries) != len(reference_grid)
+                    or any(abs(a - b) > 1 for a, b in zip(boundaries, reference_grid))):
+                raise RuntimeError(f"Unaligned switch points for {row.codec} {row.width}")
+            reference_grid = boundaries
+            scenes = allocations.get(row.id, ())
+            chunks = Encoder._cap_chunks(Encoder._chunk_allocations(scenes)) if scenes else []
+            joins = [start for start, _, _ in reversed(chunks[1:])]
+            centers = sample_centers(motion, detail, joins, analysis, idx - 1)
+            windows = verify_windows(
+                source, spec, grid, probe.fps or 24., probe.vfr, centers, samples,
+                self.services.ffmpeg_binary, context.heartbeat, context.is_cancel_requested,
+                worst_search=search_windows[row.id]["timestamp"], previous=tuple(covered),
+            )
+            recheck = windows.pop()
+            covered.extend(w["timestamp"] for w in windows if w["independent"])
+            worst = min(windows, key=lambda window: window["score"])
+            checks = video_checks(root, row)
+            verdict = decide(spec.quality_target, search_windows[row.id], checks, windows, recheck)
+            if verdict["status"] == "recheck_miss":
+                worst = recheck
+            state = verdict["status"]
+            res.update(target=spec.quality_target, **verdict, windows=windows,
+                       frames=boundaries[-1], source_frames=expected_frames, frame_tolerance=rounding,
+                       search_window=search_windows[row.id], search_recheck=recheck, chunk_checks=checks,
+                       cap_bps=spec.uhd_limit_bps or spec.max_bitrate_bps,
+                       longest_sync_run=longest, timestamp=worst["timestamp"],
+                       diagnostic_hdr=bool(spec.transfer in {"smpte2084", "arib-std-b67"}),
+                       rate=row.bitrate_bps, width=row.width, height=row.height)
+            context.log(
+                f"[QC] {row.codec} {row.width} packaged score {worst['score']:.2f} "
+                f"at {worst['timestamp']:.3f}s, target {spec.quality_target}: {state}",
+                "SUCCESS" if state == "met" else "WARNING",
+            )
             output_evidence.append(res)
             pct = round(20.0 + (idx / len(valid_videos)) * 50.0, 1)
             dv_tag = " (Dolby Vision verified)" if res.get("verified_dolby_vision") else ""
@@ -442,15 +471,21 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
 
         passed = (
             manifest_valid
-            and bool(valid_videos)
+            and all(item["status"] in {"met", "cap_miss"} for item in output_evidence)
+            and len(valid_videos) == len(videos) == len(specs) > 0
+            and {(row.codec, row.width, row.height) for row in videos} == set(specs)
             and all(row.ready and Path(row.path).is_file() for row in valid_videos)
             and bool(audios)
             and all(row.ready and Path(row.path).is_file() for row in audios)
             and all(track.valid and Path(track.webvtt_path).is_file() for track in subtitles)
         )
         report = {
+            "package_identity": package_identity(root, version.source_sha256),
+            "families": family_names,
             "manifest": {"passed": manifest_valid, "failures": failures},
             "video_renditions": output_evidence,
+            "scoring_models": ["vmaf_v0.6.1", "vmaf_4k_v0.6.1 (UHD only)"],
+            "quality_status": ("failed" if not passed else "review" if any(r["status"] != "met" for r in output_evidence) else "met"),
             "audio_renditions": len(audios),
             "subtitle_tracks": len(subtitles),
             "dv_source": self._probe(context).video.dolby_vision,
@@ -460,7 +495,7 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
         }
         context.session.merge(
             QCReport(
-                id=self._id(asset.id, "qc"),
+                id=self._id(version.id, "qc"),
                 asset_version_id=version.id,
                 passed=passed,
                 report_json=serialize_json(report),
@@ -468,76 +503,14 @@ class DolbyVisionProductionHandlers(VmafProductionHandlers):
         )
         context.session.commit()
         if not passed:
+            missed = [f"{item['codec']} {item['height']}p {item['score']:.2f}/{item['target']:g}"
+                      for item in output_evidence if item["status"] not in {"met", "cap_miss"}]
+            if missed:
+                raise RuntimeError("Packaged quality below target at final samples: " + ", ".join(missed))
             raise RuntimeError("asset QC failed")
         context.log(f"[QC] Quality control passed: {len(videos)} video, {len(audios)} audio, {len(subtitles)} subtitle tracks verified compliant", "SUCCESS")
         context.update_progress(100.0, {"step": "QC passed", "speed": "Verified"})
         return ("QC_PASS", "DV_HDR_OUTPUTS_VERIFIED")
-
-    def browser_qualification(self, context: StageContext) -> tuple[str, ...]:
-        asset, version, _ = self._records(context)
-
-        # Checkpoint resume check
-        existing = context.session.scalar(
-            select(PlaybackQualification).where(
-                PlaybackQualification.asset_version_id == version.id,
-                PlaybackQualification.passed.is_(True),
-            )
-        )
-        if existing is not None:
-            context.log(f"[BROWSER_QC] Verified existing passing playback qualification for {existing.browser} (Checkpoint resume)", "INFO")
-            context.update_progress(100.0, {"step": "Browser qualified (checkpoint resume)", "speed": "Resume"})
-            return ("BROWSER_PASS", f"CAPABILITY_FAMILY:{existing.capability_family}")
-
-        master = self._version_dir(context) / "master.m3u8"
-        master_text = master.read_text(encoding="utf-8") if master.is_file() else ""
-        source = self._probe(context).video
-        dv_signaled = 'SUPPLEMENTAL-CODECS="dvh1.' in master_text
-        capability_family = (
-            "dolby-vision"
-            if source.dolby_vision and dv_signaled
-            else "hdr10"
-            if "VIDEO-RANGE=PQ" in master_text
-            else "hlg"
-            if "VIDEO-RANGE=HLG" in master_text
-            else "h264-sdr"
-        )
-        context.log(f"[BROWSER_QC] Launching headless Chromium qualification for {capability_family}...", "INFO")
-        context.update_progress(20.0, {"step": "Starting ephemeral server"})
-        context.log("[BROWSER_QC] [1/3] Ephemeral HTTP range server initialized", "INFO")
-        context.update_progress(45.0, {"step": "Executing browser test harness"})
-        context.log("[BROWSER_QC] [2/3] Running headless browser test harness (testing MSE buffer append)...", "INFO")
-        evidence = run_headless_browser_qualification(
-            self._version_dir(context),
-            capability_family=capability_family,
-        )
-        enriched = evidence.__dict__ | {
-            "manifest_dv_signaled": dv_signaled,
-            "manifest_video_range": (
-                "PQ"
-                if "VIDEO-RANGE=PQ" in master_text
-                else "HLG"
-                if "VIDEO-RANGE=HLG" in master_text
-                else "SDR"
-            ),
-        }
-        context.session.add(
-            PlaybackQualification(
-                id=self._id(asset.id, "browser-qualification"),
-                asset_version_id=version.id,
-                browser=evidence.browser,
-                platform=evidence.platform,
-                capability_family=evidence.capability_family,
-                passed=evidence.passed,
-                evidence_json=json.dumps(enriched, sort_keys=True),
-            )
-        )
-        context.session.commit()
-        if not evidence.passed:
-            raise RuntimeError("browser qualification failed")
-        drift_str = f" (PTS drift: {evidence.pts_drift_ms:.1f}ms)" if hasattr(evidence, "pts_drift_ms") else ""
-        context.log(f"[BROWSER_QC] [3/3] Playback qualified: browser={evidence.browser}, family={capability_family}{drift_str}", "SUCCESS")
-        context.update_progress(100.0, {"step": "Browser qualified", "speed": "Qualified"})
-        return ("BROWSER_PASS", f"CAPABILITY_FAMILY:{capability_family}")
 
 
 def build_production_handlers(services=None):

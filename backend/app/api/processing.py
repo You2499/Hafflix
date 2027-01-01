@@ -16,6 +16,7 @@ from app.domain.models import JobStatus, ProcessingJobCard, ProcessingStage, Tit
 from app.encode.labels import label_rendition
 from app.storage.filesystem import LibraryStorage, media_file_url, version_artwork_url
 from app.worker.broker import log_broker
+from app.worker.progress import progress, weights_for
 from app.worker.scheduler import JobScheduler
 
 router = APIRouter(prefix="/api/v3/processing", tags=["processing"])
@@ -329,6 +330,8 @@ def resume_processing_job(
                 detail=f"Job {job_id} not found",
             )
 
+        if job.status not in (JobStatus.CANCELLED.value, JobStatus.FAILED.value):
+            raise HTTPException(status_code=409, detail="Only cancelled or failed jobs can be resumed")
         stages = JobScheduler.ensure_stage_records(session, job_id)
         stage_names = [s.stage for s in stages]
 
@@ -368,6 +371,8 @@ def resume_processing_job(
 
         job.status = JobStatus.QUEUED.value
         job.current_stage = target_stage
+        job.progress_percent = progress(stages, weights_for(stages, {}, None))
+        job.eta_seconds = None
         job.cancel_requested = False
         job.error_message = None
         job.claimed_by = None
@@ -405,7 +410,14 @@ def cancel_processing_job(job_id: str) -> dict[str, str]:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Job {job_id} not found",
             )
+        if job.status not in (JobStatus.QUEUED.value, JobStatus.RUNNING.value):
+            raise HTTPException(status_code=409, detail="Job is no longer active")
         job.cancel_requested = True
+        if job.status == JobStatus.QUEUED.value:
+            job.status = JobStatus.CANCELLED.value
+            job.eta_seconds = None
+            job.lease_expires_at = None
+        job.updated_at = utc_now()
         session.commit()
     log_broker.record_and_publish(job_id, job.current_stage, "WARN", "Job cancellation requested by administrator")
     return {"status": "cancel_requested", "job_id": job_id}
@@ -414,27 +426,7 @@ def cancel_processing_job(job_id: str) -> dict[str, str]:
 @router.post("/{job_id}/retry")
 def retry_processing_job(job_id: str) -> dict[str, str]:
     """Resume a failed or cancelled job from the last completed checkpoint."""
-    with SessionLocal() as session:
-        job = session.get(ProcessingJob, job_id)
-        if job is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Job {job_id} not found",
-            )
-        job.status = JobStatus.QUEUED.value
-        job.cancel_requested = False
-        job.error_message = None
-        job.claimed_by = None
-        job.lease_expires_at = None
-        job.attempt_count = 0
-        job.updated_at = utc_now()
-        asset = session.get(Asset, job.asset_id)
-        if asset is not None and asset.state == "FAILED":
-            asset.state = "PROCESSING"
-            asset.updated_at = utc_now()
-        session.commit()
-
-    log_broker.record_and_publish(job_id, job.current_stage, "INFO", "Job queued for retry from checkpoint")
+    resume_processing_job(job_id, from_stage=None)
     return {"status": "queued_for_retry", "job_id": job_id}
 
 

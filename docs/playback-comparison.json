@@ -1,0 +1,130 @@
+{
+  "player": "3.4.0",
+  "test": "Isolated Chrome on M2, published HEVC, 360 x 620 viewport, shared 20 Mbps cap, 40 ms request delay, seeded 20 Mbps estimate, seek to 2996s",
+  "columns": [
+    "media_s",
+    "displayed_width_px",
+    "load_level",
+    "measured_Mbps",
+    "reason",
+    "forward_buffer_s"
+  ],
+  "standard": {
+    "decoder": "VideoToolboxVideoDecoder",
+    "samples": [
+      [
+        "2.0",
+        2560,
+        2,
+        15.4,
+        "Checking sustained throughput",
+        "22.0"
+      ],
+      [
+        "7.0",
+        2560,
+        2,
+        14.8,
+        "Checking sustained throughput",
+        "61.0"
+      ],
+      [
+        "2996.2",
+        2560,
+        0,
+        14.8,
+        "Checking sustained throughput",
+        "1.8"
+      ],
+      [
+        "3001.2",
+        1280,
+        3,
+        15.3,
+        "Highest available quality",
+        "27.0"
+      ]
+    ],
+    "events_media_s": [
+      [
+        "waiting",
+        0
+      ],
+      [
+        "playing",
+        0.000691
+      ],
+      [
+        "waiting",
+        2996
+      ],
+      [
+        "seeked",
+        2996.000192
+      ],
+      [
+        "playing",
+        2996.000942
+      ]
+    ]
+  },
+  "budget": {
+    "decoder": "VideoToolboxVideoDecoder",
+    "samples": [
+      [
+        "2.0",
+        3840,
+        3,
+        15.2,
+        "Upcoming downloads covered",
+        "16.0"
+      ],
+      [
+        "7.0",
+        3840,
+        3,
+        15.6,
+        "Upcoming downloads covered",
+        "29.0"
+      ],
+      [
+        "2996.2",
+        3840,
+        3,
+        15.9,
+        "Upcoming downloads covered",
+        "1.8"
+      ],
+      [
+        "3001.2",
+        3840,
+        3,
+        15.6,
+        "Upcoming downloads covered",
+        "14.8"
+      ]
+    ],
+    "events_media_s": [
+      [
+        "waiting",
+        0
+      ],
+      [
+        "playing",
+        0.014181
+      ],
+      [
+        "waiting",
+        2996
+      ],
+      [
+        "seeked",
+        2996.000205
+      ],
+      [
+        "playing",
+        2996.001759
+      ]
+    ]
+  }
+}

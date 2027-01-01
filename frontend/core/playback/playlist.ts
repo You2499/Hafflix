@@ -1,5 +1,8 @@
+import { parseBudget } from "./segmentBudget";
+
 export type ParsedVariant = {
   uri: string;
+  budget?: number[];
   bandwidth: number;
   averageBandwidth: number | null;
   width: number | null;
@@ -35,6 +38,13 @@ function parseAttributes(line: string): Record<string, string> {
 export function parseMasterPlaylist(text: string, baseUrl: string): ParsedVariant[] {
   const lines = text.split(/\r?\n/);
   const variants: ParsedVariant[] = [];
+  const budgets = new Map<string, number[]>();
+  for (const line of lines) {
+    if (!line.startsWith("#VOD-BUDGET:")) continue;
+    const [, uri, data] = line.split(":", 3);
+    const budget = data && parseBudget(data);
+    if (uri && budget) budgets.set(uri, budget);
+  }
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
     if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
@@ -53,6 +63,7 @@ export function parseMasterPlaylist(text: string, baseUrl: string): ParsedVarian
     const bandwidth = Number(attrs.BANDWIDTH || 0);
     variants.push({
       uri: resolveUrl(uri, baseUrl),
+      ...(budgets.has(uri) && { budget: budgets.get(uri) }),
       bandwidth,
       averageBandwidth: attrs["AVERAGE-BANDWIDTH"]
         ? Number(attrs["AVERAGE-BANDWIDTH"])
@@ -85,118 +96,62 @@ export function matchVariant(
 }
 
 export function estimateResourceBandwidthBps(): number | null {
-  if (typeof performance === "undefined" || typeof performance.getEntriesByType !== "function") {
-    return null;
-  }
-  // Sweep the timing buffer before it fossilizes: past ~500 entries the
-  // scan costs more and the oldest samples are stale history anyway.
-  // (hls.js uses its own loader stats, never this buffer — safe to clear.)
-  try {
-    const perf = performance as Performance & { clearResourceTimings?: () => void };
-    if (typeof perf.clearResourceTimings === "function") {
-      if (performance.getEntriesByType("resource").length > 500) {
-        perf.clearResourceTimings();
-      }
-    }
-  } catch {
-    // ignore — estimation proceeds on whatever is buffered
-  }
-  const samples = getRecentResourceSegmentSamples();
-  if (!samples.length) return null;
-  return samples.reduce((sum, value) => sum + value, 0) / samples.length;
-}
-
-const recentObserverSamples: number[] = [];
-
-/**
- * Returns recent segment throughput bps samples (up to 8 samples) from
- * resource timings or observer. Used for goodput and jitter calculations.
- */
-export function getRecentResourceSegmentSamples(): number[] {
-  const samples: number[] = [];
-  try {
-    if (typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
-      const entries = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
-      for (let i = entries.length - 1; i >= 0 && samples.length < 8; i -= 1) {
-        const name = entries[i].name.toLowerCase();
-        if (
-          !name.includes(".m4s") &&
-          !name.includes(".ts") &&
-          !name.includes(".mp4") &&
-          !name.includes(".cmfv")
-        ) {
-          continue;
-        }
-        const entry = entries[i];
-        const bytes = entry.transferSize || entry.encodedBodySize;
-        const seconds =
-          entry.responseStart > 0 && entry.responseEnd > entry.responseStart
-            ? (entry.responseEnd - entry.responseStart) / 1000
-            : entry.duration / 1000;
-        if (!bytes || seconds <= 0.02) continue;
-        const bps = (bytes * 8) / seconds;
-        if (bps > 0 && Number.isFinite(bps)) samples.push(bps);
-      }
-    }
-  } catch {
-    // ignore
-  }
-  if (!samples.length && recentObserverSamples.length) {
-    return [...recentObserverSamples];
-  }
-  return samples;
+  const values = getRecentResourceSegmentSamples().sort((a, b) => a - b);
+  if (!values.length) return null;
+  const mid = Math.floor(values.length / 2);
+  return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
 }
 
 type SegmentSample = { bps: number; at: number };
-
+const recentObserverSamples: SegmentSample[] = [];
 let lastSegment: SegmentSample | null = null;
 let observerStarted = false;
 
+function segmentSample(entry: PerformanceResourceTiming): SegmentSample | null {
+  const path = entry.name.split(/[?#]/, 1)[0];
+  if (!/\.(?:m4s|ts|mp4|cmfv)$/i.test(path) || /\/(?:init[.-]|audio[/-])/i.test(path)) return null;
+  // A cache hit can have a full encodedBodySize with zero transferred bytes.
+  const bytes = entry.encodedBodySize || entry.transferSize;
+  const elapsed = entry.responseEnd - entry.responseStart;
+  const age = performance.now() - entry.responseEnd;
+  if (!(entry.transferSize > 0 && bytes >= 128 * 1024 && entry.responseStart > 0 &&
+        elapsed >= 20 && age >= 0 && age < 30_000)) return null;
+  return { bps: (bytes * 8000) / elapsed, at: Date.now() - age };
+}
+
+export function getRecentResourceSegmentSamples(): number[] {
+  startSegmentObserver();
+  const recent = recentObserverSamples.filter((sample) => Date.now() - sample.at < 30_000);
+  if (recent.length) return recent.map((sample) => sample.bps);
+  const values: number[] = [];
+  try {
+    const entries = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+    for (let i = entries.length - 1; i >= Math.max(0, entries.length - 128) && values.length < 8; i--) {
+      const sample = segmentSample(entries[i]);
+      if (sample) values.push(sample.bps);
+    }
+  } catch {
+    // Resource timing can be unavailable in private browsing.
+  }
+  return values;
+}
+
 function startSegmentObserver(): void {
-  if (observerStarted) return;
+  if (observerStarted || typeof PerformanceObserver === "undefined") return;
   observerStarted = true;
   try {
-    if (typeof PerformanceObserver === "undefined") return;
     const observer = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
-        const resource = entry as PerformanceResourceTiming;
-        if (!resource || typeof resource.name !== "string") continue;
-        const name = resource.name.toLowerCase();
-        const isSegment =
-          name.includes(".m4s") ||
-          name.includes(".ts") ||
-          name.includes(".mp4") ||
-          name.includes(".cmfv");
-        if (!isSegment) continue;
-        const bytes = resource.transferSize || resource.encodedBodySize;
-        // Same TTFB-excluded semantics as the scan path above — the two
-        // estimators must agree or ABR oscillates between them.
-        const seconds =
-          resource.responseStart > 0 && resource.responseEnd > resource.responseStart
-            ? (resource.responseEnd - resource.responseStart) / 1000
-            : resource.duration / 1000;
-        if (bytes && seconds > 0.02) {
-          const bps = (bytes * 8) / seconds;
-          if (bps > 0 && Number.isFinite(bps)) {
-            lastSegment = { bps, at: Date.now() };
-            recentObserverSamples.push(bps);
-            if (recentObserverSamples.length > 8) {
-              recentObserverSamples.shift();
-            }
-            try {
-              import("../../lib/network-probe").then(({ saveRecentBandwidth }) => {
-                saveRecentBandwidth(bps);
-              }).catch(() => {});
-            } catch {
-              // ignore
-            }
-          }
-        }
+        const sample = segmentSample(entry as PerformanceResourceTiming);
+        if (!sample) continue;
+        lastSegment = sample;
+        recentObserverSamples.push(sample);
+        if (recentObserverSamples.length > 8) recentObserverSamples.shift();
       }
     });
     observer.observe({ type: "resource", buffered: false });
   } catch {
-    // PerformanceObserver unavailable — callers fall back to entry scans.
+    // Callers can still read the performance timeline.
   }
 }
 

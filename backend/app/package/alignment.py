@@ -6,8 +6,8 @@ apart (measured: audio +4.2s Mayday, +3.4s Tony, -1.0s Invite). No player
 can fix files like that — the tail freezes on the last video frame while
 audio continues (or vice versa). So alignment happens here, at package
 time, from the segments themselves: measure true sample-exact durations
-straight from the boxes, trim every track to the shortest, rewrite the
-variant playlists, delete the dropped tail segments.
+straight from the boxes and trim excess audio to the video timeline.
+Short audio is handled by the delivery repair step. Video is immutable.
 
 No re-encode, no source needed — pure container surgery.
 """
@@ -349,14 +349,7 @@ _FRAME_EPSILON = 0.05
 
 
 def align_package_tree(package_dir: Path) -> AlignmentReport:
-    """Trim every packaged track to the shortest measured timeline.
-
-    Operates on ``package/<rendition>/playlist.m3u8`` trees: measures each
-    variant sample-exact, drops trailing segments past the minimum (never
-    below it), rewrites playlists (TARGETDURATION recomputed, ENDLIST kept)
-    and deletes the dropped segment files. Idempotent — a second run
-    measures zero spread and changes nothing.
-    """
+    """Align long audio tails without dropping video to fit a short track."""
     report = AlignmentReport()
     if not package_dir.is_dir():
         return report
@@ -374,14 +367,16 @@ def align_package_tree(package_dir: Path) -> AlignmentReport:
         return report
     report.tracks_measured = len(measured)
     durations = [duration for _, duration in measured.values()]
-    target = min(durations)
-    report.max_spread_before = max(durations) - target
-    if report.max_spread_before < _FRAME_EPSILON:
+    videos = sorted(d for kind, d in measured.values() if kind == "video")
+    report.max_spread_before = max(durations) - min(durations)
+    if (report.max_spread_before < _FRAME_EPSILON or not videos
+            or videos[-1] - videos[0] > _FRAME_EPSILON):
         report.max_spread_after = report.max_spread_before
         return report
 
-    for playlist, (_, total) in measured.items():
-        if total <= target + 0.005:
+    target = videos[len(videos) // 2]
+    for playlist, (kind, total) in measured.items():
+        if kind != "audio" or total <= target + 0.005:
             continue
         try:
             raw_lines = playlist.read_text(encoding="utf-8").splitlines()
@@ -510,8 +505,7 @@ def align_package_tree(package_dir: Path) -> AlignmentReport:
             pass
         if report.segments_dropped > 0 or report.max_spread_before > 0.05:
             try:
-                target_after = min(after)
-                clamp_subtitle_tails(package_dir, target_after, grace_seconds=_FRAME_EPSILON)
+                clamp_subtitle_tails(package_dir, target, grace_seconds=_FRAME_EPSILON)
             except Exception:
                 pass
     return report

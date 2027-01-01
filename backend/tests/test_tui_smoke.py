@@ -205,15 +205,15 @@ def test_latest_metrics_prefers_text_over_nothing() -> None:
 def test_resolve_engine_mirrors_encoder_policy() -> None:
     from app.tui import data as ops
 
-    assert ops.resolve_engine("hevc", dv_profile="8.1", use_videotoolbox=True) == "x265 CPU"
+    assert ops.resolve_engine("hevc", dv_profile="8.1", use_videotoolbox=True) == "Unsupported"
     # Tonemapped SDR rides VideoToolbox HW (tonemap+setparams stamps bt709
     # before VT) — matches Encoder._resolve_use_videotoolbox, HW-only pipeline.
     assert ops.resolve_engine("h264", tonemap=True, use_videotoolbox=True) == "VT HW"
     assert ops.resolve_engine("hevc", tonemap=True, use_videotoolbox=True) == "VT HW"
     assert ops.resolve_engine("h264", use_videotoolbox=True) == "VT HW"
     assert ops.resolve_engine("hevc", use_videotoolbox=True) == "VT HW"
-    assert ops.resolve_engine("hevc", use_videotoolbox=False) == "x265 CPU"
-    assert ops.resolve_engine("av1", use_videotoolbox=True) == "SVT CPU"
+    assert ops.resolve_engine("hevc", use_videotoolbox=False) == "Disabled"
+    assert ops.resolve_engine("av1", use_videotoolbox=True) == "Unsupported"
     assert ops.resolve_engine(None, use_videotoolbox=True) == "—"
 
 

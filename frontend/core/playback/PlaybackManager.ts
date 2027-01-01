@@ -7,6 +7,7 @@ export class PlaybackManager {
   private cleanup: (() => void) | null = null;
   private attachedVideo: HTMLVideoElement | null = null;
   private attachmentGeneration = 0;
+  private pending: { video: HTMLVideoElement; abort: AbortController } | null = null;
 
   static instance(): PlaybackManager {
     if (!PlaybackManager.active) PlaybackManager.active = new PlaybackManager();
@@ -21,28 +22,41 @@ export class PlaybackManager {
     ticket?: string,
   ): Promise<MediaFamily | null> {
     if (this.attachedVideo) this.stopCurrent(this.attachedVideo);
+    this.pending?.abort.abort();
+    const abort = new AbortController();
+    this.pending = { video, abort };
     const generation = ++this.attachmentGeneration;
     const available = Object.keys(source.mediaFamilyManifests) as MediaFamily[];
-    const family =
+    let family =
       forcedFamily && available.includes(forcedFamily)
         ? forcedFamily
-        : selectMediaFamily(capability, available);
+        : selectMediaFamily(capability, available, [], source.familyWidths);
     const manifestUrl = family
       ? source.mediaFamilyManifests[family] ?? source.masterManifestUrl
       : source.masterManifestUrl;
 
-    const cleanup = ticket
-      ? await attachHls(video, manifestUrl, capability, family, ticket)
-      : await attachHls(video, manifestUrl, capability, family);
-
-    if (generation !== this.attachmentGeneration) {
-      cleanup();
+    let cleanup: () => void;
+    try {
       try {
-        video.removeAttribute("src");
-        video.load();
-      } catch {
-        // ignore
+        cleanup = await attachHls(video, manifestUrl, capability, family, ticket, abort.signal);
+      } catch (err) {
+        // Only switch families on an explicit decoder rejection. Authentication
+        // and cancellation must propagate without a second request.
+        if (forcedFamily || abort.signal.aborted || !(err instanceof Error) ||
+            err.name !== "UnsupportedRendition" || !family) throw err;
+        const next = selectMediaFamily(capability, available, [family], source.familyWidths);
+        if (!next || !source.mediaFamilyManifests[next]) throw err;
+        family = next;
+        cleanup = await attachHls(video, source.mediaFamilyManifests[next], capability, next, ticket, abort.signal);
       }
+    } catch (error) {
+      if (abort.signal.aborted) return null;
+      throw error;
+    } finally {
+      if (this.pending?.abort === abort) this.pending = null;
+    }
+    if (generation !== this.attachmentGeneration || abort.signal.aborted) {
+      cleanup();
       return null;
     }
 
@@ -86,6 +100,11 @@ export class PlaybackManager {
   }
 
   detach(video: HTMLVideoElement): void {
+    if (this.pending?.video === video) {
+      this.pending.abort.abort();
+      this.pending = null;
+      this.attachmentGeneration++;
+    }
     if (this.attachedVideo === video) this.stopCurrent(video);
   }
 

@@ -111,8 +111,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         {activeJob ? (
           <>
             <Box gap={1} alignItems="center" flexDirection="row" flexWrap="nowrap">
-              <Text color="redBright" bold>
-                ● LIVE
+              <Text color={activeJob.lease_active ? 'redBright' : 'gray'} bold>
+                {activeJob.lease_active ? '● LIVE' : activeJob.status}
               </Text>
               <Clapperboard />
               <Text color="white" bold>
@@ -123,7 +123,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 {stageTitle}
               </Text>
               <Text color="white" bold>
-                {Math.round(activeJob.progress_percent)}%
+                {Math.floor(activeJob.progress_percent)}%
               </Text>
               {activeJob.eta_seconds && activeJob.status === 'RUNNING' && !isUltraCompact ? (
                 <Text color="#A3A3A3">
@@ -136,10 +136,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               <Box gap={1} alignItems="center" flexDirection="row" flexWrap="nowrap">
                 <Text color="#737373">[</Text>
                 <Text color="redBright" bold>
-                  {'█'.repeat(Math.min(10, Math.max(0, Math.round((activeJob.progress_percent / 100) * 10))))}
+                  {'█'.repeat(Math.min(10, Math.max(0, Math.floor((activeJob.progress_percent / 100) * 10))))}
                 </Text>
                 <Text color="#333333">
-                  {'░'.repeat(Math.max(0, 10 - Math.min(10, Math.max(0, Math.round((activeJob.progress_percent / 100) * 10)))))}
+                  {'░'.repeat(Math.max(0, 10 - Math.min(10, Math.max(0, Math.floor((activeJob.progress_percent / 100) * 10)))))}
                 </Text>
                 <Text color="#737373">]</Text>
               </Box>

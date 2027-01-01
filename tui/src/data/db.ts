@@ -56,6 +56,9 @@ export function fetchJobs(dbPath: string): ProcessingJob[] {
     const rows = db.prepare(`
       SELECT j.id, j.asset_id, j.asset_version_id, j.status, j.current_stage,
              j.progress_percent, j.eta_seconds, j.error_message, j.claimed_by,
+             CASE WHEN j.status = 'RUNNING' AND length(j.claimed_by) > 0
+                    AND julianday(j.lease_expires_at) > julianday('now')
+                  THEN 1 ELSE 0 END AS lease_active,
              j.created_at, j.updated_at, a.title AS title,
              (SELECT SUM(
                 CASE 

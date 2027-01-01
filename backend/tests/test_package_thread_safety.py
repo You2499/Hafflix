@@ -8,9 +8,8 @@ non-main thread. Under parallel load the shared session wedged with
 Contract under test:
 1. ``ProcessExecutor.run`` invokes an optional ``pump`` callback repeatedly
    on the calling thread while the subprocess runs.
-2. The package monitor path never touches ``context`` (session) off-thread —
-   enforced by AST: ``_monitor_fragments`` in ``handlers.py`` must not
-   reference the ``context`` name at all.
+2. Fragment monitoring is performed directly by the executor pump, without
+   spawning another monitor that might call a session from a different thread.
 """
 
 import ast
@@ -51,23 +50,10 @@ def test_executor_pump_exception_does_not_fail_run() -> None:
     assert result.returncode == 0
 
 
-def _monitor_function_source() -> ast.FunctionDef:
-    path = Path(__file__).resolve().parents[1] / "app" / "worker" / "handlers.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "_monitor_fragments":
-            return node
-    raise AssertionError("_monitor_fragments not found in handlers.py")
-
-
-def test_package_monitor_never_touches_session() -> None:
-    func = _monitor_function_source()
-    contexts = [
-        node.id
-        for node in ast.walk(func)
-        if isinstance(node, ast.Name) and node.id == "context"
-    ]
-    assert contexts == [], (
-        "package monitor thread references 'context' "
-        "(session use off the main thread wedges transactions)"
-    )
+def test_package_pumps_progress_without_a_monitor_thread() -> None:
+    path = Path(__file__).resolve().parents[1] / "app"
+    for file, function in (("worker/handlers.py", "package"), ("package/incremental.py", "package_track")):
+        tree = ast.parse((path / file).read_text(encoding="utf-8"))
+        func = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == function)
+        assert not any(isinstance(n, ast.Attribute) and n.attr == "Thread" for n in ast.walk(func))
+    assert any(isinstance(n, ast.keyword) and n.arg == "pump" for n in ast.walk(func))

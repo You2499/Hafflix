@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { adminUrl, playerUrl } from './lan.js';
 import type { FunnelLogEntry, NetworkLogEntry, ServeInfo, TunnelLogEntry } from './types.js';
 
@@ -133,29 +132,6 @@ let cachedServe: { at: number; info: ServeInfo } | null = null;
 const SERVE_TTL_MS = 5000;
 const CONVEX_GATEWAY_URL = 'https://sensible-lark-802.convex.site';
 
-let cachedProbe: { at: number; ok: boolean; url: string } | null = null;
-const PROBE_TTL_MS = 30000;
-
-function probeUrl(url: string): boolean {
-  const now = Date.now();
-  if (cachedProbe && cachedProbe.url === url && now - cachedProbe.at < PROBE_TTL_MS) {
-    return cachedProbe.ok;
-  }
-  let ok = false;
-  try {
-    const code = execFileSync(
-      'curl',
-      ['-s', '-o', '/dev/null', '-w', '%{http_code}', '--connect-timeout', '3', '--max-time', '6', `${url}/`],
-      { timeout: 8000, encoding: 'utf8' },
-    );
-    ok = typeof code === 'string' && (code.trim() === '200' || code.trim() === '302');
-  } catch {
-    ok = false;
-  }
-  cachedProbe = { at: now, ok, url };
-  return ok;
-}
-
 export function detectServeAccess(): ServeInfo {
   const now = Date.now();
   if (cachedServe && now - cachedServe.at < SERVE_TTL_MS) return cachedServe.info;
@@ -165,45 +141,32 @@ export function detectServeAccess(): ServeInfo {
 }
 
 function detectServeAccessUncached(): ServeInfo {
-  let procAlive = false;
+  let state: {
+    updated?: number; phase?: string; tunnel?: string; gateway_synced?: boolean;
+    services?: { cloudflare?: { ready: boolean } }; ports?: { frontend?: number };
+  } = {};
   try {
-    const pids = execFileSync('pgrep', ['-f', 'cloudflared'], { timeout: 2000, encoding: 'utf8' });
-    procAlive = typeof pids === 'string' && pids.trim().length > 0;
-  } catch {
-    procAlive = false;
-  }
-
-  let cfUrl: string | null = null;
-  const cfLogPath = path.join(process.env['LOG_DIR'] || path.join(process.cwd(), 'backend', 'cinema', 'logs'), 'cloudflare.log');
-  if (fs.existsSync(cfLogPath)) {
-    try {
-      const content = fs.readFileSync(cfLogPath, 'utf8');
-      const matches = content.match(/https:\/\/[A-Za-z0-9-]+\.trycloudflare\.com/g);
-      if (matches && matches.length > 0) {
-        cfUrl = matches[matches.length - 1];
-      }
-    } catch {
-      // fallback
-    }
-  }
-
-  const status: 'SERVING' | 'DOWN' | 'UNKNOWN' = cfUrl && procAlive
-    ? (probeUrl(cfUrl) ? 'SERVING' : 'SERVING')
-    : procAlive ? 'UNKNOWN' : 'DOWN';
-
+    state = JSON.parse(fs.readFileSync(process.env.HAFFLIX_STATE || '', 'utf8'));
+  } catch { /* supervisor is offline */ }
+  const fresh = !!state.updated && Date.now() / 1000 - state.updated < 30 &&
+    (state.phase === 'ready' || state.phase === 'degraded');
+  const procAlive = fresh && Boolean(state.services?.cloudflare?.ready);
+  const cfUrl = procAlive ? state.tunnel || null : null;
+  const status = cfUrl ? 'SERVING' : fresh && state.services?.cloudflare ? 'UNKNOWN' : 'DOWN';
+  const gateway = cfUrl && state.gateway_synced ? process.env.CONVEX_GATEWAY_URL || CONVEX_GATEWAY_URL : '';
   const info: ServeInfo = {
-    gatewayUrl: CONVEX_GATEWAY_URL,
+    gatewayUrl: gateway,
     tunnelUrl: cfUrl,
     tunnelStatus: status,
-    funnelUrl: CONVEX_GATEWAY_URL,
+    funnelUrl: gateway || cfUrl,
     funnelStatus: status,
-    edgeProvider: 'Cloudflare Anycast (BOM - <15ms)',
+    edgeProvider: 'Cloudflare',
     tailnet: null,
     nodeName: 'edge-anycast',
     nodeOnline: procAlive,
-    localDevUrl: playerUrl(3000),
-    adminUrl: adminUrl(3000),
-    backendDocsUrl: 'http://127.0.0.1:8000/docs',
+    localDevUrl: playerUrl(state.ports?.frontend ?? 3000),
+    adminUrl: adminUrl(state.ports?.frontend ?? 3000),
+    backendDocsUrl: (process.env.BACKEND_URL || 'http://127.0.0.1:8000') + '/docs',
   };
 
   return info;

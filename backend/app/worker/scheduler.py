@@ -3,10 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, case, select, update
 from sqlalchemy.orm import Session
 
-from app.db import JobStage, ProcessingJob, utc_now
+from app.db import Asset, JobStage, ProcessingJob, utc_now
 from app.domain.models import JobStatus, ProcessingStage
 from app.domain.stages import OFFLINE_STAGE_ORDER
 
@@ -56,6 +56,7 @@ class JobScheduler:
             .where(
                 ProcessingJob.status == JobStatus.QUEUED.value,
                 ProcessingJob.cancel_requested.is_(False),
+                ProcessingJob.lease_expires_at.is_(None) | (ProcessingJob.lease_expires_at <= now),
             )
             .order_by(ProcessingJob.created_at, ProcessingJob.id)
             .limit(1)
@@ -72,6 +73,7 @@ class JobScheduler:
                 status=JobStatus.RUNNING.value,
                 claimed_by=worker_id,
                 lease_expires_at=lease_expires_at,
+                eta_seconds=None,
                 attempt_count=ProcessingJob.attempt_count + 1,
                 updated_at=now,
             )
@@ -96,6 +98,9 @@ class JobScheduler:
     @staticmethod
     def requeue_expired(session: Session) -> int:
         now = utc_now()
+        exhausted = and_(ProcessingJob.attempt_count >= ProcessingJob.max_attempts,
+                         ProcessingJob.cancel_requested.is_(False))
+        reason = "Worker lost its lease and exhausted the retry limit"
         statement = (
             update(ProcessingJob)
             .where(
@@ -109,19 +114,31 @@ class JobScheduler:
                 ),
             )
             .values(
-                status=JobStatus.QUEUED.value,
+                status=case((exhausted, JobStatus.FAILED.value), else_=JobStatus.QUEUED.value),
+                error_message=case((exhausted, reason), else_=ProcessingJob.error_message),
+                eta_seconds=None,
                 claimed_by=None,
                 lease_expires_at=None,
                 updated_at=now,
             )
         )
-        result = session.execute(statement)
+        expired = session.execute(statement.returning(
+            ProcessingJob.id, ProcessingJob.asset_id, ProcessingJob.status
+        )).all()
+        for job_id, asset_id, new_status in expired:
+            if new_status == JobStatus.FAILED.value:
+                session.execute(update(JobStage).where(
+                    JobStage.job_id == job_id, JobStage.status == "RUNNING",
+                ).values(status="FAILED", error_message=reason, finished_at=now))
+                session.execute(update(Asset).where(
+                    Asset.id == asset_id, Asset.state == "PROCESSING", Asset.master_manifest_url.is_(None),
+                ).values(state="FAILED", updated_at=now))
         cancelled = update(ProcessingJob).where(
             ProcessingJob.status == JobStatus.QUEUED.value,
             ProcessingJob.cancel_requested.is_(True),
         ).values(status=JobStatus.CANCELLED.value, updated_at=now)
         session.execute(cancelled)
-        return result.rowcount or 0
+        return len(expired)
 
     @staticmethod
     def renew_lease(session: Session, job: ProcessingJob, lease_seconds: int) -> None:
@@ -133,6 +150,8 @@ class JobScheduler:
 
     @staticmethod
     def release_claim(job: ProcessingJob) -> None:
+        if job.status != JobStatus.COMPLETED.value:
+            job.eta_seconds = None
         job.claimed_by = None
         job.lease_expires_at = None
         job.updated_at = utc_now()

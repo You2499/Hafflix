@@ -88,12 +88,12 @@ export const JobsTable: React.FC<JobsTableProps> = ({
           : titleRaw;
 
         const pct = Math.max(0, Math.min(100, job.progress_percent));
-        const filled = Math.round((pct / 100) * barWidth);
+        const filled = Math.floor((pct / 100) * barWidth);
         const empty = Math.max(0, barWidth - filled);
 
         let statusIcon = <Hourglass />;
         let statusColor = 'gray';
-        let statusBadge = job.status;
+        let statusBadge: string = job.status;
         if (job.status === 'RUNNING') {
           statusIcon = <Play />;
           statusColor = 'greenBright';
@@ -164,7 +164,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
               </Text>
               <Text color="#737373">] </Text>
               <Text color="white">
-                {`${Math.round(pct)}%`.padStart(4)}
+                {`${Math.floor(pct)}%`.padStart(4)}
               </Text>
             </Box>
 

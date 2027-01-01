@@ -1,13 +1,12 @@
-import { execSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 export async function checkBackendHealth(backendUrl: string): Promise<{ ok: boolean; latencyMs: number | null }> {
   const url = `${backendUrl.replace(/\/+$/, '')}/healthz`;
   const start = performance.now();
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 1800);
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeout);
+    const res = await fetch(url, { signal: AbortSignal.timeout(1800) });
+    await res.body?.cancel();
     const latencyMs = Math.round(performance.now() - start);
     return { ok: res.ok, latencyMs };
   } catch {
@@ -18,10 +17,7 @@ export async function checkBackendHealth(backendUrl: string): Promise<{ ok: bool
 export async function retryJob(backendUrl: string, jobId: string): Promise<{ ok: boolean; message: string }> {
   const url = `${backendUrl.replace(/\/+$/, '')}/api/v3/processing/${encodeURIComponent(jobId)}/retry`;
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(url, { method: 'POST', signal: controller.signal });
-    clearTimeout(timeout);
+    const res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(5000) });
     const text = await res.text();
     return { ok: res.ok, message: text || (res.ok ? 'Job queued for retry' : 'Failed to retry job') };
   } catch (err: any) {
@@ -31,23 +27,7 @@ export async function retryJob(backendUrl: string, jobId: string): Promise<{ ok:
 
 export function copyToClipboard(text: string): boolean {
   try {
-    const proc = spawn('pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'] });
-    proc.stdin.write(text);
-    proc.stdin.end();
-    return true;
-  } catch {
-    try {
-      execSync(`printf "%s" "${text.replace(/"/g, '\\"')}" | pbcopy 2>/dev/null`);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
-
-export function openInBrowser(url: string): boolean {
-  try {
-    spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    execFileSync('pbcopy', [], {input: text, timeout: 1500});
     return true;
   } catch {
     return false;
@@ -57,14 +37,23 @@ export function openInBrowser(url: string): boolean {
 let cachedWorker: { at: number; up: boolean } | null = null;
 const WORKER_TTL_MS = 5000;
 
-export function restartTunnel(): boolean {
-  // SIGTERM cloudflared; start.sh's supervisor re-attaches within seconds.
-  try {
-    execSync('pkill -f "cloudflared" 2>/dev/null || true');
-    return true;
-  } catch {
-    return false;
-  }
+export function openInBrowser(url: string): boolean {
+  if (!/^https?:\/\//.test(url)) return false;
+  const child = spawn('open', [url], { stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+  return !!child.pid;
+}
+
+let restarting: Promise<boolean> | undefined;
+
+export function restartTunnel(): Promise<boolean> {
+  const { HAFFLIX_CONTROL: script, HAFFLIX_PYTHON: python } = process.env;
+  if (!script || !python) return Promise.resolve(false);
+  restarting ??= new Promise<boolean>(resolve => {
+    execFile(python, [script, 'tunnel'], { timeout: 16000 }, error => resolve(!error));
+  }).finally(() => { restarting = undefined; });
+  return restarting;
 }
 
 export const restartFunnel = restartTunnel;
@@ -76,8 +65,8 @@ export function checkWorkerRunning(): boolean {
   const now = Date.now();
   if (cachedWorker && now - cachedWorker.at < WORKER_TTL_MS) return cachedWorker.up;
   try {
-    const stdout = execSync('pgrep -f "app\\.worker\\.cli" 2>/dev/null || true').toString().trim();
-    cachedWorker = { at: now, up: stdout.length > 0 };
+    const status = JSON.parse(readFileSync(process.env.HAFFLIX_STATE || '', 'utf8'));
+    cachedWorker = { at: now, up: Boolean(status.services?.worker?.ready && now / 1000 - status.updated < 30) };
     return cachedWorker.up;
   } catch {
     cachedWorker = { at: now, up: false };

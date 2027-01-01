@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Movie storage planner · The Social Reckoning</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f1;color:#152d35;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}main{max-width:970px;padding:36px clamp(16px,5vw,50px) 48px;margin:auto}
+header{border-top:4px solid #174b50;padding-top:14px}small,footer,.note{font-size:14px;color:#52676b}header small{letter-spacing:.09em;text-transform:uppercase;font-weight:600}h1{font:normal clamp(36px,5.6vw,56px)/1.03 Georgia,serif;letter-spacing:-.04em;margin:19px 0 8px}h2{font-size:22px;line-height:1.2;letter-spacing:-.025em;margin:0 0 12px}p{margin:6px 0 15px}
+section{border-top:1px solid #c3ceca;padding:23px 0}header p{margin-bottom:25px}strong,output{font-weight:650}input{accent-color:#12665c;cursor:pointer;vertical-align:middle}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px;margin:12px 0 16px}input[type=number]{width:4.6em;color:inherit;border:1px solid #8da5a0;border-radius:6px;font:inherit;background:white;padding:4px 6px}input[type=checkbox]{width:18px;height:18px;margin:0 5px 2px 0}
+label{cursor:pointer}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:18px 20px;background:#173d41;color:#fff;border-radius:9px}
+.stats span{font-size:14px;color:#d0e3e2;display:block}.stats output{display:block;font-size:clamp(20px,3vw,30px);letter-spacing:-.03em}.stats div:last-child output{color:#97e8bd}
+.row{display:grid;grid-template-columns:135px minmax(0,1fr) 96px;align-items:center;gap:12px;margin:9px 0;font-size:15px}.row b{text-align:right;font-size:14px;font-weight:600}.track{background:#e3e8e4;border-radius:3px;overflow:hidden}.bar{height:13px;background:#2d7b79}.big .bar{height:23px}.current{background:#74858d}.proposed{background:#128466}.avc{background:#906130}.aac{background:#697790}.head{display:flex;gap:10px;align-items:baseline;justify-content:space-between}.head strong{color:#006951;white-space:nowrap}
+#dist{margin:16px 0}.note{margin:13px 0 0}footer{border-top:1px solid #c3ceca;padding-top:16px}a{color:#115950}
+@media(max-width:630px){main{padding-top:18px}.stats{grid-template-columns:1fr;padding:14px;gap:6px}.stats div{display:flex;align-items:center;justify-content:space-between;gap:5px}.row{grid-template-columns:107px minmax(0,1fr) 78px;gap:6px;font-size:13px}.row b{font-size:12px}.head{display:block}.head strong{display:block;margin:-4px 0 12px}}
+</style></head><body><main>
+<header><small>The Social Reckoning · M2 MacBook Air</small><h1>Movie storage planner</h1>
+<p>One published movie uses <strong>10.41 GiB</strong> across six video streams, two audio tracks, subtitles and previews. The source adds <strong>5.03 GiB</strong> once. Its local recovery clone shares the same APFS data blocks.</p></header>
+<section><h2>How much space will the library use?</h2>
+<div class="controls"><label>Movies <input id="count" type="number" min="1" max="9999" step="1" value="1"></label>
+<label><input type="checkbox" id="archive">Store all originals externally</label></div>
+<div class="stats" aria-live="polite"><div><span>Published on Mac</span><output id="published"></output></div><div><span>Sources on Mac</span><output id="local"></output></div><div><span>Total on Mac</span><output id="total"></output></div></div>
+<p class="note" id="archiveNote"></p></section>
+<section><div class="head"><h2>Space used during packaging</h2><strong id="saved"></strong></div>
+<label><input type="checkbox" id="previous">Include one existing release of the same size during replacement</label>
+<div id="bars"></div>
+<p id="storageText" class="note"></p>
+<p class="note">The estimate packages the largest stream first and releases each temporary MP4 or M4A after its output passes validation and the worker saves its playlist path. The published files stay the same size. Allow additional headroom for the original, operating system, swap and temporary work. This is a model for a single job, independent of the library count above.</p></section>
+<section><h2>What is in the published movie?</h2><div id="dist"></div>
+<p class="note">Video dominates. Removing thumbnails, subtitles and seek previews would save about 25 MiB while taking those features away.</p></section>
+<footer>Calculated from the completed release and its pre-publication inventory. Actual size varies by film. All values use GiB of file content. This offline calculator changes no files or settings. <a href="the-social-reckoning-reprocessing.md">Full report</a></footer>
+</main><script>
+const data={"tracks":[["hevc-2160",4740177664,4740962587,4740962587],["h264-1080",1961059410,1961901607,1961901607],["hevc-1440",1524550847,1525399430,1525399430],["hevc-1080",987629854,988486681,988486681],["h264-720",855147628,856006453,856006453],["hevc-720",542600343,543463890,543463890],["aac-6",325580593,325840528,325840528],["aac-2",210774890,211041299,211041299]],"movie":11178114358,"raw":5401058984,"stage":22331259741};
+const el=id=>document.getElementById(id);
+const gib=n=>(n/2**30).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' GiB';
+const sum=col=>data.tracks.reduce((total,row)=>total+row[col],0);
+let live=data.stage-sum(2), peak=live;
+for(const [,input,packaged] of data.tracks){peak=Math.max(peak,live+packaged);live+=packaged-input}
+function row(label,val,scale,style){
+  return '<div class="row '+style+'"><span>'+label+'</span><div class="track"><div class="bar '+style+'" style="width:'+100*val/scale+'%"></div></div><b>'+gib(val)+'</b></div>';
+}
+function update(){
+  const count=Math.min(9999,Math.max(1,Math.floor(el('count').valueAsNumber||1)));
+  const output=count*data.movie, source=count*data.raw, local=el('archive').checked?0:source;
+  el('published').value=gib(output);el('local').value=gib(local);el('total').value=gib(output+local);
+  el('archiveNote').textContent=local?'All six qualities remain available. This assumes every title matches this movie’s size.':'External storage required for sources is '+gib(source)+'. Both local source paths must be moved to reclaim the shared blocks. Recovery would require the archive.';
+  const extra=el('previous').checked?data.movie:0, scale=data.stage+extra;
+  el('saved').textContent=gib(data.stage-peak)+' less at peak';
+  el('bars').innerHTML=row('Previous run',scale,scale,'big current')+row('One at a time',peak+extra,scale,'big proposed');
+  el('storageText').textContent='The previous run held '+gib(data.stage)+' of staged files before cleanup. The estimated peak with one track at a time is '+gib(peak)+' before counting an existing release.';
+}
+const labels={'hevc-2160':'HEVC 2160p','hevc-1440':'HEVC 1440p','hevc-1080':'HEVC 1080p','hevc-720':'HEVC 720p','h264-720':'H.264 720p','h264-1080':'H.264 1080p','aac-6':'AAC 5.1','aac-2':'AAC stereo'};
+el('dist').innerHTML=data.tracks.map(([k,,,size])=>row(labels[k],size,data.tracks[0][3],k.startsWith('h264')?'avc':k.startsWith('aac')?'aac':'hevc')).join('')+row('Other files',data.movie-sum(3),data.tracks[0][3],'current');
+for(const id of ['count','archive','previous'])el(id).addEventListener('input',update);
+el('count').addEventListener('change',e=>{e.target.value=Math.min(9999,Math.max(1,Math.floor(e.target.valueAsNumber||1)));update()});
+update();
+</script></body></html>

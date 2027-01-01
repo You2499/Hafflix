@@ -444,17 +444,24 @@ _engine = create_engine(
 
 @event.listens_for(_engine, "connect")
 def _set_sqlite_pragma(dbapi_connection: Any, connection_record: Any) -> None:
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+        if cursor.execute("PRAGMA foreign_keys").fetchone() != (1,):
+            raise RuntimeError("SQLite foreign key enforcement is required")
+    finally:
+        cursor.close()
     try:
         cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=60000")
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA cache_size=-64000")
         cursor.execute("PRAGMA temp_store=MEMORY")
-        cursor.close()
     except Exception:
         pass
+    finally:
+        cursor.close()
 
 
 SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, autoflush=False)

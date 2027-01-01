@@ -11,7 +11,6 @@ from app.encode.dolby_vision import (
     HLG_FALLBACK_COLORS,
     build_dolby_vision_delivery,
     dolby_vision_fallback_kind,
-    probe_dolby_vision_rpu,
 )
 from app.media.probe import SourceProbe
 
@@ -46,6 +45,11 @@ class VideoRenditionSpec:
     source_transfer: str | None = None
     min_bitrate_bps: int = 500_000
     is_10bit: bool = False
+    source_10bit: bool | None = None
+    # max_bitrate_bps starts as the search ceiling and becomes the chosen
+    # average target for encoding. Keep the UHD upper bound independent.
+    uhd_limit_bps: int | None = None
+    peak_bitrate_bps: int | None = None
 
 
 @dataclass(frozen=True)
@@ -127,41 +131,12 @@ def dynamic_floor_bps(
     complexity_mean: float | None = None,
     scene_count: int | None = None,
 ) -> int:
-    """Guardrail floor for action-class titles (Spider-Man class).
-
-    Formula, not a hardcoded constant: pixels * 0.08 bits-per-pixel-per-frame
-    * fps. 3840x1602@24 -> ~11.8M, 1920x802@24 -> ~2.9M, 1280x534@24 -> ~1.3M.
-    Matches measured needs (Uprising 1080p HEVC 4.5M, Invite 4K 24M) and the
-    ~20-30% extra VideoToolbox HW needs over software for the same VMAF.
-
-    Applies ONLY when action-class (scenes>=800 or mean>=0.40) AND 4K-class
-    pixels (>6M) — calm titles keep the 500k baseline so animation isn't
-    inflated. Never lowers: callers take max(floor, searched). HW-only,
-    no software, no parallel implications (pure arithmetic).
-    """
-    baseline = 500_000
-    if width <= 0 or height <= 0:
+    """Reserve 0.08 bits/pixel/frame for cut-heavy or complex titles."""
+    baseline = _min_bitrate()
+    is_action = (scene_count or 0) >= 800 or (complexity_mean or 0.0) >= 0.40
+    if not is_action or width <= 0 or height <= 0:
         return baseline
     pixels = width * height
-    if pixels <= 6_000_000:
-        # Floor scales with the same bpp physics below 4K, but only for
-        # action titles — otherwise calm 720p would inflate pointlessly.
-        is_action = False
-        if scene_count is not None and scene_count >= 800:
-            is_action = True
-        elif complexity_mean is not None and complexity_mean >= 0.40:
-            is_action = True
-        if not is_action:
-            return baseline
-        rate = fps if fps and fps > 0 else 24.0
-        return int(max(baseline, pixels * 0.08 * min(rate, 30.0)))
-    is_action = False
-    if scene_count is not None and scene_count >= 800:
-        is_action = True
-    elif complexity_mean is not None and complexity_mean >= 0.40:
-        is_action = True
-    if not is_action:
-        return baseline
     rate = fps if fps and fps > 0 else 24.0
     return int(max(baseline, pixels * 0.08 * min(rate, 30.0)))
 
@@ -193,7 +168,7 @@ def mean_complexity(complexities: list[float] | tuple[float, ...] | None) -> flo
 
 def build_plan(
     source: SourceProbe,
-    target_codecs: tuple[VideoCodec, ...] = ("hevc",),
+    target_codecs: tuple[VideoCodec, ...] = ("hevc", "h264"),
     complexity_mean: float | None = None,
     scene_count: int | None = None,
 ) -> EncodingPlan:
@@ -220,36 +195,16 @@ def build_plan(
         if codec in seen_codecs:
             continue
         seen_codecs.add(codec)
-        for width, height in ladder:
-            # Codec ladder policy (Pure HEVC modern hardware ladder:
-            # 1080p HEVC, 1440p HEVC, 2160p HEVC):
-            # - H.264 is dropped by default (modern hardware only).
-            # - HEVC carries 1080p, 1440p (QHD / Retina 2.5K sweet spot),
-            #   and 2160p (top 4K rung; RPU rides HEVC for Dolby Vision).
-            # - AV1 is opt-in only via explicit target_codecs: when present
-            #   it takes 1080p and up and displaces HEVC at Full HD
-            #   (~40% fewer bits), except where Dolby Vision rides HEVC.
-            #   Widths are exact: _ladder() is width-anchored, so these
-            #   match on any aspect.
-            has_1080_plus = any(w >= 1920 for w, _ in ladder)
-            if codec == "h264":
-                if has_1080_plus and width < 1920:
-                    continue
-                if width >= 2560:
-                    continue
-            if codec == "av1" and width < 1920:
-                continue
-            if codec == "hevc" and (
-                (has_1080_plus and width < 1920)
-            ):
-                continue
-            if (
-                codec == "hevc"
-                and width == 1920
-                and "av1" in target_codecs
-                and dv_delivery is None
-            ):
-                continue
+        # Use each family's actual top rung, including on cropped/QHD sources.
+        family = ladder
+        if codec == "h264":
+            family = tuple((w, h) for w, h in ladder if w <= 1920 and h <= 1080)
+            if len(family) < min(2, len(ladder)) and source.video.height > 1080:
+                # Fit tall masters inside the same HD boxes, preserving aspect.
+                ratio = source.video.width / source.video.height
+                family = tuple((max(2, round(h * ratio / 2) * 2), h) for h in (720, 1080)
+                               if h <= source.video.height and h * ratio <= 1920)
+        for width, height in family:
             # HDR discipline: H.264 carries SDR only. For HDR sources the
             # fallback rungs are tone-mapped to BT.709 SDR at encode time
             # (see ffmpeg tonemap_sdr); the manifest then correctly
@@ -277,7 +232,8 @@ def build_plan(
                     width=width,
                     height=height,
                     codec=codec,
-                    quality_target=92.0,
+                    quality_target=94.0 if (width, height) == family[-1] else 92.0,
+                    source_10bit=source.video.is_10bit,
                     min_bitrate_bps=dynamic_floor_bps(
                         width,
                         height,
@@ -291,6 +247,10 @@ def build_plan(
                         codec,
                         source.video.fps,
                         complexity_mean,
+                    ),
+                    uhd_limit_bps=(
+                        _max_bitrate(width, height, codec, source.video.fps, 1.0)
+                        if width >= 3840 else None
                     ),
                     color_primaries=primaries,
                     transfer=transfer,
@@ -314,15 +274,13 @@ def build_plan(
                 channels=ch,
                 sample_rate_hz=delivery.sample_rate_hz,
                 bitrate_bps=delivery.bitrate_bps,
-                source_faithful=delivery.source_faithful,
+                source_faithful=delivery.source_faithful and ch == item.channels,
             )
         )
     # Stereo companion: when the source offers only multichannel audio,
     # boutique stereo-only gear (phones, laptops, some browsers) would
     # otherwise depend on live downmixing. A dedicated AAC-stereo delivery
     # becomes the default HLS group; surround stays as the alternate.
-    # 144 kbps AAC-LC sits above every published stereo transparency point
-    # with margin, replacing the previous 256 kbps (2x transparent).
     has_stereo = any(
         spec.codec == "aac" and (spec.channels or 2) <= 2 for spec in audio_specs
     )
@@ -335,8 +293,8 @@ def build_plan(
                 AudioDeliverySpec(
                     codec="aac",
                     channels=2,
-                    sample_rate_hz=donor.sample_rate or 48_000,
-                    bitrate_bps=144_000,
+                    sample_rate_hz=48_000,
+                    bitrate_bps=256_000,
                     source_faithful=False,
                 )
             )
@@ -353,74 +311,25 @@ def build_plan(
 def build_verified_plan(
     source: SourceProbe,
     source_path: Path | str | None = None,
-    target_codecs: tuple[VideoCodec, ...] = ("hevc",),
+    target_codecs: tuple[VideoCodec, ...] = ("hevc", "h264"),
     complexity_mean: float | None = None,
     on_dolby_vision_fallback: Callable[[int, str], None] | None = None,
     scene_count: int | None = None,
 ) -> EncodingPlan:
-    """build_plan plus a Dolby Vision RPU guarantee.
+    """Plan only grades the hardware worker can actually deliver.
 
-    A planned DV encode is a promise the decoder will hand libx265 per-frame
-    RPU side data — and some real-world Profile 8 MKVs (RPU in Matroska
-    BlockAdditions ffmpeg never surfaces) break that promise, killing the
-    encode on frame 0 with 'received frame without AV_FRAME_DATA_DOVI_
-    METADATA'. So when DV is planned, the first frames are decoded once and
-    checked for RPU side data (cached per source file):
-    - RPU present: unchanged DV plan.
-    - RPU absent, Profile 8: the HDR10-compatible base layer is planned as
-      genuine HDR10 (HLG when the compatibility ID says HLG). Same ladder,
-      same rungs, honest HDR tags, zero DV metadata anywhere.
-    - RPU absent, Profile 5: no compatible base exists, so every rung is
-      tone-mapped to SDR (the only color-correct automatic output).
-    - No source path (or any probe failure): treated as RPU-absent, because
-      gambling a multi-hour encode on unverified RPU is how jobs die.
+    VideoToolbox cannot re-inject Dolby Vision RPU metadata. P8.1 and
+    P8.4 have independently playable bases. Never relabel P5 IPT as PQ.
     """
-    delivery = build_dolby_vision_delivery(
-        source.video.dolby_vision_profile,
-        source.video.dolby_vision_level,
-        source.video.dolby_vision_compatibility_id,
-    )
-    if delivery is None:
+    profile = source.video.dolby_vision_profile
+    compatibility = source.video.dolby_vision_compatibility_id
+    if profile is None:
         return build_plan(source, target_codecs, complexity_mean, scene_count)
-    rpu_ok = probe_dolby_vision_rpu(source_path) if source_path is not None else False
-    if rpu_ok:
-        return build_plan(source, target_codecs, complexity_mean, scene_count)
-    profile = delivery.profile
-    fallback = dolby_vision_fallback_kind(
-        profile, source.video.dolby_vision_compatibility_id
-    ) or "hdr10"
-    if on_dolby_vision_fallback is not None:
-        on_dolby_vision_fallback(profile, fallback)
-    if fallback == "sdr":
-        sdr_video = replace(
-            source.video,
-            color_primaries="bt709",
-            transfer="bt709",
-            matrix="bt709",
-            hdr=False,
-            dolby_vision=False,
-            dolby_vision_profile=None,
-            dolby_vision_level=None,
-            dolby_vision_compatibility_id=None,
-        )
-        plan = build_plan(
-            replace(source, video=sdr_video), target_codecs, complexity_mean, scene_count
-        )
-        return replace(
-            plan,
-            video_renditions=tuple(
-                replace(
-                    spec,
-                    tonemap_sdr=True,
-                    color_primaries="bt709",
-                    transfer="bt709",
-                    matrix="bt709",
-                )
-                for spec in plan.video_renditions
-            ),
-            preserve_hdr=False,
-            preserve_dolby_vision=False,
-        )
+    if profile != 8 or compatibility not in (1, 4):
+        raise ValueError(f"Dolby Vision P{profile} has no supported VideoToolbox base layer")
+    fallback = dolby_vision_fallback_kind(profile, compatibility)
+    if on_dolby_vision_fallback:
+        on_dolby_vision_fallback(profile, fallback or "hdr10")
     primaries, transfer, matrix = (
         HLG_FALLBACK_COLORS if fallback == "hlg" else HDR10_FALLBACK_COLORS
     )

@@ -9,26 +9,24 @@ from pathlib import Path
 from app.config import settings
 
 
-_NTSC_RATES = ("24000/1001", "24/1", "24", "25/1", "25", "30000/1001", "30/1", "30", "50/1", "50", "60000/1001", "60/1", "60")
-
 def snap_cfr_expr(avg: str | None, r: str | None) -> tuple[str, float]:
-    """Snap probed rate to exact NTSC table; detect VFR. Never trust raw float."""
-    from fractions import Fraction
-    def _f(s):
+    """Pick the closest rate. Exact 24 and 30 also fall inside NTSC tolerance."""
+    for raw in (avg, r):
         try:
-            return float(Fraction(s)) if s else 0.0
-        except Exception:
-            return 0.0
-    table = [(24000/1001, "24000/1001"), (24.0, "24"), (25.0, "25"), (30000/1001, "30000/1001"), (30.0, "30"), (50.0, "50"), (60000/1001, "60000/1001"), (60.0, "60")]
-    a, rr = _f(avg), _f(r)
-    base = a or rr
-    # VFR if avg vs r diverge >0.5%
-    vfr = bool(a and rr and abs(a-rr)/max(a,rr) > 0.005)
-    for rate, expr in table:
-        if base and abs(base-rate) < 0.05:
-            return expr, rate
-    r0 = round(base) if base else 24
-    return str(r0), float(r0)
+            base = float(Fraction(raw or "0"))
+        except (ValueError, ZeroDivisionError):
+            continue
+        if base > 0:
+            break
+    else:
+        return "24", 24.0
+    rates = ("24000/1001", "24", "25", "30000/1001", "30", "50", "60000/1001", "60")
+    closest = min(rates, key=lambda label: abs(float(Fraction(label)) - base))
+    rate = float(Fraction(closest))
+    if abs(base - rate) < 0.05:
+        return closest, rate
+    return str(max(1, round(base))), float(max(1, round(base)))
+
 
 def is_vfr(avg: str | None, r: str | None, nb_frames=None, duration=None) -> bool:
     try:
@@ -166,7 +164,7 @@ def _dolby_vision_config(
     return None, None, None
 
 
-def probe_file(path: Path) -> SourceProbe:
+def _probe_container(path: Path) -> dict:
     command = [
         settings.ffprobe_binary,
         "-v",
@@ -188,6 +186,30 @@ def probe_file(path: Path) -> SourceProbe:
     except json.JSONDecodeError as exc:
         raise ProbeError("ffprobe returned invalid JSON") from exc
 
+    return payload
+
+
+@dataclass(frozen=True)
+class DeliveredAudio:
+    duration_seconds: float
+    audio: tuple[SourceAudioFacts, ...]
+
+
+def probe_audio(path: Path) -> DeliveredAudio:
+    payload = _probe_container(path)
+    tracks = [s for s in payload.get("streams", []) if s.get("codec_type") == "audio"]
+    if len(tracks) != 1:
+        raise ProbeError("Invalid delivered audio track count")
+    track = tracks[0]
+    duration = _float(track.get("duration"), _float(payload.get("format", {}).get("duration"), 0.0))
+    return DeliveredAudio(duration, (SourceAudioFacts(
+        codec=track.get("codec_name", "unknown"), channels=int(track.get("channels") or 0),
+        sample_rate=int(track.get("sample_rate") or 0),
+    ),))
+
+
+def probe_file(path: Path) -> SourceProbe:
+    payload = _probe_container(path)
     streams = payload.get("streams", [])
     non_cover_videos = [
         stream

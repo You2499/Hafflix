@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from app.domain.models import ProcessingStage
 from app.encode.encoder import EncodedRendition
 from app.encode.planner import EncodingPlan, VideoRenditionSpec
@@ -33,18 +35,6 @@ def test_quality_search_uses_real_sample_encode_and_vmaf(monkeypatch, tmp_path: 
     source = tmp_path / "source.mov"
     source.write_bytes(b"source")
     handler._source = lambda _context: source  # type: ignore[method-assign]
-
-    # Reference-slice cutting shells to real ffmpeg; the fake source above
-    # is not decodable, so stub the slice cutter (writes non-empty stubs).
-    import subprocess as _stdlib_subprocess
-
-    def fake_slice_run(cmd, **kwargs):
-        target = Path(cmd[-1])
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"ref")
-        return _stdlib_subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(_stdlib_subprocess, "run", fake_slice_run)
 
     scalar_calls = 0
 
@@ -128,7 +118,9 @@ def test_quality_search_uses_real_sample_encode_and_vmaf(monkeypatch, tmp_path: 
     assert all(call[1:] == (900_000, 4.0) for call in sample_calls)
     assert len(vmaf_calls) == 7
     assert all(call[2:] == (1280, 720, 4.0) for call in vmaf_calls)
-    assert outputs == (
+    assert sum(o.startswith("WINDOW:") for o in outputs) == 7
+    assert outputs[7].startswith("SEARCH_WINDOW:rendition-1:")
+    assert outputs[8:] == (
         "QUALITY_SEARCH:h264:1280x720:900000:95.500:840",
         "SCENE_RATES:rendition-1:[]",
     )
@@ -274,12 +266,19 @@ def test_video_reencodes_rendition_with_wrong_transfer_tag(
         lambda _probe, **_: EncodingPlan((good_spec, bad_spec), (), False, False),
     )
 
+    from app.qc.identity import digest, encode_identity, record_receipt
+
+    for row, spec in ((good_row, good_spec), (bad_row, bad_spec)):
+        row.pixel_format = "yuv420p"
+        key = digest(encode_identity(), "", 24., False, spec, row.bitrate_bps, (), ())
+        record_receipt(Path(row.path), key)
+
     def fake_probe(path: Path):
         transfer = "bt709" if "good" in str(path) else "smpte2084"
         width, height = (1280, 720) if "good" in str(path) else (1920, 1080)
         return SimpleNamespace(
             duration_seconds=100.0,
-            video=SimpleNamespace(width=width, height=height, transfer=transfer),
+            video=SimpleNamespace(width=width, height=height, transfer=transfer, video_codec="h264", pixel_format="yuv420p"),
         )
 
     monkeypatch.setattr("app.worker.vmaf_handlers.probe_file", fake_probe)
@@ -288,6 +287,7 @@ def test_video_reencodes_rendition_with_wrong_transfer_tag(
 
     def fake_encode(_source_path: Path, spec: VideoRenditionSpec, output_dir: Path, **_: object) -> EncodedRendition:
         encoded.append(f"{spec.codec}-{spec.width}x{spec.height}")
+        (output_dir / "out.mp4").write_bytes(b"new media")
         return EncodedRendition(output_dir / "out.mp4", spec.width, spec.height, spec.codec, spec.max_bitrate_bps)
 
     handler.encoder.encode_video = fake_encode  # type: ignore[method-assign]
@@ -304,51 +304,59 @@ def test_video_reencodes_rendition_with_wrong_transfer_tag(
     assert sum("Re-encoding" in msg for msg in logs) == 1
 
 
-def test_sample_search_spec_routes_dv_rungs_to_compatibility_twin() -> None:
-    """Regression: DV quality-search samples are cut from SDR reference
-    slices, which can never carry per-frame RPU — x265 hard-fails on frame
-    0 (AV_FRAME_DATA_DOVI_METADATA). DV rungs must search their
-    compatibility twin instead; the converged bitrate still lands on the
-    DV rung and the real DV encode happens at VIDEO time from the source.
-    """
-    from app.worker.vmaf_handlers import sample_search_spec
+def test_motion_windows_include_short_cuts_and_exclude_overlap() -> None:
+    from app.worker.vmaf_handlers import _sample_offsets
 
-    dv8 = VideoRenditionSpec(
-        width=3840,
-        height=1602,
-        codec="hevc",
-        quality_target=92.0,
-        max_bitrate_bps=31_000_000,
-        color_primaries="bt2020",
-        transfer="smpte2084",
-        matrix="bt2020nc",
-        dolby_vision_profile=8,
-        dolby_vision_level=6,
-        dolby_vision_compatibility_id=1,
-        is_10bit=True,
-    )
-    twin = sample_search_spec(dv8)
-    assert twin.dolby_vision_profile is None
-    assert twin.dolby_vision_level is None
-    assert (twin.color_primaries, twin.transfer, twin.matrix) == ("bt2020", "smpte2084", "bt2020nc")
-    assert (twin.codec, twin.width, twin.height) == ("hevc", 3840, 1602)
-    assert twin.is_10bit is True
+    scenes = [SimpleNamespace(start_seconds=21, end_seconds=22, complexity=0.95)]
+    offsets = _sample_offsets(scenes, [315.0, 315.5, 512.0], 600)
+    assert offsets[:3] == [313, 510, 19.5]
+    assert len(offsets) == 7
+    assert _sample_offsets([], [], 3) == [0]
 
-    dv5 = VideoRenditionSpec(
-        width=1920,
-        height=1080,
-        codec="hevc",
-        quality_target=92.0,
-        max_bitrate_bps=5_000_000,
-        dolby_vision_profile=5,
-        dolby_vision_level=6,
-    )
-    sdr = sample_search_spec(dv5)
-    assert sdr.dolby_vision_profile is None
-    assert sdr.tonemap_sdr is True
-    assert (sdr.color_primaries, sdr.transfer, sdr.matrix) == ("bt709", "bt709", "bt709")
 
-    plain = VideoRenditionSpec(
-        width=1280, height=720, codec="h264", quality_target=92.0, max_bitrate_bps=2_000_000
+@pytest.mark.parametrize("threshold", [25_000_000, 47_000_000, 80_000_000])
+def test_uhd_extends_only_a_failed_search_and_measures_the_new_limit(
+    tmp_path: Path, monkeypatch, threshold: int
+) -> None:
+    row = SimpleNamespace(id="4k", codec="hevc", width=3840, height=2160, bitrate_bps=40_000_000)
+    spec = VideoRenditionSpec(3840, 2160, "hevc", 94.0, 40_000_000, uhd_limit_bps=60_000_000)
+    handler = VmafProductionHandlers()
+    results = iter(([row], []))
+    ctx = SimpleNamespace(session=SimpleNamespace(
+        commit=lambda: None, scalars=lambda _query: iter(next(results)),
+    ))
+    monkeypatch.setattr(handler, "_records", lambda _: (None, SimpleNamespace(id="version"), None))
+    monkeypatch.setattr(handler, "_version_dir", lambda _: tmp_path)
+    monkeypatch.setattr(handler, "_source", lambda _: tmp_path / "original.mp4")
+    monkeypatch.setattr(handler, "_probe", lambda _: SimpleNamespace(duration_seconds=120))
+    monkeypatch.setattr(
+        "app.worker.vmaf_handlers.build_verified_plan",
+        lambda *_args, **_kwargs: EncodingPlan((spec,), (), False, False),
     )
-    assert sample_search_spec(plain) is plain
+    trials = []
+
+    def sample(_source, candidate, _path, **_kwargs):
+        trials.append(candidate.max_bitrate_bps)
+
+    monkeypatch.setattr(handler.encoder, "encode_video_sample", sample)
+    monkeypatch.setattr(
+        "app.worker.vmaf_handlers.run_vmaf",
+        lambda *_args, **_kwargs: VmafResult(95 if trials[-1] >= threshold else 90, 96),
+    )
+    outputs = handler.quality_search(ctx)
+    import json
+    worst = json.loads(next(s for s in outputs if s.startswith("SEARCH_WINDOW:4k:")).split(":", 2)[2])
+    assert worst["timestamp"] in [float(s.split(":")[1]) for s in outputs if s.startswith("WINDOW:")]
+    assert worst["at_limit_below_target"] is (threshold > 60_000_000)
+    assert worst["score"] == (90 if threshold > 60_000_000 else 95)
+    assert trials.count(row.bitrate_bps) == 7
+    if threshold < 40_000_000:
+        assert threshold <= row.bitrate_bps <= 40_000_000
+        assert max(trials) <= 40_000_000
+    else:
+        assert max(trials) == 60_000_000
+        assert trials.count(60_000_000) == 7
+        if threshold > 60_000_000:
+            assert row.bitrate_bps == 60_000_000
+        else:
+            assert threshold <= row.bitrate_bps < 60_000_000

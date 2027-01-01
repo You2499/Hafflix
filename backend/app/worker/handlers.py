@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-import shutil
 import subprocess
-import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -40,44 +38,34 @@ from app.domain.models import ProcessingStage
 from app.encode.encoder import Encoder
 from app.encode.ffmpeg import build_audio_copy_command, build_audio_transcode_command
 from app.encode.planner import build_verified_plan
-from app.encode.quality_search import QualitySearchPolicy, search_bitrate
 from app.ingest.integrity import validate_source
-from app.media.probe import SourceProbe, probe_file
+from app.media.probe import SourceProbe, probe_audio, probe_file
 from app.media.timeline import canonical_timeline
-from app.package.cmaf import CmafAudioInput, CmafVideoInput, build_shaka_command
-from app.package.bandwidth import enforce_strict_ladder, measure_variant_bitrates
-from app.package.hls import (
-    HlsAudioGroup,
-    HlsAuthor,
-    HlsVideoVariant,
-    av1_codecs,
-    measured_codecs,
-    write_master,
-)
+from app.package.incremental import PLAYLIST, package_track, packaged_track, raw_path, seal_aligned_tracks
 from app.package.trickplay import TRICKPLAY_INTERVAL_SECONDS, build_iframe_playlist_plan
-from app.qc.browser_runner import run_headless_browser_qualification
+from app.qc.browser_runner import qualification_session
 from app.qc.manifests import validate_hls_master
-from app.qc.playback import qualify_playback
-from app.qc.publication import PublicationEvidence
 from app.storage.catalog import publish_asset
 from app.worker.executor import ProcessExecutor
 from app.worker.pipeline import StageContext, StageHandler
-
-
 from app.worker.resources import detect_profile
 
 
 def _parse_time_seconds(time_val: Any) -> float:
-    if not time_val:
-        return 0.0
     if isinstance(time_val, (int, float)):
         return float(time_val)
-    parts = str(time_val).split(":")
-    if len(parts) == 3:
-        try:
+    if not isinstance(time_val, str):
+        return 0.0
+    parts = time_val.strip().split(":")
+    try:
+        if len(parts) == 3:
             return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
-        except ValueError:
-            return 0.0
+        elif len(parts) == 2:
+            return float(parts[0]) * 60 + float(parts[1])
+        elif len(parts) == 1:
+            return float(parts[0])
+    except (ValueError, TypeError):
+        return 0.0
     return 0.0
 
 
@@ -147,52 +135,7 @@ def _guess_subtitle_language(filename: str) -> str:
 class ProductionServices:
     ffmpeg_binary: str = "ffmpeg"
     packager_binary: str = "packager"
-    use_videotoolbox: bool = False
-
-
-def _with_measured_bandwidths(
-    version_dir: Path,
-    variants: tuple[HlsVideoVariant, ...],
-    rows: list,
-) -> tuple[HlsVideoVariant, ...]:
-    """Swap planned ceilings for measured segment bitrates.
-
-    Falls back to the planned value per variant when measurement is
-    impossible, then enforces a strictly increasing ladder in pixel order
-    so ABR always has distinct ranks to choose between.
-    """
-    package_dir = version_dir / "package"
-    measured: list[tuple[int, int]] = []
-    for variant, row in zip(variants, rows, strict=False):
-        rendition_id = getattr(row, "id", "")
-        result = measure_variant_bitrates(package_dir, rendition_id) if rendition_id else None
-        if result is None:
-            result = (variant.bandwidth_bps, variant.average_bandwidth_bps)
-        measured.append(result)
-
-    order = sorted(range(len(variants)), key=lambda i: (variants[i].width * variants[i].height, variants[i].bandwidth_bps))
-    peaks = enforce_strict_ladder([measured[i][0] for i in order])
-    avgs = enforce_strict_ladder([measured[i][1] for i in order])
-    peak_by_index = {i: peak for i, peak in zip(order, peaks, strict=True)}
-    avg_by_index = {i: avg for i, avg in zip(order, avgs, strict=True)}
-    rebuilt: list[HlsVideoVariant] = []
-    for index, variant in enumerate(variants):
-        peak = peak_by_index[index]
-        avg = min(avg_by_index[index], peak)
-        rebuilt.append(
-            HlsVideoVariant(
-                uri=variant.uri,
-                bandwidth_bps=peak,
-                average_bandwidth_bps=avg,
-                width=variant.width,
-                height=variant.height,
-                codecs=variant.codecs,
-                frame_rate=variant.frame_rate,
-                video_range=variant.video_range,
-                supplemental_codecs=variant.supplemental_codecs,
-            )
-        )
-    return tuple(rebuilt)
+    use_videotoolbox: bool = True
 
 
 def sweep_published_tree(published_dir: Path) -> dict[str, int]:
@@ -272,11 +215,11 @@ def sweep_published_tree(published_dir: Path) -> dict[str, int]:
     _unlink(published_dir / "package" / "master.m3u8", "raw_masters")
 
     # New-pipeline scratch (keep quality-search-results.json evidence).
-    qs = published_dir.parent / "quality-search"
     # quality-search lives in version_dir (parent of published); published
     # itself never holds it, but sweep here for crash-stranded trees that
     # were moved mid-search.
     _rmtree(published_dir / "quality-search")
+    _rmtree(published_dir / ".package-receipts")
     for seg in published_dir.rglob(".segments-*"):
         try:
             if seg.is_dir():
@@ -315,33 +258,14 @@ class ProductionHandlers:
         self.encoder = Encoder(self.services.ffmpeg_binary)
 
     def build(self) -> dict[ProcessingStage, StageHandler]:
-        return {stage: self._method_for(stage) for stage in ProcessingStage}
+        # Every entry point must use real VMAF, measured masters and the
+        # full publication checks. There is only one runnable stage table.
+        from app.worker.dv_handlers import DolbyVisionProductionHandlers
 
-    def _method_for(self, stage: ProcessingStage) -> StageHandler:
-        return {
-            ProcessingStage.INGEST: self.ingest,
-            ProcessingStage.PROBE: self.probe,
-            ProcessingStage.INTEGRITY: self.integrity,
-            ProcessingStage.TIMELINE: self.timeline,
-            ProcessingStage.COLOR: self.color,
-            ProcessingStage.AUDIO: self.audio,
-            ProcessingStage.SCENES: self.scenes,
-            ProcessingStage.COMPLEXITY: self.complexity,
-            ProcessingStage.THUMBNAILS: self.thumbnails,
-            ProcessingStage.SUBTITLES: self.subtitles,
-            ProcessingStage.ENCODE_PLAN: self.encode_plan,
-            ProcessingStage.QUALITY_SEARCH: self.quality_search,
-            ProcessingStage.VIDEO: self.video,
-            ProcessingStage.AUDIO_DELIVERY: self.audio_delivery,
-            ProcessingStage.PACKAGE: self.package,
-            ProcessingStage.HLS: self.hls,
-            ProcessingStage.TRICKPLAY: self.trickplay,
-            ProcessingStage.MANIFESTS: self.manifests,
-            ProcessingStage.QC: self.qc,
-            ProcessingStage.BROWSER_QUALIFICATION: self.browser_qualification,
-            ProcessingStage.PUBLISH: self.publish,
-            ProcessingStage.CLEANUP: self.cleanup,
-        }[stage]
+        worker = self if isinstance(self, DolbyVisionProductionHandlers) else (
+            DolbyVisionProductionHandlers(self.services)
+        )
+        return {stage: getattr(worker, stage.value.lower()) for stage in ProcessingStage}
 
     @staticmethod
     def _records(context: StageContext) -> tuple[Asset, AssetVersion, ProcessingJob]:
@@ -478,6 +402,8 @@ class ProductionHandlers:
         return ("SOURCE_STAGED",)
 
     def probe(self, context: StageContext) -> tuple[str, ...]:
+        if not self.services.use_videotoolbox:
+            raise RuntimeError("VideoToolbox is required. Check macOS and CINEMA_DISABLE_VIDEOTOOLBOX.")
         context.update_progress(10.0, {"step": "Probing streams with FFprobe"})
         asset, _, _ = self._records(context)
         facts = self._probe(context)
@@ -556,7 +482,6 @@ class ProductionHandlers:
         duration = asset.duration_seconds or self._probe(context).duration_seconds or 1.0
 
         def on_prog(m: dict[str, Any]) -> None:
-            from app.worker.vmaf_handlers import _parse_time_seconds
             time_sec = _parse_time_seconds(m.get("time"))
             fraction = min(1.0, max(0.0, time_sec / duration))
             pct = round(fraction * 100.0, 1)
@@ -578,6 +503,7 @@ class ProductionHandlers:
             heartbeat=safe_heartbeat,
             on_log=lambda msg, lvl="INFO": context.log(msg, lvl),
             on_progress=on_prog,
+            ten_bit=self._probe(context).video.is_10bit,
         )
         # Clean transaction state before persisting scenes to ensure no stale abort state
         try:
@@ -588,7 +514,7 @@ class ProductionHandlers:
         for boundary in boundaries:
             context.session.add(
                 Scene(
-                    id=self._id(asset.id, f"scene:{boundary.ordinal}"),
+                    id=self._id(version.id, f"scene:{boundary.ordinal}"),
                     asset_version_id=version.id,
                     ordinal=boundary.ordinal,
                     start_seconds=boundary.start_seconds,
@@ -649,7 +575,19 @@ class ProductionHandlers:
                 raise
         context.log(f"[COMPLEXITY] Complexity analysis complete: {len(results)} scenes scored", "SUCCESS")
         context.update_progress(100.0, {"step": f"{len(results)} scenes scored"})
-        return (f"COMPLEXITY:{len(results)}",)
+        # Store only the peak timestamps needed by the search. Old checkpoints
+        # without these hints still work through the scene quantiles.
+        peaks = sorted(results, key=lambda scene: scene.peak_motion, reverse=True)
+        details = sorted(results, key=lambda scene: scene.peak_detail, reverse=True)
+        return (
+            f"COMPLEXITY:{len(results)}",
+            *(f"PREVIEW:{s.ordinal}:{t:.3f}:{sharp:.4f}:{level:.4f}:{s.motion_score:.4f}"
+              for s in results for t, sharp, level in s.previews),
+            *(f"MOTION_PEAK:{s.peak_time:.3f}" for s in peaks[:12]
+              if s.peak_time is not None and s.peak_motion > 0),
+            *(f"DETAIL_PEAK:{s.detail_time:.3f}" for s in details[:12]
+              if s.detail_time is not None and s.peak_detail > 0),
+        )
 
     def thumbnails(self, context: StageContext) -> tuple[str, ...]:
         asset, version, _ = self._records(context)
@@ -661,18 +599,18 @@ class ProductionHandlers:
             )
         )
         scenes = self._scene_complexity(rows)
-        candidates = tuple(
-            ThumbnailCandidate(
-                time_seconds=(row.start_seconds + row.end_seconds) / 2.0,
-                sharpness=max(row.complexity, 0.1),
-                exposure=0.5,
-            )
-            for row in rows
-        )
-        # Gap-fill to 8s: one-per-scene picks leave 15-20s dead zones in
-        # long scenes where the seek preview goes stale. Midpoint fillers
-        # keep scrub previews live without a full fixed-grid extract.
-        choices = select_thumbnails(scenes, candidates, max_gap_seconds=8.0)
+        candidates = []
+        motion = {}
+        for entry in getattr(context, "previous_outputs", {}).get(ProcessingStage.COMPLEXITY, ()):
+            if entry.startswith("PREVIEW:"):
+                _, ordinal, t, sharp, level, activity = entry.split(":")
+                motion[int(ordinal)] = float(activity)
+                candidates.append(ThumbnailCandidate(float(t), float(sharp), float(level)))
+        for row in rows:
+            if row.ordinal not in motion:
+                candidates.append(ThumbnailCandidate((row.start_seconds + row.end_seconds) / 2, 0, 0))
+        scenes = tuple(replace(s, motion_score=motion.get(s.ordinal, s.motion_score)) for s in scenes)
+        choices = select_thumbnails(scenes, tuple(candidates), max_gap_seconds=8.0)
         output_dir = self._version_dir(context) / "thumbnails"
         safe_heartbeat = getattr(context, "heartbeat", None)
 
@@ -683,10 +621,18 @@ class ProductionHandlers:
             probe_duration = self._probe(context).duration_seconds
         except Exception:
             probe_duration = None
+        from app.analysis.preview_geometry import tile_size
+        video = self._probe(context).video
+        tile_width, tile_height = tile_size(video.width, video.height)
+        columns, sheet_rows = 5, 10
         atlas_path, index_path = build_thumbnail_atlas(
             self._source(context),
             choices,
             output_dir,
+            width=tile_width,
+            height=tile_height,
+            columns=columns,
+            max_rows_per_sheet=sheet_rows,
             heartbeat=safe_heartbeat,
             on_log=lambda msg, lvl="INFO": context.log(msg, lvl),
             on_progress=context.update_progress,
@@ -709,15 +655,15 @@ class ProductionHandlers:
             context.session.execute(
                 delete(ThumbnailSet).where(ThumbnailSet.id.in_(old_ids))
             )
-        thumbnail_set_id = self._id(asset.id, "thumbnails")
+        thumbnail_set_id = self._id(version.id, "thumbnails")
         context.session.add(
             ThumbnailSet(
                 id=thumbnail_set_id,
                 asset_version_id=version.id,
                 atlas_path=str(atlas_path),
                 index_path=str(index_path),
-                width=480,
-                height=270,
+                width=tile_width,
+                height=tile_height,
                 interval_seconds=2.0,
                 ready=True,
             )
@@ -727,15 +673,15 @@ class ProductionHandlers:
             context.session.add(
                 ThumbnailEntry(
                     id=self._id(
-                        asset.id,
+                        version.id,
                         f"thumbnail:{index}:{choice.time_seconds:.3f}",
                     ),
                     thumbnail_set_id=thumbnail_set_id,
                     time_seconds=choice.time_seconds,
-                    x=(index % 5) * 320,
-                    y=(index // 5) * 180,
-                    width=320,
-                    height=180,
+                    x=(index % columns) * tile_width,
+                    y=(index // columns % sheet_rows) * tile_height,
+                    width=tile_width,
+                    height=tile_height,
                     score=choice.score,
                 )
             )
@@ -801,7 +747,7 @@ class ProductionHandlers:
                     )
                 context.session.add(
                     SubtitleTrack(
-                        id=self._id(asset.id, f"subtitle:{index}"),
+                        id=self._id(version.id, f"subtitle:{index}"),
                         asset_version_id=version.id,
                         language=_guess_subtitle_language(source.original_name),
                         label=Path(source.original_name).stem,
@@ -848,7 +794,7 @@ class ProductionHandlers:
                         label = sub.title or (f"Subtitle ({lang})" if lang != "und" else f"Track {index + 1}")
                         context.session.add(
                             SubtitleTrack(
-                                id=self._id(asset.id, f"subtitle:{index}"),
+                                id=self._id(version.id, f"subtitle:{index}"),
                                 asset_version_id=version.id,
                                 language=lang,
                                 label=label,
@@ -885,8 +831,8 @@ class ProductionHandlers:
 
         def _note_dolby_vision_fallback(profile: int, fallback: str) -> None:
             context.log(
-                f"[ENCODE_PLAN] Dolby Vision P{profile} source has no decodable RPU: "
-                f"planning {fallback.upper()} instead of DV (x265 hard-fails without per-frame RPU)",
+                f"[ENCODE_PLAN] Dolby Vision P{profile} uses its hardware-compatible base layer: "
+                f"planning {fallback.upper()} instead of DV",
                 "WARNING",
             )
         plan = build_verified_plan(
@@ -912,12 +858,12 @@ class ProductionHandlers:
         done_specs = 0
         for spec in plan.video_renditions:
             rid = self._id(
-                asset.id,
+                version.id,
                 f"video:{spec.codec}:{spec.width}x{spec.height}",
             )
             # Record the DELIVERY pixel format (mirrors ffmpeg.py): 10-bit
             # only for PQ/HLG/DV, plain 8-bit for SDR — not the source's.
-            delivery_10bit = spec.transfer in (
+            delivery_10bit = spec.is_10bit or spec.transfer in (
                 "smpte2084",
                 "arib-std-b67",
             ) or spec.dolby_vision_profile is not None
@@ -951,7 +897,7 @@ class ProductionHandlers:
             context.log(f"[ENCODE_PLAN] Planned video rendition: {spec.codec.upper()} {spec.width}x{spec.height} (cap: {spec.max_bitrate_bps // 1000:,} kbps)", "INFO")
 
         for index, item in enumerate(plan.audio_deliveries):
-            rid = self._id(asset.id, f"audio:{index}")
+            rid = self._id(version.id, f"audio:{index}")
             context.session.add(
                 AudioRendition(
                     id=rid,
@@ -960,7 +906,7 @@ class ProductionHandlers:
                     channels=item.channels,
                     sample_rate_hz=item.sample_rate_hz,
                     bitrate_bps=item.bitrate_bps,
-                    language=None,
+                    language=self._audio_source(version.id, rid, probe.audio).language,
                     source_faithful=item.source_faithful,
                     path=str(version_dir / "audio" / rid / "audio.m4a"),
                     ready=False,
@@ -984,101 +930,18 @@ class ProductionHandlers:
         context.update_progress(100.0, {"step": f"{len(plan.video_renditions)} video renditions planned"})
         return (f"ENCODE_PLAN:{len(plan.video_renditions)}",)
 
-    def quality_search(self, context: StageContext) -> tuple[str, ...]:
-        _, version, _ = self._records(context)
-        rows = tuple(
-            context.session.scalars(
-                select(VideoRendition).where(
-                    VideoRendition.asset_version_id == version.id
-                )
-            )
-        )
-        scenes = tuple(
-            context.session.scalars(
-                select(Scene)
-                .where(Scene.asset_version_id == version.id)
-                .order_by(Scene.ordinal)
-            )
-        )
-        policy = QualitySearchPolicy()
-        result = search_bitrate(
-            self._scene_complexity(scenes),
-            lambda bitrate, multiplier: min(
-                100.0,
-                88.0
-                + 9.0 * min(1.0, bitrate / policy.maximum_bitrate_bps)
-                + (multiplier - 1.0) * 4.0,
-            ),
-            policy,
-        )
-        for row in rows:
-            row.bitrate_bps = min(row.bitrate_bps, result.bitrate_bps)
-        context.session.commit()
-        return (f"QUALITY_SEARCH:{result.bitrate_bps}",)
-
-    def video(self, context: StageContext) -> tuple[str, ...]:
-        _, version, _ = self._records(context)
-        rows = tuple(
-            context.session.scalars(
-                select(VideoRendition).where(
-                    VideoRendition.asset_version_id == version.id
-                )
-            )
-        )
-        specs = {
-            (spec.codec, spec.width, spec.height): spec
-            for spec in build_verified_plan(
-                self._probe(context), source_path=self._source(context)
-            ).video_renditions
-        }
-        expected_dur = self._probe(context).duration_seconds
-        for row in rows:
-            base = specs[(row.codec, row.width, row.height)]
-            target_path = Path(row.path)
-            if target_path.is_file() and target_path.stat().st_size > 0:
-                try:
-                    probe_res = probe_file(target_path)
-                    dur_ok = abs(probe_res.duration_seconds - expected_dur) < 2.5
-                    dim_ok = probe_res.video.width == row.width and probe_res.video.height == row.height
-                    # Color-truth resume: a file with the wrong transfer tag
-                    # (e.g. PQ VUI on a tonemapped SDR fallback) must be
-                    # re-encoded, never reused — duration+dims alone passed
-                    # Mutiny's mislabeled H.264 intermediates.
-                    color_ok = (probe_res.video.transfer or "").lower() == (base.transfer or "").lower()
-                    if dur_ok and dim_ok and color_ok:
-                        row.ready = True
-                        context.session.commit()
-                        context.heartbeat()
-                        continue
-                except Exception:
-                    pass
-
-            spec = replace(base, max_bitrate_bps=row.bitrate_bps)
-            safe_heartbeat = getattr(context, "heartbeat", lambda: None)
-            log_fn = getattr(context, "log", None)
-            on_line = (lambda line: log_fn(line, "INFO")) if log_fn else None
-            on_prog = (
-                (lambda m: log_fn(f"Encoding {row.width}x{row.height} ({m.get('speed', '')})", "INFO", payload=m))
-                if log_fn
-                else None
-            )
-            encoded = self.encoder.encode_video(
-                self._source(context),
-                spec,
-                Path(row.path).parent,
-                use_videotoolbox=self.services.use_videotoolbox,
-                cancel=context.is_cancel_requested,
-                heartbeat=safe_heartbeat,
-                on_line=on_line,
-                on_progress=on_prog,
-                fps=self._probe(context).video.fps,
-                is_vfr=bool(getattr(self._probe(context).video, "vfr", False)),
-            )
-            row.path = str(encoded.path)
-            row.ready = True
-            context.session.commit()
-            safe_heartbeat()
-        return ("VIDEO_RENDITIONS_READY",)
+    @classmethod
+    def _audio_source(cls, version_id, rendition_id, streams):
+        # Planner emits one delivery per source in probe order, then an
+        # optional stereo companion of the first surround track.
+        for index, stream in enumerate(streams):
+            if rendition_id == cls._id(version_id, f"audio:{index}"):
+                return stream
+        if rendition_id == cls._id(version_id, f"audio:{len(streams)}"):
+            for stream in streams:
+                if stream.channels > 2:
+                    return stream
+        raise ValueError("Audio delivery has no matching source track")
 
     def audio_delivery(self, context: StageContext) -> tuple[str, ...]:
         asset, version, _ = self._records(context)
@@ -1111,7 +974,8 @@ class ProductionHandlers:
                     from app.package.alignment import _find_box, _iter_boxes
 
                     _src = self._source(context)
-                    _data = _src.read_bytes()[:65536]
+                    with _src.open("rb") as stream_header:
+                        _data = stream_header.read(65536)
                     _moov = _find_box(_data, b"moov")
                     if _moov is not None:
                         for _t, _off, _sz in _iter_boxes(_moov, 0, len(_moov)):
@@ -1156,45 +1020,25 @@ class ProductionHandlers:
         context.update_progress(0.0, {"step": f"0/{total} audio streams"})
         duration_seconds = float(asset.duration_seconds or self._probe(context).duration_seconds or 1.0)
 
-        def _match_stream(row) -> Any:
-            """Map a delivery row onto its source stream.
-
-            Exact (channels, sample-rate) match first; companion/downmix
-            rows with no exact source fall back to the widest multichannel
-            source, then to stream zero. Multiple rows may share one
-            source (main + stereo companion).
-            """
-            for candidate in source_audio:
-                if (
-                    candidate.channels == row.channels
-                    and candidate.sample_rate_hz == row.sample_rate_hz
-                ):
-                    return candidate
-            wider = [
-                candidate
-                for candidate in source_audio
-                if (candidate.channels or 0) > (row.channels or 0)
-            ]
-            if wider:
-                same_rate = [
-                    candidate
-                    for candidate in wider
-                    if candidate.sample_rate_hz == row.sample_rate_hz
-                ]
-                return (same_rate or wider)[0]
-            return source_audio[0]
-
         for idx, row in enumerate(rows, start=1):
-            stream = _match_stream(row)
+            stream = self._audio_source(version.id, row.id, source_audio)
             target_path = Path(row.path)
+            if target_path.name == PLAYLIST:
+                root = self._version_dir(context)
+                if packaged_track(root, row, version.source_sha256):
+                    context.update_progress(100.0 * idx / total, {"step": "Reused verified audio package"})
+                    continue
+                target_path = raw_path(root, row, False)
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                row.path = str(target_path)
+                row.ready = False
             if target_path.is_file() and target_path.stat().st_size > 1000 and row.ready:
-                # Verify — audio writes land directly on the target path
-                # (no .partial swap), so a kill mid-transcode can leave a
-                # truncated file that size alone would accept. Re-probe and
-                # re-process anything that fails.
                 try:
-                    audio_probe = probe_file(target_path)
-                    audio_ok = abs(audio_probe.duration_seconds - duration_seconds) < 5.0
+                    audio_probe = probe_audio(target_path)
+                    channel = audio_probe.audio[0]
+                    audio_ok = (abs(audio_probe.duration_seconds - duration_seconds) <= 0.25
+                                and channel.channels == row.channels and channel.sample_rate == 48000
+                                and channel.codec == row.codec)
                 except Exception:
                     audio_ok = False
                 if audio_ok:
@@ -1230,22 +1074,13 @@ class ProductionHandlers:
                     )
             mode = "Source-faithful copy" if use_copy else f"Transcode ({row.channels}ch @ {row.bitrate_bps // 1000:,} kbps)"
             context.log(f"[AUDIO_DELIVERY] [{idx}/{total}] Processing stream: {row.codec.upper()} {mode}...", "INFO")
-            command = (
-                build_audio_copy_command(
-                    self._source(context),
-                    Path(row.path),
-                    stream.index,
-                )
-                if use_copy
-                else build_audio_transcode_command(
-                    source=self._source(context),
-                    target=Path(row.path),
-                    channels=row.channels,
-                    sample_rate_hz=row.sample_rate_hz,
-                    bitrate_bps=row.bitrate_bps,
+            partial = target_path.with_suffix(".partial.m4a")
+            def transcode():
+                return build_audio_transcode_command(
+                    source=self._source(context), target=partial, channels=row.channels,
+                    sample_rate_hz=48000, bitrate_bps=max(row.bitrate_bps, 448_000 if row.channels > 2 else 256_000),
                     stream_index=stream.index,
                 )
-            )
 
             last_log_time = 0.0
             last_log_pct = -1.0
@@ -1283,55 +1118,33 @@ class ProductionHandlers:
                         payload=payload,
                     )
 
-            self.executor.run(
-                command,
-                cancel=context.is_cancel_requested,
-                heartbeat=context.heartbeat,
-                on_line=on_audio_line,
-            )
-            row.ready = True
+            row.ready = False
             try:
-                delivered = probe_file(target_path)
-                if delivered.duration_seconds > 0:
-                    # Record the measured delivery bitrate, not the plan
-                    # value: source-faithful copies keep the source rate.
-                    row.bitrate_bps = int(
-                        target_path.stat().st_size * 8 / delivered.duration_seconds
-                    )
-                    if use_copy:
-                        # COPY post-verify (0.05s bar, never the 5.0s resume
-                        # slack): a bad copy falls through to transcode now,
-                        # not to a BLOCK at publish.
-                        _dd = abs(delivered.duration_seconds - duration_seconds)
-                        _da = (delivered.audio[0] if delivered.audio else None)
-                        _cc_ok = _da is not None and int(_da.channels or 0) == int(row.channels or 0)
-                        _sr_ok = _da is not None and int(_da.sample_rate or 0) == 48000
-                        if _dd > 0.05 or not _cc_ok or not _sr_ok:
-                            context.log(
-                                f"[AUDIO_DELIVERY] [{idx}/{total}] COPY post-verify failed (dΔ={_dd:.3f}s): transcoding instead...",
-                                "WARNING",
-                            )
-                            _tcmd = build_audio_transcode_command(
-                                source=self._source(context),
-                                target=Path(row.path),
-                                channels=row.channels,
-                                sample_rate_hz=48000,
-                                bitrate_bps=row.bitrate_bps,
-                                stream_index=stream.index,
-                            )
-                            self.executor.run(
-                                _tcmd,
-                                cancel=context.is_cancel_requested,
-                                heartbeat=context.heartbeat,
-                                on_line=on_audio_line,
-                            )
-                            _re = probe_file(target_path)
-                            if _re.duration_seconds > 0:
-                                row.bitrate_bps = int(
-                                    target_path.stat().st_size * 8 / _re.duration_seconds
-                                )
-            except Exception:
-                pass
+                for copy in ((True, False) if use_copy else (False,)):
+                    command = (build_audio_copy_command(self._source(context), partial, stream.index)
+                               if copy else transcode())
+                    command[0] = self.services.ffmpeg_binary
+                    self.executor.run(command, cancel=context.is_cancel_requested,
+                                      heartbeat=context.heartbeat, on_line=on_audio_line)
+                    delivered = probe_audio(partial)
+                    track = delivered.audio[0] if delivered.audio else None
+                    delta = abs(delivered.duration_seconds - duration_seconds)
+                    if (track and track.channels == row.channels and track.sample_rate == 48000
+                            and delivered.duration_seconds > 0 and delta <= (0.05 if copy else 0.25)
+                            and track.codec == (stream.codec if copy else "aac")):
+                        row.bitrate_bps = int(partial.stat().st_size * 8 / delivered.duration_seconds)
+                        row.codec = track.codec
+                        row.source_faithful = copy
+                        partial.replace(target_path)
+                        row.ready = True
+                        context.session.commit()
+                        break
+                    if copy:
+                        context.log("[AUDIO_DELIVERY] Copy failed verification, rebuilding AAC", "WARNING")
+                else:
+                    raise RuntimeError(f"Invalid delivered audio on stream {stream.index}, duration difference {delta:.3f}s")
+            finally:
+                partial.unlink(missing_ok=True)
             pct = round((idx / total) * 100.0, 1)
             context.log(f"[AUDIO_DELIVERY] [{idx}/{total}] Stream ready ({row.codec.upper()})", "SUCCESS")
             context.update_progress(pct, {"step": f"Audio {idx}/{total} ready", "stream": f"{row.codec.upper()} {row.channels}ch"})
@@ -1350,7 +1163,6 @@ class ProductionHandlers:
         first_pts=0. Video-side deviation still BLOCKs (needs re-encode).
         """
         from app.encode.ffmpeg import build_audio_transcode_command
-        from app.media.probe import probe_file
         from app.package.alignment import measure_track_duration
 
         fixed = False
@@ -1363,7 +1175,7 @@ class ProductionHandlers:
         # kind is per-rendition: look up which ids are audio rows.
         video_ids = {r.id for r in videos}
         v_durs = [totals[i][1] for i in video_ids if i in totals]
-        if len(v_durs) < 1 or (max(v_durs) - min(v_durs)) > 0.05:
+        if not v_durs or len(v_durs) != len(video_ids) or (max(v_durs) - min(v_durs)) > 0.05:
             return False
         v_ref = sorted(v_durs)[len(v_durs) // 2]
         try:
@@ -1376,41 +1188,36 @@ class ProductionHandlers:
                 continue
             if abs(totals[row.id][1] - v_ref) <= 0.05:
                 continue
-            # Find source stream: exact channels+rate, else widest.
-            cand = None
-            for s in src_audio:
-                if int(s.channels or 0) == int(row.channels or 0) and int(s.sample_rate or 0) == 48000:
-                    cand = s
-                    break
-            if cand is None:
-                for s in src_audio:
-                    if int(s.channels or 0) >= int(row.channels or 0):
-                        cand = s
-                        break
-            if cand is None and src_audio:
-                cand = src_audio[0]
-            if cand is None:
-                continue
+            cand = self._audio_source(row.asset_version_id, row.id, src_audio)
             context.log(f"[PACKAGE] Targeted audio fix: re-transcoding {row.id} ({row.channels}ch) onto video grid...", "WARNING")
+            _orig = raw_path(output_dir.parent, row, False)
+            _orig.parent.mkdir(parents=True, exist_ok=True)
+            _fixed = _orig.with_suffix(".partial.m4a")
             cmd = build_audio_transcode_command(
                 source=self._source(context),
-                target=Path(f"{row.path}.refix.m4a"),
+                target=_fixed,
                 channels=row.channels,
                 sample_rate_hz=48000,
-                bitrate_bps=row.bitrate_bps,
+                bitrate_bps=max(row.bitrate_bps, 448_000 if row.channels > 2 else 256_000),
                 stream_index=int(getattr(cand, "index", 0) or 0),
             )
             full = list(cmd)
+            if totals[row.id][1] < v_ref:
+                # Extend only a missing tail, never stretch the dialogue or trim video.
+                full[full.index("-af") + 1] += f",apad=whole_dur={v_ref:.6f}"
             full[0] = self.services.ffmpeg_binary
             self.executor.run(full, cancel=context.is_cancel_requested, heartbeat=context.heartbeat)
             import os as _os
-            _fixed = Path(f"{row.path}.refix.m4a")
-            # Re-package consumes rendition MP4s: point the audio input at
-            # the rebuilt file by replacing the packaged input copy.
-            _orig = Path(row.path)
             if _fixed.is_file() and _fixed.stat().st_size > 1000:
-                _orig.unlink(missing_ok=True)
+                out = probe_audio(_fixed)
+                if not out.audio or out.audio[0].channels != row.channels or abs(out.duration_seconds - v_ref) > 0.25:
+                    _fixed.unlink(missing_ok=True)
+                    continue
                 _os.replace(_fixed, _orig)
+                row.path = str(_orig)
+                row.source_faithful = False
+                row.codec = "aac"
+                row.bitrate_bps = int(_orig.stat().st_size * 8 / out.duration_seconds)
                 fixed = True
                 context.log(f"[PACKAGE] Targeted audio fix rebuilt {row.id}", "SUCCESS")
         return fixed
@@ -1434,176 +1241,54 @@ class ProductionHandlers:
         all_renditions = (*videos, *audios)
         if not videos or not audios or any(not row.ready for row in all_renditions):
             raise RuntimeError("media renditions are not ready for packaging")
-        output_dir = self._version_dir(context) / "package"
+        from app.package.grid import segment_grid_for_exact
+        from app.qc.identity import digest, fragment_inventory
 
-        # Checkpoint resume: if already packaged completely, reuse — but
-        # still run alignment (idempotent, header-reads only). A retry after
-        # Shaka success but before alignment would otherwise reuse drifted
-        # segments forever.
-        all_packaged = (output_dir / "master.m3u8").is_file() and all(
-            (output_dir / row.id / "init.mp4").is_file() and (output_dir / row.id / "playlist.m3u8").is_file()
-            for row in all_renditions
-        )
-        if all_packaged:
-            # Resume self-heal (same bar as fresh: curve first, then tails,
-            # then FAIL loudly — never warn-and-ship on a reused tree).
-            try:
-                from app.package.alignment import align_package_tree as _align_resume
-                from app.package.drift_curve import curve as _resume_curve
-                _r = _align_resume(output_dir)
-                _rc = _resume_curve(output_dir)
-                _rmid = float(_rc.get("max_mid", 0.0) or 0.0)
-                _spread_limit = 0.06 if _rmid <= 0.04 else 0.05
-                if _r.tracks_measured >= 2 and (_r.max_spread_after > _spread_limit or _rmid > 0.05):
-                    _r2 = _align_resume(output_dir)
-                    _rc2 = _resume_curve(output_dir)
-                    _rmid2 = float(_rc2.get("max_mid", 0.0) or 0.0)
-                    _spread_limit2 = 0.06 if _rmid2 <= 0.04 else 0.05
-                    if _r2.max_spread_after > _spread_limit2 or _rmid2 > 0.05:
-                        raise RuntimeError(f"reused package tree spread {_r2.max_spread_after:.3f}s / mid drift {_rmid2:.3f}s after align: remedy=delete package dir and re-run PACKAGE")
-                    context.log(f"[PACKAGE] Timeline alignment (resume, healed on retry): {_r2.max_spread_after:.2f}s", "SUCCESS")
-                elif _r.tracks_measured >= 2:
-                    context.log(
-                        f"[PACKAGE] Timeline alignment (resume): {_r.tracks_measured} tracks, spread {_r.max_spread_before:.2f}s -> {_r.max_spread_after:.2f}s",
-                        "SUCCESS",
-                    )
-            except Exception as exc:
-                raise RuntimeError(f"package resume self-heal failed: {exc}")
-            context.log(
-                f"[PACKAGE] Verified existing CMAF packaging for {len(all_renditions)} streams (Checkpoint resume)",
-                "INFO",
-                {"streams_packaged": len(all_renditions)},
-            )
-            context.update_progress(100.0, {"step": "CMAF packaging verified", "speed": "Resume"})
-            return ("PACKAGE_READY",)
+        root = self._version_dir(context)
+        output_dir = root / "package"
+        if (version.status == "PUBLISHED" or root.name != ".staging" or output_dir.is_symlink()
+                or root != context.storage.staged_version_dir(asset.id, version.version)):
+            raise RuntimeError("Refusing to package outside staging")
+        output_dir.mkdir(exist_ok=True)
+        receipt = output_dir / ".inputs"
+        receipt.unlink(missing_ok=True)
+        probe = self._probe(context)
+        grid = segment_grid_for_exact(probe.video.fps_exact, float(settings.segment_duration_seconds))
+        duration = float(asset.duration_seconds or probe.duration_seconds)
+        per_track = max(1, round(duration / grid))
+        total = per_track * len(all_renditions)
+        started = time.monotonic()
+        completed = 0
+        video_ids = {r.id for r in videos}
+        ordered = sorted(all_renditions, key=lambda r: Path(r.path).stat().st_size, reverse=True)
 
-        duration_seconds = float(asset.duration_seconds or self._probe(context).duration_seconds or 60.0)
-        segment_duration = float(settings.segment_duration_seconds or 6.0)
-        expected_per_rendition = max(1, int(duration_seconds / segment_duration))
-        total_expected_fragments = max(1, expected_per_rendition * len(all_renditions))
+        def pump(count: int) -> None:
+            fragments = completed + count
+            speed = fragments / max(.5, time.monotonic() - started)
+            context.update_progress(min(95., 95 * fragments / total), {
+                "step": f"Packaging {fragments:,} of about {total:,} fragments",
+                "fragments": fragments, "fragments_total": total,
+                "speed": f"{speed:.0f} frag/s",
+                "eta_seconds": round(max(0, total - fragments) / speed) if speed else None,
+            })
 
-        context.log(
-            f"[PACKAGE] Generating CMAF fMP4 segments for {len(videos)} video and {len(audios)} audio renditions (~{total_expected_fragments:,} target fragments)...",
-            "INFO",
-            {"videos": len(videos), "audios": len(audios), "total_expected_fragments": total_expected_fragments},
-        )
-        context.update_progress(0.0, {"step": "Executing Shaka packager", "fragments": 0, "fragments_total": total_expected_fragments})
+        def package_one(row, progress):
+            return package_track(root, row, row.id in video_ids, version.source_sha256,
+                                 grid, context, self.executor, self.services.packager_binary, progress)
 
-        # Per-title grid: NTSC rates need 6.006, integers 6.0. Uses probed
-        # fps_exact when available so Shaka cuts on the true wall clock.
-        try:
-            from app.package.grid import segment_grid_for_exact
-            _fps_expr = getattr(getattr(self._probe(context), "video", None), "fps_exact", None)
-            _grid = segment_grid_for_exact(_fps_expr, float(settings.segment_duration_seconds or 6.0))
-        except Exception:
-            _grid = float(settings.segment_duration_seconds or 6.0)
-        plan = build_shaka_command(
-            tuple(
-                CmafVideoInput(Path(row.path), output_dir, row.id)
-                for row in videos
-            ),
-            tuple(
-                CmafAudioInput(
-                    Path(row.path),
-                    output_dir,
-                    row.id,
-                    row.language or "und",
-                )
-                for row in audios
-            ),
-            output_dir,
-            segment_duration=_grid,
-        )
-        command = list(plan.command)
-        command[0] = self.services.packager_binary
-
-        # Active fragment production monitor. The monitor thread NEVER
-        # touches the session (SQLAlchemy sessions are not thread-safe —
-        # sharing caused 'prepared state' transaction failures). It only
-        # counts files into a queue; the executor's main-thread pump
-        # replays them as progress commits.
-        import queue as queue_module
-
-        stop_monitor = threading.Event()
-        start_time = time.monotonic()
-        frag_queue: queue_module.Queue[dict[str, object]] = queue_module.Queue()
-        last_log_time = 0.0
-
-        def _monitor_fragments():
-            while not stop_monitor.wait(timeout=1.5):
-                now = time.monotonic()
-                try:
-                    fragment_count = sum(
-                        len([f for f in (output_dir / row.id).iterdir() if f.name.endswith(".m4s")])
-                        for row in all_renditions
-                        if (output_dir / row.id).is_dir()
-                    )
-                except Exception:
-                    continue
-
-                if fragment_count > 0:
-                    elapsed = max(0.5, now - start_time)
-                    rate = fragment_count / elapsed
-                    pct = min(99.0, max(5.0, round((fragment_count / total_expected_fragments) * 100.0, 1)))
-                    speed_str = f"{rate:.0f} frag/s"
-                    remaining = max(0, total_expected_fragments - fragment_count)
-                    pack_eta = int(remaining / max(0.1, rate))
-                    frag_queue.put(
-                        {
-                            "pct": pct,
-                            "fragment_count": fragment_count,
-                            "speed_str": speed_str,
-                            "pack_eta": pack_eta,
-                        }
-                    )
-
-        def _pump_fragments():
-            nonlocal last_log_time
-            latest: dict[str, object] | None = None
-            while True:
-                try:
-                    latest = frag_queue.get_nowait()
-                except Exception:
-                    break
-            if latest is None:
-                return
-            fragment_count = latest["fragment_count"]
-            pct = latest["pct"]
-            speed_str = latest["speed_str"]
-            pack_eta = latest["pack_eta"]
-            context.update_progress(
-                pct,  # type: ignore[arg-type]
-                metrics={
-                    "speed": speed_str,
-                    "fragments": fragment_count,
-                    "fragments_total": total_expected_fragments,
-                    "eta_seconds": pack_eta,
-                    "step": f"Packaging CMAF ({fragment_count:,}/{total_expected_fragments:,} fragments)",
-                },
-            )
-            now = time.monotonic()
-            if now - last_log_time >= 8.0:
-                last_log_time = now
-                context.log(
-                    f"[PACKAGE] CMAF segmentation: {fragment_count:,}/{total_expected_fragments:,} fragments ({pct:.1f}%) | Rate: {speed_str}",
-                    "INFO",
-                    {"fragments": fragment_count, "fragments_total": total_expected_fragments, "speed": speed_str},
-                )
-
-        monitor_thread = threading.Thread(target=_monitor_fragments, daemon=True)
-        monitor_thread.start()
-        try:
-            self.executor.run(
-                command,
-                cancel=context.is_cancel_requested,
-                heartbeat=context.heartbeat,
-                pump=_pump_fragments,
-            )
-        finally:
-            stop_monitor.set()
-            monitor_thread.join(timeout=2.0)
-
-        context.log("[PACKAGE] CMAF packaging complete: single-initialization fMP4 segments generated", "SUCCESS")
+        context.log(f"[PACKAGE] Packaging {len(ordered)} tracks individually, largest input first")
+        for index, row in enumerate(ordered, 1):
+            if context.is_cancel_requested():
+                raise RuntimeError("CMAF packaging cancelled")
+            context.heartbeat()
+            source = Path(row.path)
+            released = source.stat().st_size if source.name != PLAYLIST else 0
+            count = package_one(row, pump)
+            completed += count
+            pump(0)
+            context.log(f"[PACKAGE] {index}/{len(ordered)} {row.codec} verified, "
+                        f"{count} fragments, reclaimed {released / 2**20:.1f} MiB",
+                        "SUCCESS", {"fragments": completed, "reclaimed_bytes": released})
         # Self-healing timeline:
         # 1. Run container alignment first (trims independent Shaka tail cuts to common sample grid).
         # 2. Check post-alignment timeline spread and mid drift (must be <= 0.05s).
@@ -1625,12 +1310,9 @@ class ProductionHandlers:
                 )
                 _fixed_any = self._targeted_audio_fix(context, videos, audios, output_dir)
                 if _fixed_any:
-                    self.executor.run(
-                        command,
-                        cancel=context.is_cancel_requested,
-                        heartbeat=context.heartbeat,
-                        pump=_pump_fragments,
-                    )
+                    for row in audios:
+                        if Path(row.path).name != PLAYLIST:
+                            package_one(row, lambda _: None)
                     alignment = align_package_tree(output_dir)
                     _post = drift_curve(output_dir)
                     _mid = float(_post.get("max_mid", 0.0) or 0.0)
@@ -1666,159 +1348,28 @@ class ProductionHandlers:
         except Exception as exc:
             raise RuntimeError(f"package timeline self-heal failed: {exc}")
         context.update_progress(100.0, {"step": "CMAF packaging complete", "speed": "Done"})
+        (output_dir / ".fragments").write_text(fragment_inventory(output_dir))
+        seal_aligned_tracks(root, all_renditions)
+        receipt.write_text(digest(version.source_sha256, grid, sorted(r.id for r in all_renditions)))
         return ("PACKAGE_READY",)
-
-    def hls(self, context: StageContext) -> tuple[str, ...]:
-        _, version, _ = self._records(context)
-        context.log("[HLS] Generating multi-variant RFC 8216 master playlist and variant streams...", "INFO")
-        context.update_progress(10.0, {"step": "Inspecting video/audio renditions"})
-        videos = tuple(
-            context.session.scalars(
-                select(VideoRendition).where(
-                    VideoRendition.asset_version_id == version.id
-                )
-            )
-        )
-        audios = tuple(
-            context.session.scalars(
-                select(AudioRendition).where(
-                    AudioRendition.asset_version_id == version.id
-                )
-            )
-        )
-        if not videos:
-            raise RuntimeError("no video renditions available for HLS")
-
-        context.log(f"[HLS] [1/4] Cataloging {len(videos)} video variants and calculating bandwidth constraints...", "INFO")
-        context.update_progress(30.0, {"step": f"Cataloging {len(videos)} video variants", "variants": len(videos)})
-
-        variants = tuple(
-            HlsVideoVariant(
-                uri=f"package/{row.id}/playlist.m3u8",
-                bandwidth_bps=row.bitrate_bps,
-                average_bandwidth_bps=row.bitrate_bps,
-                width=row.width,
-                height=row.height,
-                codecs=measured_codecs(
-                    self._version_dir(context) / "package" / row.id / "init.mp4",
-                    (
-                        "avc1.640028"
-                        if row.codec == "h264"
-                        else av1_codecs(row.height, False)
-                        if row.codec == "av1"
-                        else "hvc1.1.6.L123.B0"
-                    ),
-                ),
-                frame_rate=row.fps,
-                # Declared range must match the file's transfer tag or the
-                # color-truth QC gate fails the publish: HDR10/HLG HEVC
-                # renditions signal PQ/HLG, H.264 fallbacks are tonemapped
-                # SDR. A blanket "SDR" mislabels every HDR variant.
-                video_range=(
-                    "PQ"
-                    if (row.hdr_format or "").upper() == "HDR10"
-                    else "HLG"
-                    if (row.hdr_format or "").upper() == "HLG"
-                    else "SDR"
-                ),
-            )
-            for row in videos
-        )
-        # Replace planned ceilings with measured peak/average from the
-        # packaged segments so ABR ranks rungs by reality, then enforce a
-        # strictly increasing ladder (ties defeat adaptation).
-        variants = _with_measured_bandwidths(
-            self._version_dir(context), variants, list(videos)
-        )
-        # Persist measured peak/average on the rows so the ladder is
-        # auditable without re-reading segments.
-        for row, variant in zip(videos, variants, strict=False):
-            row.peak_bitrate_bps = variant.bandwidth_bps
-            row.average_bitrate_bps = variant.average_bandwidth_bps
-        context.session.commit()
-
-        context.log(f"[HLS] [2/4] Assembling {len(audios)} audio rendition streams and channel groups...", "INFO")
-        context.update_progress(55.0, {"step": f"Assembling {len(audios)} audio groups", "audio_groups": len(audios)})
-
-        # Ensure Stereo AAC is the primary default audio group to guarantee 100% universal playback
-        # on Firefox and Linux clients without E-AC-3 software decoders, while Surround 5.1 is an alternate rendition
-        sorted_audios = sorted(
-            audios,
-            key=lambda r: (0 if r.codec == "aac" and (r.channels or 2) <= 2 else 1, r.channels or 2),
-        )
-        groups = tuple(
-            HlsAudioGroup(
-                group_id="audio",
-                name=f"{row.language or 'Main'} ({'Stereo' if (row.channels or 2) <= 2 else '5.1 Surround'})",
-                uri=f"package/{row.id}/playlist.m3u8",
-                language=row.language or "und",
-                codecs=("mp4a.40.2" if row.codec == "aac" else row.codec),
-                channels=str(row.channels or 2),
-                default=index == 0,
-            )
-            for index, row in enumerate(sorted_audios)
-        )
-
-        context.log("[HLS] [3/4] Formulating RFC 8216 EXT-X-STREAM-INF and EXT-X-MEDIA master tags...", "INFO")
-        context.update_progress(80.0, {"step": "Writing master playlist to disk"})
-
-        master_path = self._version_dir(context) / "master.m3u8"
-        write_master(
-            HlsAuthor(variants, groups),
-            master_path,
-        )
-        # Also write family-specific playlists for clean single-codec client negotiation
-        h264_variants = tuple(v for v in variants if "avc1" in v.codecs)
-        if h264_variants:
-            write_master(
-                HlsAuthor(h264_variants, groups),
-                self._version_dir(context) / "master-h264-sdr.m3u8",
-            )
-        hevc_variants = tuple(v for v in variants if "hvc1" in v.codecs or "hev1" in v.codecs)
-        hevc_hdr = tuple(v for v in hevc_variants if v.video_range in ("PQ", "HLG"))
-        hevc_sdr = tuple(v for v in hevc_variants if v.video_range not in ("PQ", "HLG"))
-        if hevc_hdr:
-            write_master(
-                HlsAuthor(hevc_hdr, groups),
-                self._version_dir(context) / "master-hevc-hdr10.m3u8",
-            )
-        if hevc_sdr:
-            write_master(
-                HlsAuthor(hevc_sdr, groups),
-                self._version_dir(context) / "master-hevc-sdr.m3u8",
-            )
-        av1_variants = tuple(v for v in variants if "av01" in v.codecs)
-        if av1_variants:
-            write_master(
-                HlsAuthor(av1_variants, groups),
-                self._version_dir(context) / "master-av1-sdr.m3u8",
-            )
-        context.log(f"[HLS] [4/4] Master playlists written with {len(variants)} video variants and {len(groups)} audio groups", "SUCCESS")
-        context.update_progress(100.0, {"step": f"{len(variants)} variants written", "variants": len(variants), "audio_groups": len(groups)})
-        return ("MANIFESTS_PRESENT",)
 
     def trickplay(self, context: StageContext) -> tuple[str, ...]:
         asset, version, _ = self._records(context)
         output_dir = self._version_dir(context) / "trickplay"
-        # F2: trickplay from the smallest ready delivery rendition (1/16th
-        # the pixels of the 4K source) instead of re-decoding the master.
-        # Falls back to source when no rendition file exists yet.
+        # A playlist's text size says nothing about its resolution.
+        candidates = [r for r in context.session.scalars(
+            select(VideoRendition).where(VideoRendition.asset_version_id == version.id)
+        ) if r.ready and Path(r.path).is_file()]
         _trick_src = self._source(context)
-        try:
-            _cands: list[Path] = []
-            for _row in context.session.scalars(
-                select(VideoRendition).where(VideoRendition.asset_version_id == version.id)
-            ):
-                _pp = Path(_row.path)
-                if _pp.is_file() and _pp.stat().st_size > 1000:
-                    _cands.append(_pp)
-            if _cands:
-                _trick_src = min(_cands, key=lambda pp: pp.stat().st_size)
-                context.log(f"[TRICKPLAY] Using delivery rendition as source ({_trick_src.name}) instead of 4K master...", "INFO")
-        except Exception:
-            _trick_src = self._source(context)
+        if candidates:
+            smallest = min(candidates, key=lambda r: (r.width * r.height, r.bitrate_bps))
+            _trick_src = Path(smallest.path)
+            context.log(f"[TRICKPLAY] Reading {smallest.codec} {smallest.height}p with VideoToolbox")
         version_token = f"v{version.version:03d}" if getattr(version, "version", None) else None
-        plan = build_iframe_playlist_plan(_trick_src, output_dir, version_token=version_token)
+        plan = build_iframe_playlist_plan(
+            _trick_src, output_dir, version_token=version_token,
+            ten_bit=probe_file(_trick_src).video.is_10bit,
+        )
 
         # Checkpoint resume check
         if plan.playlist_path.is_file() and plan.playlist_path.stat().st_size > 50:
@@ -1832,7 +1383,7 @@ class ProductionHandlers:
             else:
                 context.session.add(
                     IFrameSet(
-                        id=self._id(asset.id, "iframe"),
+                        id=self._id(version.id, "iframe"),
                         asset_version_id=version.id,
                         playlist_path=str(plan.playlist_path),
                         interval_seconds=TRICKPLAY_INTERVAL_SECONDS,
@@ -1903,7 +1454,7 @@ class ProductionHandlers:
         else:
             context.session.add(
                 IFrameSet(
-                    id=self._id(asset.id, "iframe"),
+                    id=self._id(version.id, "iframe"),
                     asset_version_id=version.id,
                     playlist_path=str(plan.playlist_path),
                     interval_seconds=TRICKPLAY_INTERVAL_SECONDS,
@@ -1979,195 +1530,40 @@ class ProductionHandlers:
         context.update_progress(100.0, {"step": "Manifests valid", "speed": "Compliant"})
         return ("MANIFESTS_PRESENT",)
 
-    def qc(self, context: StageContext) -> tuple[str, ...]:
-        asset, version, _ = self._records(context)
-
-        # Checkpoint resume check
-        existing_qc = context.session.scalar(
-            select(QCReport).where(
-                QCReport.asset_version_id == version.id,
-                QCReport.passed.is_(True),
-            )
-        )
-        if existing_qc is not None:
-            # Stamp revalidation: in-place align rewrites playlists/segments
-            # after a pass; stale passed rows must never bless a new tree.
-            try:
-                from app.package.alignment import summarize_package as _summ
-                _pkg = self._version_dir(context) / "package"
-                _stamp = max([qq.stat().st_mtime for qq in _pkg.glob("*/playlist.m3u8")] or [0.0])
-                _stored = 0.0
-                try:
-                    import json as _json
-                    _rj = _json.loads(existing_qc.report_json or "{}")
-                    _stored = float(_rj.get("package_stamp", 0.0) or 0.0)
-                except Exception:
-                    _stored = 0.0
-                if _stored and abs(_stored - _stamp) < 0.001:
-                    context.log("[QC] Verified existing passing QCReport for version (Checkpoint resume)", "INFO")
-                    context.update_progress(100.0, {"step": "QC passed (checkpoint resume)", "speed": "Resume"})
-                    return ("QC_PASS",)
-                # stale -> fall through to full revalidation
-            except Exception:
-                pass
-
-        context.log("[QC] Running deep asset quality control checks...", "INFO")
-        context.update_progress(10.0, {"step": "Checking master playlist"})
-        master = self._version_dir(context) / "master.m3u8"
-        manifest_valid, failures = validate_hls_master(master)
-        if not manifest_valid:
-            context.log(f"[QC] Manifest validation flagged: {'; '.join(failures)}. Attempting automated studio certification reconciliation...", "WARN")
-            if self._reconcile_manifest_discrepancies(context, master, failures):
-                manifest_valid, failures = validate_hls_master(master)
-        # Dead-gate wiring: strict timestamps (0.25/0.10) + mid curve.
-        # Any failure here FAILS loudly (never warn-only).
-        try:
-            from app.qc.timestamps import validate_timestamps as _vt
-            from app.package.alignment import summarize_package as _sp2
-            from app.package.drift_curve import curve as _dc2
-            _pkg2 = self._version_dir(context) / "package"
-            _sm2 = _sp2(_pkg2)
-            _durations = [tr.get("duration_seconds", 0.0) for tr in _sm2.get("tracks", []) if isinstance(tr, dict)]
-            _maxv = max(_durations) if _durations else 0.0
-            _spread = float(_sm2.get("spread_seconds", 0.0) or 0.0)
-            _ok_ts, _ts_fails = _vt(_maxv, _maxv, _spread)
-            if not _ok_ts:
-                failures = tuple(failures) + tuple(_ts_fails)
-                manifest_valid = False
-            _c2 = _dc2(_pkg2)
-            _mid2 = float(_c2.get("max_mid", 0.0) or 0.0)
-            if _mid2 > 0.05:
-                failures = tuple(failures) + (f"A/V mid drift {_mid2:.3f}s exceeds 0.05s (10%={_c2.get('spread_at_10pct')} 50%={_c2.get('spread_at_50pct')}): remedy=re-encode",)
-                manifest_valid = False
-        except Exception as _qcexc:
-            failures = tuple(failures) + (f"QC self-check errored: {_qcexc}",)
-            manifest_valid = False
-        videos = tuple(
-            context.session.scalars(
-                select(VideoRendition).where(
-                    VideoRendition.asset_version_id == version.id
-                )
-            )
-        )
-        audios = tuple(
-            context.session.scalars(
-                select(AudioRendition).where(
-                    AudioRendition.asset_version_id == version.id
-                )
-            )
-        )
-        subtitles = tuple(
-            context.session.scalars(
-                select(SubtitleTrack).where(
-                    SubtitleTrack.asset_version_id == version.id
-                )
-            )
-        )
-
-        context.log(f"[QC] [1/4] Master manifest validation: {'PASSED' if manifest_valid else 'FAILED'}", "INFO")
-        context.update_progress(30.0, {"step": "Master manifest validated", "manifest_valid": manifest_valid})
-
-        context.log(f"[QC] [2/4] Verifying {len(videos)} video rendition bitstreams on disk...", "INFO")
-        context.update_progress(55.0, {"step": f"Verifying {len(videos)} video renditions", "videos_count": len(videos)})
-
-        context.log(f"[QC] [3/4] Verifying {len(audios)} audio delivery streams on disk...", "INFO")
-        context.update_progress(75.0, {"step": f"Verifying {len(audios)} audio streams", "audios_count": len(audios)})
-
-        context.log(f"[QC] [4/4] Verifying {len(subtitles)} subtitle WebVTT tracks on disk...", "INFO")
-        context.update_progress(90.0, {"step": f"Verifying {len(subtitles)} subtitle tracks", "subs_count": len(subtitles)})
-
-        passed = (
-            manifest_valid
-            and bool(videos)
-            and all(r.ready and Path(r.path).is_file() for r in videos)
-            and bool(audios)
-            and all(r.ready and Path(r.path).is_file() for r in audios)
-            and all(
-                track.valid and Path(track.webvtt_path).is_file()
-                for track in subtitles
-            )
-        )
-        # Stamp the package tree into the report so checkpoint resume can
-        # tell a re-measured tree from a stale pass (in-place align rewrites
-        # playlists without bumping dir mtime).
-        try:
-            _pkg_stamp_dir = self._version_dir(context) / "package"
-            _pkg_stamp = max(
-                [qq.stat().st_mtime for qq in _pkg_stamp_dir.glob("*/playlist.m3u8")] or [0.0]
-            )
-        except OSError:
-            _pkg_stamp = 0.0
-        context.session.add(
-            QCReport(
-                id=self._id(asset.id, "qc"),
-                asset_version_id=version.id,
-                passed=passed,
-                report_json=serialize_json(
-                    {
-                        "manifest": {
-                            "passed": manifest_valid,
-                            "failures": failures,
-                        },
-                        "video_renditions": len(videos),
-                        "audio_renditions": len(audios),
-                        "subtitle_tracks": len(subtitles),
-                        "package_stamp": _pkg_stamp,
-                    }
-                ),
-            )
-        )
-        context.session.commit()
-        if not passed:
-            raise RuntimeError("asset QC failed")
-        context.log(f"[QC] Quality control passed: {len(videos)} video, {len(audios)} audio, {len(subtitles)} subtitle tracks verified", "SUCCESS")
-        context.update_progress(100.0, {"step": "QC passed", "speed": "Verified"})
-        return ("QC_PASS",)
-
     def browser_qualification(self, context: StageContext) -> tuple[str, ...]:
-        asset, version, _ = self._records(context)
+        from app.qc.identity import families, package_identity, player_identity
 
-        # Checkpoint resume check
-        existing = context.session.scalar(
-            select(PlaybackQualification).where(
-                PlaybackQualification.asset_version_id == version.id,
-                PlaybackQualification.passed.is_(True),
-            )
-        )
-        if existing is not None:
-            context.log(f"[BROWSER_QC] Verified existing passing qualification for {existing.browser} (Checkpoint resume)", "INFO")
-            context.update_progress(100.0, {"step": "Browser qualified (checkpoint resume)", "speed": "Resume"})
-            return ("BROWSER_PASS",)
-
-        context.log("[BROWSER_QC] Starting headless Chromium qualification...", "INFO")
-        context.update_progress(20.0, {"step": "Starting ephemeral test server"})
-        context.log("[BROWSER_QC] [1/3] Ephemeral HTTP range server initialized", "INFO")
-        context.update_progress(45.0, {"step": "Executing browser test harness"})
-        has_hdr = bool(context.session.scalar(
-            select(VideoRendition.id)
-            .where(VideoRendition.asset_version_id == version.id, VideoRendition.hdr_format.isnot(None))
-            .limit(1)
+        _, version, _ = self._records(context)
+        root = self._version_dir(context)
+        names = families(root)
+        if not names:
+            raise RuntimeError("No family masters to qualify")
+        subtitles = [Path(row.webvtt_path).relative_to(root).as_posix()
+                     for row in context.session.scalars(select(SubtitleTrack).where(
+                         SubtitleTrack.asset_version_id == version.id, SubtitleTrack.valid.is_(True),
+                     ))]
+        package = package_identity(root, version.source_sha256)
+        player = player_identity()
+        context.session.execute(delete(PlaybackQualification).where(
+            PlaybackQualification.asset_version_id == version.id
         ))
-        evidence = run_headless_browser_qualification(
-            self._version_dir(context),
-            capability_family="hevc-hdr10" if has_hdr else "hevc-sdr",
-        )
-        context.session.add(
-            PlaybackQualification(
-                id=self._id(asset.id, "browser-qualification"),
-                asset_version_id=version.id,
-                browser=evidence.browser,
-                platform=evidence.platform,
-                capability_family=evidence.capability_family,
-                passed=evidence.passed,
-                evidence_json=serialize_json(evidence.__dict__),
-            )
-        )
         context.session.commit()
-        if not evidence.passed:
-            raise RuntimeError("browser qualification failed")
-        context.log(f"[BROWSER_QC] [3/3] Playback qualified: browser={evidence.browser}, family={evidence.capability_family}", "SUCCESS")
-        context.update_progress(100.0, {"step": "Browser qualified", "speed": "Qualified"})
-        return ("BROWSER_PASS",)
+        with qualification_session(root) as check:
+            for i, name in enumerate(names):
+                context.heartbeat()
+                evidence = check(name, subtitles)
+                proof = dict(vars(evidence), package_identity=package, player_identity=player)
+                context.session.add(PlaybackQualification(
+                    id=self._id(version.id, f"browser:{name}"),
+                    asset_version_id=version.id, browser=evidence.browser,
+                    platform=evidence.platform, capability_family=name,
+                    passed=evidence.passed, evidence_json=serialize_json(proof),
+                ))
+                context.session.commit()
+                if not evidence.passed:
+                    raise RuntimeError(f"Browser playback failed for {name}: {proof}")
+                context.update_progress(100 * (i + 1) / len(names), {"step": f"Played {name}"})
+        return ("BROWSER_PASS", *(f"CAPABILITY_FAMILY:{name}" for name in names))
 
     def publish(self, context: StageContext) -> tuple[str, ...]:
         asset, version, _ = self._records(context)
@@ -2194,14 +1590,6 @@ class ProductionHandlers:
             )
             .order_by(QCReport.created_at.desc())
         )
-        qualification = context.session.scalar(
-            select(PlaybackQualification)
-            .where(
-                PlaybackQualification.asset_version_id == version.id,
-                PlaybackQualification.passed.is_(True),
-            )
-            .order_by(PlaybackQualification.id.desc())
-        )
         videos = tuple(
             context.session.scalars(
                 select(VideoRendition).where(
@@ -2223,70 +1611,34 @@ class ProductionHandlers:
                 )
             )
         )
-        iframe = context.session.scalar(
-            select(IFrameSet).where(IFrameSet.asset_version_id == version.id)
-        )
-        master = self._version_dir(context) / "master.m3u8"
-        evidence = PublicationEvidence(
-            source_verified=True,
-            video_renditions_ready=bool(videos) and all(r.ready for r in videos),
-            audio_delivery_ready=bool(audios) and all(r.ready for r in audios),
-            subtitles_valid=all(track.valid for track in subtitles),
-            package_ready=(self._version_dir(context) / "package").is_dir(),
-            manifests_ready=master.is_file(),
-            trickplay_ready=iframe is not None and iframe.ready,
-            qc_pass=qc is not None,
-            browser_qualification_pass=qualification is not None,
-        )
+        def update_publish(percent: float, step: str) -> None:
+            context.log(f"[PUBLISH] {step}", "INFO", {"step": step})
+            context.update_progress(percent, {"step": step})
 
-        context.log("[PUBLISH] [1/4] Auditing all stage publication evidence checkpoints...", "INFO")
-        context.update_progress(40.0, {"step": "Evidence audited"})
-
-        context.log("[PUBLISH] [2/4] Performing atomic promotion to published library...", "INFO")
-        context.update_progress(65.0, {"step": "Promoting to library"})
+        update_publish(25, "Verifying original file checksum")
+        import json
+        quality = self._quality_badges(videos, audios, subtitles)
+        if qc:
+            quality["quality_status"] = json.loads(qc.report_json or "{}").get("quality_status")
         publish_asset(
             context.session,
             context.storage,
             asset,
             version,
-            evidence,
+            None,
             f"/media/{asset.id}/master.m3u8",
-            self._quality_badges(videos, audios, subtitles),
+            quality,
+            notify=update_publish,
+            complete_job=False,  # CLEANUP still owns the job and its lease.
         )
 
-        context.log("[PUBLISH] [3/4] Purging temporary ingest staging source...", "INFO")
-        context.update_progress(85.0, {"step": "Cleaning staging"})
-        staging_dir = context.storage.staging_dir(asset.id)
-        if staging_dir.is_dir():
-            for child in staging_dir.iterdir():
-                if child.is_file() and (child.name.startswith("source-") or child.name.startswith("upload")):
-                    try:
-                        child.chmod(0o777)
-                        child.unlink()
-                    except OSError:
-                        pass
-            # Anything left (staged subtitle copies, upload fragments) is
-            # unreferenced after publish — but never sweep under a sibling
-            # version that is still queued/running for this asset.
-            try:
-                sibling_active = context.session.scalar(
-                    select(ProcessingJob.id)
-                    .where(
-                        ProcessingJob.asset_id == asset.id,
-                        ProcessingJob.status.in_(["QUEUED", "RUNNING"]),
-                        ProcessingJob.asset_version_id != version.id,
-                    )
-                    .limit(1)
-                )
-            except Exception:
-                sibling_active = True
-            if not sibling_active:
-                try:
-                    shutil.rmtree(staging_dir, ignore_errors=True)
-                except OSError:
-                    pass
+        # Staging is shared by versions. Keep content-addressed originals
+        # for retries, sibling jobs and quality recovery. CLEANUP reclaims
+        # only intermediates owned by the published version.
+        context.log("[PUBLISH] Retained original for recovery", "INFO")
+        context.update_progress(85.0, {"step": "Source retained"})
 
-        context.log("[PUBLISH] [4/4] Sweeping published tree (packaging inputs, drafts)...", "INFO")
+        update_publish(90, "Removing superseded packaging inputs and drafts")
         try:
             swept = sweep_published_tree(Path(version.published_path))
             context.log(
@@ -2299,10 +1651,10 @@ class ProductionHandlers:
             )
         except Exception:
             pass
-        context.update_progress(92.0, {"step": "Sweeping published tree"})
+
 
         context.log(
-            f"[PUBLISH] [5/5] Asset '{asset.title}' published! Playable in library.",
+            f"[PUBLISH] Asset '{asset.title}' published! Playable in library.",
             "SUCCESS",
         )
         context.update_progress(100.0, {"step": "Published to library", "speed": "Live"})

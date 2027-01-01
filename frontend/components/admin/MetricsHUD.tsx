@@ -45,7 +45,7 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
       rawSpeed === "Verified" ||
       rawSpeed === "Qualified")
   );
-  const speedStr = isCustomSpeedStr ? rawSpeed : formatSpeed(rawSpeed ?? (isRunning ? "1.00x" : null));
+  const speedStr = isCustomSpeedStr ? rawSpeed : formatSpeed(rawSpeed ?? null);
   const speedFloat = isCustomSpeedStr ? 2.0 : parseFloat(speedStr.replace("x", "")) || 1.0;
 
   // Damped speed: with parallel encodes the latest log flips between rungs
@@ -64,34 +64,10 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
   const displaySpeedFloat = isCustomSpeedStr ? speedFloat : smoothSpeed;
 
   const effectiveElapsed = elapsedSeconds ?? (isRunning ? metrics?.elapsed_seconds : null) ?? null;
-  const rawEta = isRunning
-    ? ((metrics?.eta_seconds != null && metrics.eta_seconds > 0)
-        ? metrics.eta_seconds
-        : (etaSeconds && etaSeconds > 0)
-        ? etaSeconds
-        : (metrics?.eta_seconds ?? null))
-    : null;
-
-  // Damped ETA: raw ETA divides by tiny progress early on and whipsaws.
-  // EWMA + per-update clamp (±30%) keeps it monotonic-ish and readable.
-  const etaEmaRef = useRef<number | null>(null);
-  const [smoothEta, setSmoothEta] = useState<number | null>(rawEta);
-  useEffect(() => {
-    if (rawEta == null) {
-      setSmoothEta(null);
-      etaEmaRef.current = null;
-      return;
-    }
-    setSmoothEta((prev) => {
-      const base = etaEmaRef.current ?? prev ?? rawEta;
-      const blended = base + 0.3 * (rawEta - base);
-      const clamped = Math.max(base * 0.7, Math.min(base * 1.3, blended));
-      const next = Math.max(0, Math.round(clamped));
-      etaEmaRef.current = next;
-      return next;
-    });
-  }, [rawEta]);
-  const effectiveEta = smoothEta;
+  const effectiveEta = isRunning ? etaSeconds : null;
+  const range = currentStage === "VIDEO" && effectiveEta ? metrics?.eta_range : null;
+  const estimate = range ? `${Math.floor(range[0] / 60)}–${Math.ceil(range[1] / 60)} min`
+    : effectiveEta == null ? "Estimating…" : formatDuration(effectiveEta);
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -123,7 +99,7 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
           {isQualitySearch ? (
             <>
               <span className="font-sans tnum text-2xl font-semibold text-status-completed tabular-nums">
-                {metrics?.vmaf != null ? metrics.vmaf.toFixed(1) : "90.0"}
+                {metrics?.vmaf != null ? metrics.vmaf.toFixed(1) : "—"}
               </span>
               <span className="font-sans tnum text-xs text-text-tertiary">/ 100 VMAF</span>
             </>
@@ -140,7 +116,7 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
                     : "text-text-secondary"
                 }`}
               >
-                {isCustomSpeedStr ? speedStr : `${displaySpeedFloat.toFixed(2)}x`}
+                {!rawSpeed ? "—" : isCustomSpeedStr ? speedStr : `${displaySpeedFloat.toFixed(2)}x`}
               </span>
               {metrics?.fps && !isCustomSpeedStr ? (
                 <span className="font-sans tnum text-xs text-text-tertiary tabular-nums">
@@ -159,10 +135,7 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
             ? "Spatial & motion analysis"
             : isThumbnails
             ? "WebP sprite generation"
-            : isRunning && displaySpeedFloat >= 1.0
-            ? "—"
-            : isRunning
-            ? "—"
+            : currentStage === "PUBLISH" ? metrics?.step || "Checking release evidence"
             : "—"}
         </p>
       </div>
@@ -175,10 +148,10 @@ export const MetricsHUD: React.FC<MetricsHUDProps> = memo(function MetricsHUD({
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="font-sans tnum text-2xl font-semibold text-white tabular-nums">
-            {isRunning ? formatDuration(effectiveEta) : status === "COMPLETED" ? "Completed" : "--"}
+            {isRunning ? estimate : status === "COMPLETED" ? "Completed" : "--"}
           </span>
           {isRunning && effectiveEta !== null && (
-            <span className="font-sans tnum text-xs text-white tabular-nums">remaining</span>
+            <span className="font-sans tnum text-xs text-white tabular-nums">{range ? "warming up" : "remaining"}</span>
           )}
         </div>
         <p className="mt-1 text-[11px] text-text-secondary truncate font-sans tnum tabular-nums">

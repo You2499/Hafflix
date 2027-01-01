@@ -99,26 +99,12 @@ def test_perceptual_distance_is_zero_for_identical_triplets() -> None:
 
 
 def test_build_thumbnail_atlas_writes_webp_and_vtt(tmp_path: Path, monkeypatch) -> None:
-    class FakeCapture:
-        def __init__(self, _: str) -> None:
-            self.current_time = 0.0
+    from PIL import Image
 
-        def isOpened(self) -> bool:
-            return True
-
-        def set(self, _: int, value: float) -> bool:
-            self.current_time = value
-            return True
-
-        def read(self) -> tuple[bool, np.ndarray]:
-            intensity = int(self.current_time) % 255
-            frame = np.full((8, 8, 3), intensity, dtype=np.uint8)
-            return True, frame
-
-        def release(self) -> None:
-            pass
-
-    monkeypatch.setattr("app.analysis.thumbnail_builder.cv2.VideoCapture", FakeCapture)
+    monkeypatch.setattr(
+        "app.analysis.thumbnail_builder._extract_frame_at",
+        lambda src, t, w, h: Image.new("RGB", (w, h), (int(t), 100, 100)),
+    )
     choices = (
         type("Choice", (), {"time_seconds": 0.0})(),
         type("Choice", (), {"time_seconds": 5.0})(),
@@ -195,7 +181,7 @@ def test_extract_frame_skips_failed_nudge_without_duration() -> None:
 
 
 def test_build_thumbnail_atlas_never_fails_on_single_bad_frame(tmp_path: Path) -> None:
-    """One undecodable timestamp degrades to a placeholder; the stage still completes."""
+    """One undecodable timestamp uses the nearest decoded tile; the stage still completes."""
     import app.analysis.thumbnail_builder as builder
 
     original_extract = builder._extract_frame
@@ -237,3 +223,25 @@ def test_build_thumbnail_atlas_never_fails_on_single_bad_frame(tmp_path: Path) -
     assert atlas_path.exists()
     assert vtt_path.exists()
     assert any(level == "WARNING" for level, _ in logs)
+
+
+def test_atlas_encodes_each_sheet_before_fetching_the_next(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    checkpoints = []
+
+    def extract(_source, t, width, height, _duration):
+        checkpoints.append((t, (tmp_path / "thumb-atlas-0.webp").exists()))
+        return Image.new("RGB", (width, height), (10, 15, 20))
+
+    monkeypatch.setattr("app.analysis.thumbnail_builder._extract_frame", extract)
+    choices = tuple(SimpleNamespace(time_seconds=float(i)) for i in range(5))
+    _, index = build_thumbnail_atlas(
+        tmp_path / "source.mp4", choices, tmp_path, width=8, height=8,
+        columns=2, max_rows_per_sheet=1, duration_seconds=5,
+    )
+    assert sorted(checkpoints) == [(i, i >= 2) for i in range(5)]
+    assert index.read_text().count("#xywh=") == 5
+    assert (tmp_path / "thumb-atlas-2.webp").is_file()

@@ -3,17 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 
-interface CueData {
-  start: number;
-  end: number;
-  spriteUrl: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  sheetCols: number;
-  sheetRows: number;
-}
+import { parsePreviews, previewGeometry, type CueData } from "./previewGeometry";
 
 export interface TimelineMarker {
   time: number;
@@ -33,22 +23,6 @@ interface SeekTimelineProps {
   onSeekExact?: (timeSeconds: number) => void;
   /** Visible ticks on the track (click seeks). Snaps magnetically like scenes. */
   markers?: TimelineMarker[];
-}
-
-function parseVttTime(timeStr: string): number {
-  const parts = timeStr.trim().split(":");
-  if (parts.length === 3) {
-    const hours = parseFloat(parts[0]);
-    const minutes = parseFloat(parts[1]);
-    const seconds = parseFloat(parts[2]);
-    return hours * 3600 + minutes * 60 + seconds;
-  }
-  if (parts.length === 2) {
-    const minutes = parseFloat(parts[0]);
-    const seconds = parseFloat(parts[1]);
-    return minutes * 60 + seconds;
-  }
-  return parseFloat(timeStr) || 0;
 }
 
 /**
@@ -112,14 +86,15 @@ export function SeekTimeline({
 }: SeekTimelineProps) {
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const [cues, setCues] = useState<CueData[]>([]);
-  const [aspectRatio, setAspectRatio] = useState<number>(16 / 9);
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
 
   useEffect(() => {
+    setAspectRatio(null);
     if (!video) return;
     const updateRatio = () => {
       if (video.videoWidth > 0 && video.videoHeight > 0) {
         const ratio = video.videoWidth / video.videoHeight;
-        if (Number.isFinite(ratio) && ratio > 0.4 && ratio < 3.5) {
+        if (Number.isFinite(ratio) && ratio > 0) {
           setAspectRatio(ratio);
         }
       }
@@ -175,10 +150,8 @@ export function SeekTimeline({
   // Fetch and parse WebVTT thumbnail atlas cues (8s timeout — a hung
   // tunnel fetch must never wedge the seeker setup forever).
   useEffect(() => {
-    if (!thumbnailVttUrl) {
-      setCues([]);
-      return;
-    }
+    setCues([]);
+    if (!thumbnailVttUrl) return;
     let cancelled = false;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 8000);
@@ -186,73 +159,7 @@ export function SeekTimeline({
       .then((res) => (res.ok ? res.text() : ""))
       .then((text) => {
         if (cancelled || !text) return;
-        const rawCues: {
-          start: number;
-          end: number;
-          spriteUrl: string;
-          x: number;
-          y: number;
-          w: number;
-          h: number;
-        }[] = [];
-        const lines = text.split(/\r?\n/);
-        const baseUrl = thumbnailVttUrl.substring(0, thumbnailVttUrl.lastIndexOf("/") + 1);
-
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i].trim();
-          if (line.includes("-->")) {
-            const [startStr, endStr] = line.split("-->");
-            const start = parseVttTime(startStr);
-            const end = parseVttTime(endStr);
-            const payload = (lines[i + 1] || "").trim();
-            if (payload && payload.includes("#xywh=")) {
-              const [relUrl, hash] = payload.split("#xywh=");
-              const coords = hash.split(",").map(Number);
-              if (coords.length === 4) {
-                const fullUrl = relUrl.startsWith("http") || relUrl.startsWith("/")
-                  ? relUrl
-                  : `${baseUrl}${relUrl}`;
-                rawCues.push({
-                  start,
-                  end,
-                  spriteUrl: fullUrl,
-                  x: coords[0],
-                  y: coords[1],
-                  w: coords[2],
-                  h: coords[3],
-                });
-              }
-            }
-          }
-        }
-
-        // Determine column and row counts for each sprite sheet
-        const sheetBounds = new Map<string, { maxCol: number; maxRow: number }>();
-        for (const cue of rawCues) {
-          const col = Math.floor(cue.x / (cue.w || 480));
-          const row = Math.floor(cue.y / (cue.h || 270));
-          const bounds = sheetBounds.get(cue.spriteUrl);
-          if (!bounds) {
-            sheetBounds.set(cue.spriteUrl, { maxCol: col, maxRow: row });
-          } else {
-            bounds.maxCol = Math.max(bounds.maxCol, col);
-            bounds.maxRow = Math.max(bounds.maxRow, row);
-          }
-        }
-
-        const parsed: CueData[] = rawCues.map((cue) => {
-          const bounds = sheetBounds.get(cue.spriteUrl);
-          return {
-            ...cue,
-            sheetCols: Math.max(5, (bounds?.maxCol ?? 0) + 1),
-            sheetRows: Math.max(1, (bounds?.maxRow ?? 0) + 1),
-          };
-        });
-
-        // Time-ordered input is a hard precondition for the hinted +
-        // binary cue lookup below (old linear .find tolerated anything).
-        parsed.sort((a, b) => a.start - b.start);
-        setCues(parsed);
+        setCues(parsePreviews(text, thumbnailVttUrl));
       })
       .catch(() => {
         if (!cancelled) setCues([]);
@@ -363,7 +270,7 @@ export function SeekTimeline({
   };
 
   const hoverTime = hoverFraction * (duration || 0);
-  const activeCue = findCue(cues, hoverTime, cueHintRef);
+  const activeCue = findCue(cues, Math.min(hoverTime, duration - 0.001), cueHintRef);
 
   // Warm the neighboring atlas sheet while hovering: crossing into a new
   // sheet over the tunnel faults a fetch+decode mid-scrub, so prefetch ONE
@@ -407,18 +314,30 @@ export function SeekTimeline({
   const currentPercent = duration > 0 ? (effectiveTime / duration) * 100 : 0;
   const hoverPercent = hoverFraction * 100;
 
-  const [viewportWidth, setViewportWidth] = useState(1280);
-
+  const [space, setSpace] = useState({ width: 0, height: 0 });
   useEffect(() => {
-    const updateSize = () => setViewportWidth(window.innerWidth);
-    updateSize();
-    window.addEventListener("resize", updateSize);
-    return () => window.removeEventListener("resize", updateSize);
-  }, []);
+    const bar = timelineRef.current;
+    if (!bar) return;
+    const update = () => {
+      const { width, top } = bar.getBoundingClientRect();
+      const height = Math.max(0, Math.min(top - 88, window.innerHeight * 0.48));
+      setSpace(prev => prev.width === width && prev.height === height ? prev : { width, height });
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(bar);
+    window.addEventListener("resize", update);
+    document.addEventListener("fullscreenchange", update);
+    update();
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+      document.removeEventListener("fullscreenchange", update);
+    };
+  }, [isHovering]);
 
-  // Responsive preview dimensions scaled by video aspect ratio
-  const cardWidth = viewportWidth < 480 ? 200 : viewportWidth < 768 ? 280 : 384;
-  const cardHeight = Math.max(80, Math.round(cardWidth / (aspectRatio || (16 / 9))));
+  const card = activeCue && space.width > 0 && space.height > 0
+    ? previewGeometry(activeCue, aspectRatio, space.width, space.height) : null;
+  const edge = Math.min(space.width / 2, Math.max(44, (card?.width ?? 0) / 2));
 
   return (
     <div
@@ -444,27 +363,19 @@ export function SeekTimeline({
         <div
           className="pointer-events-none absolute bottom-10 z-50 flex flex-col items-center -translate-x-1/2"
           style={{
-            left: `calc(clamp(${activeCue ? cardWidth / 2 : 44}px, ${hoverPercent}%, calc(100% - ${activeCue ? cardWidth / 2 : 44}px)))`,
+            left: `clamp(${edge}px, ${hoverPercent}%, calc(100% - ${edge}px))`,
           }}
         >
-          {activeCue && (
+          {card && activeCue && (
             <div
-              className="overflow-hidden rounded-[16px] border border-[#333333] bg-[#141414] shadow-2xl"
+              data-seek-preview=""
+              className="overflow-hidden rounded-[16px] ring-1 ring-[#333333] bg-[#141414] shadow-2xl"
               style={{
-                width: `${cardWidth}px`,
-                height: `${cardHeight}px`,
+                ...card,
+                backgroundImage: `url(${JSON.stringify(activeCue.spriteUrl)})`,
+                backgroundRepeat: "no-repeat",
               }}
-            >
-              <div
-                className="h-full w-full"
-                style={{
-                  backgroundImage: `url(${activeCue.spriteUrl})`,
-                  backgroundPosition: `-${(activeCue.x / activeCue.w) * cardWidth}px -${(activeCue.y / activeCue.h) * cardHeight}px`,
-                  backgroundSize: `${cardWidth * activeCue.sheetCols}px ${cardHeight * activeCue.sheetRows}px`,
-                  imageRendering: "auto",
-                }}
-              />
-            </div>
+            />
           )}
           <span className="tnum mt-2 rounded-[8px] border border-[#333333] bg-[#141414]/95 px-3.5 py-1 sm:px-4 sm:py-1.5 font-sans text-xs sm:text-[13px] font-semibold text-white shadow-xl backdrop-blur-md">
             {formatTime(hoverTime)}

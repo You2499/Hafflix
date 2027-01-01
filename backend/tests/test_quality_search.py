@@ -87,3 +87,25 @@ def test_run_vmaf_reads_json_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_run_vmaf_rejects_missing_input(tmp_path: Path) -> None:
     with pytest.raises(VmafUnavailable, match="missing"):
         run_vmaf(tmp_path / "missing.mp4", tmp_path / "also-missing.mp4")
+
+
+@pytest.mark.parametrize("passing", [True, False])
+def test_multi_window_search_skips_only_unnecessary_cap_checks(passing: bool) -> None:
+    policy = QualitySearchPolicy(
+        target_vmaf=94, minimum_bitrate_bps=1_000_000, maximum_bitrate_bps=9_000_000,
+        defer_maximum=True,
+    )
+    calls = []
+
+    def score(rate: int, _: float) -> float:
+        calls.append(rate)
+        return 94.5 if passing else 89
+
+    result = search_bitrate((), score, policy)
+    assert result.target_reached is passing
+    if passing:
+        assert calls == [5_000_000]
+        assert result.bitrate_bps == 5_000_000
+    else:
+        assert calls == [5_000_000, 9_000_000]
+        assert result.bitrate_bps == 9_000_000

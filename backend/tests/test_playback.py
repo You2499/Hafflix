@@ -71,19 +71,19 @@ def test_playback_returns_valid_subtitles_and_ready_media_families(monkeypatch) 
     video_renditions = [
         SimpleNamespace(
             ready=True,
-            codec="h264",
+            codec="h264", width=1920,
             hdr_format=None,
             dolby_vision_profile=None,
         ),
         SimpleNamespace(
             ready=True,
-            codec="hevc",
+            codec="hevc", width=3840,
             hdr_format="HDR",
             dolby_vision_profile=None,
         ),
         SimpleNamespace(
             ready=False,
-            codec="hevc",
+            codec="hevc", width=3840,
             hdr_format=None,
             dolby_vision_profile=None,
         ),

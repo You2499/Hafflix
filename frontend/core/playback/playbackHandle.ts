@@ -10,6 +10,7 @@ export type PlaybackSnapshot = {
   gitSha: string | null;
   family: string | null;
   autoEnabled: boolean;
+  requestedLevel?: number | null;
   currentLevel: number;
   nextAutoLevel: number;
   nextLoadLevel?: number | null;
@@ -34,6 +35,7 @@ export type PlaybackSnapshot = {
   // so panel Throughput (TTFB-excluded goodput) is never confused with
   // the EWMA estimate ABR actually uses.
   bandwidthEstimate: number | null;
+  decisionReason?: string;
   ttfbEstimate: number | null;
   autoLevelCapping: number | null;
   maxAutoLevel: number | null;
@@ -45,6 +47,7 @@ export type PlaybackSnapshot = {
 };
 
 export type PlaybackHandle = {
+  supportsManualQuality?: boolean;
   engine: PlaybackEngineKind;
   engineLabel: string;
   setQualityLevel: (index: number) => void;

@@ -10,8 +10,8 @@ def test_iframe_plan_uses_deterministic_ten_second_all_intra_hls() -> None:
     command = list(plan.command)
 
     assert plan.playlist_path == Path("out/iframe.m3u8")
-    assert command[command.index("-vf") + 1] == "scale=320:180:flags=lanczos,fps=1/10"
-    assert command[command.index("-c:v") + 1] == "libx264"
+    assert command[command.index("-vf") + 1] == "fps=1/10:round=up,scale_vt=320:180,hwdownload,format=nv12"
+    assert command[command.index("-c:v") + 1] == "h264_videotoolbox"
     assert command[command.index("-g") + 1] == "1"
     assert command[command.index("-keyint_min") + 1] == "1"
     assert command[command.index("-sc_threshold") + 1] == "0"

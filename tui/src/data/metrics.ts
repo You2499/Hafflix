@@ -57,6 +57,7 @@ export function extractLatestMetrics(logs: JobLog[]): TelemetryMetrics {
           if (payload.rendition && !result.rendition) result.rendition = payload.rendition;
           if (payload.rendition_index && !result.rendition_index) result.rendition_index = payload.rendition_index;
           if (payload.rendition_total && !result.rendition_total) result.rendition_total = payload.rendition_total;
+          if ("eta_range" in payload && result.eta_range === undefined) result.eta_range = payload.eta_range;
           if (payload.step && !result.step) result.step = payload.step;
           if (payload.eta_seconds !== undefined && !result.eta_seconds) result.eta_seconds = payload.eta_seconds;
           if (payload.elapsed_seconds !== undefined && !result.elapsed_seconds) result.elapsed_seconds = payload.elapsed_seconds;

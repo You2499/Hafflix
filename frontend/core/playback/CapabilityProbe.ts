@@ -4,7 +4,9 @@ const H264_CONTAINER = 'video/mp4; codecs="avc1.640028,mp4a.40.2"';
 const HEVC_CONTAINER = 'video/mp4; codecs="hvc1.2.4.L153.B0,mp4a.40.2"';
 
 const VIDEO_H264 = 'video/mp4; codecs="avc1.640028"';
-const VIDEO_HEVC = 'video/mp4; codecs="hvc1.2.4.L153.B0"';
+const VIDEO_H264_4K = 'video/mp4; codecs="avc1.640033"';
+const VIDEO_HEVC = 'video/mp4; codecs="hvc1.2.4.L120.B0"';
+const VIDEO_HEVC_4K = 'video/mp4; codecs="hvc1.2.4.L150.B0"';
 const VIDEO_AV1 = 'video/mp4; codecs="av01.0.05M.08"';
 const VIDEO_DV_P5_DVH1 = 'video/mp4; codecs="dvh1.05.06"';
 const VIDEO_DV_P5_DVHE = 'video/mp4; codecs="dvhe.05.06"';
@@ -13,6 +15,7 @@ const VIDEO_DV_P8_DVHE = 'video/mp4; codecs="dvhe.08.06"';
 
 type MediaDecodingInfo = {
   supported?: boolean;
+  smooth?: boolean;
   powerEfficient?: boolean;
 };
 
@@ -93,12 +96,12 @@ async function decodeSupported(
         contentType,
         width,
         height,
-        bitrate: 8_000_000,
+        bitrate: width >= 3840 ? 24_000_000 : 8_000_000,
         framerate: 30,
         ...(transferFunction ? { transferFunction } : {}),
       },
     });
-    return result.supported === true;
+    return result.supported === true && result.smooth !== false;
   } catch {
     return false;
   }
@@ -176,48 +179,23 @@ export const CapabilityProbe = {
     // still discovered. No synthetic fallback: DV is reported ONLY on a
     // passing decode check (a previous "hevc && hdr ⇒ P8" shortcut served
     // DV to non-DV decoders).
-    const [p5, p8] = await Promise.all([
+    const [p5, p8, h2644k, hevc4k, hevcHd, av1Verified, hevcHdr, hevcHlg] = await Promise.all([
       decodeSupported(probeType, VIDEO_DV_P5_DVH1, 3840, 2160).then(
         (ok) => ok || decodeSupported(probeType, VIDEO_DV_P5_DVHE, 3840, 2160),
       ),
       decodeSupported(probeType, VIDEO_DV_P8_DVH1, 3840, 2160).then(
         (ok) => ok || decodeSupported(probeType, VIDEO_DV_P8_DVHE, 3840, 2160),
       ),
+      base.h264 && decodeSupported(probeType, VIDEO_H264_4K, 3840, 2160),
+      base.hevc && decodeSupported(probeType, VIDEO_HEVC_4K, 3840, 2160),
+      useMsePath ? decodeSupported(probeType, VIDEO_HEVC) : base.hevc,
+      useMsePath ? decodeSupported(probeType, VIDEO_AV1) : base.av1,
+      useMsePath ? decodeSupported(probeType, VIDEO_HEVC, 1920, 1080, "pq") : base.hevc,
+      useMsePath ? decodeSupported(probeType, VIDEO_HEVC, 1920, 1080, "hlg") : base.hevc,
     ]);
 
-    const probe4k = base.hevc
-      ? await decodeSupported(probeType, VIDEO_HEVC, 3840, 2160)
-      : false;
-    // A DV-capable 4K decode also qualifies the 4K cap even where the
-    // plain-HEVC probe string missed.
-    const qualified4k = probe4k || p5 || p8;
-
-    // Verified HEVC: a media-source decode proof, not a MIME string match.
-    // Pre-109 Chromium isTypeSupported lies and "maybe" never decoded
-    // anything — this is what keeps HW-less Chrome off the HEVC ladder.
-    const hevcVerified =
-      useMsePath
-        ? await decodeSupported("media-source", VIDEO_HEVC, 1920, 1080)
-        : base.hevc;
-    // AV1 the same way (1080p probe; 4K software decode melts weak CPUs,
-    // so the flag means decode-possible, and ABR still starts sensibly).
-    const av1Verified =
-      useMsePath
-        ? await decodeSupported("media-source", VIDEO_AV1, 1920, 1080)
-        : base.av1;
-    // Proven PQ decode for HDR gating: an HEVC string match says nothing
-    // about transfer functions. Native Apple stacks (VideoToolbox) are
-    // trusted via hevc+nativeHls; everyone else must prove pq. HLG is
-    // probed separately: unlike PQ it degrades gracefully, so it gets its
-    // own gate instead of sharing PQ's.
-    const hevcHdr =
-      useMsePath
-        ? await decodeSupported("media-source", VIDEO_HEVC, 1920, 1080, "pq")
-        : base.hevc;
-    const hevcHlg =
-      useMsePath
-        ? await decodeSupported("media-source", VIDEO_HEVC, 1920, 1080, "hlg")
-        : base.hevc;
+    const qualified4k = h2644k || hevc4k || p5 || p8;
+    const hevcVerified = hevc4k || hevcHd;
 
     return {
       ...base,
@@ -225,11 +203,14 @@ export const CapabilityProbe = {
       dolbyVisionP8: p8,
       maxWidth: qualified4k ? 3840 : base.h264 ? 1920 : null,
       maxHeight: qualified4k ? 2160 : base.h264 ? 1080 : null,
-      hevcHdr,
-      hevcHlg,
+      // Firefox can report HEVC decoding before it renders HDR correctly.
+      hevcHdr: !isFirefoxEngine() && hevcHdr,
+      hevcHlg: !isFirefoxEngine() && hevcHlg,
       hevcVerified,
+      hevc4k,
+      h2644k,
       av1Verified,
-      firefoxCapped: isFirefoxEngine(),
+      firefoxCapped: isFirefoxEngine() && !hevcVerified,
       qualified: true,
     };
   },
@@ -246,23 +227,19 @@ export const CapabilityProbe = {
     budgetMs: number = 2500,
   ): Promise<BrowserCapability> {
     const base = CapabilityProbe.detect(video);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const winner = await Promise.race([
         CapabilityProbe.qualify(video),
         new Promise<null>((resolve) => {
-          const schedule =
-            typeof window !== "undefined" && typeof window.setTimeout === "function"
-              ? window.setTimeout.bind(window)
-              : setTimeout;
-          schedule(() => resolve(null), budgetMs);
+          timer = setTimeout(() => resolve(null), budgetMs);
         }),
       ]);
-      // Timeout path is explicitly marked unqualified: family selection
-      // must then prefer SDR-safe instead of trusting string matches.
-      if (winner) return winner;
-      return { ...base, qualified: false };
+      return winner ?? { ...base, qualified: false };
     } catch {
       return { ...base, qualified: false };
+    } finally {
+      clearTimeout(timer);
     }
   },
 };

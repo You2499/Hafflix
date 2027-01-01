@@ -52,32 +52,34 @@ def select_thumbnails(
         raise ValueError("max_gap_seconds must be positive")
 
     by_scene: dict[int, list[ThumbnailCandidate]] = {}
-    for candidate in candidates:
-        for scene in scenes:
-            if scene.start_seconds <= candidate.time_seconds <= scene.end_seconds:
-                by_scene.setdefault(scene.ordinal, []).append(candidate)
-                break
+    ordered = sorted(scenes, key=lambda s: s.start_seconds)
+    cursor = 0
+    for candidate in sorted(candidates, key=lambda c: c.time_seconds):
+        while cursor + 1 < len(ordered) and candidate.time_seconds >= ordered[cursor + 1].start_seconds:
+            cursor += 1
+        if ordered and ordered[cursor].start_seconds <= candidate.time_seconds <= ordered[cursor].end_seconds:
+            by_scene.setdefault(ordered[cursor].ordinal, []).append(candidate)
 
     selected: list[ThumbnailChoice] = []
-    for scene in scenes:
-        items = sorted(
-            by_scene.get(scene.ordinal, []),
-            key=lambda item: (
-                item.quality_score,
-                -abs(item.time_seconds - (scene.start_seconds + scene.end_seconds) / 2),
-                -item.time_seconds,
-            ),
-            reverse=True,
-        )
-        for candidate in items:
-            if all(
-                abs(candidate.time_seconds - item.time_seconds) >= minimum_spacing_seconds
-                for item in selected
-            ):
-                selected.append(
-                    ThumbnailChoice(candidate.time_seconds, candidate.quality_score)
-                )
-                break
+    for scene in ordered:
+        items = by_scene.get(scene.ordinal, [])
+        span = scene.end_seconds - scene.start_seconds
+        # Refresh long action shots more often than quiet ones.
+        step = max_gap_seconds if max_gap_seconds else max(1.0, span)
+        if max_gap_seconds and scene.motion_score >= 0.25:
+            step = min(step, 4.0)
+        windows: dict[int, list[ThumbnailCandidate]] = {}
+        for item in items:
+            slot = int((item.time_seconds - scene.start_seconds) / step) if max_gap_seconds else 0
+            windows.setdefault(slot, []).append(item)
+        for slot, group in windows.items():
+            left = scene.start_seconds + step * slot
+            center = (left + min(scene.end_seconds, left + step)) / 2
+            options = [item for item in group if not selected or
+                       item.time_seconds - selected[-1].time_seconds >= minimum_spacing_seconds]
+            if options:
+                best = max(options, key=lambda item: (item.quality_score, -abs(item.time_seconds - center)))
+                selected.append(ThumbnailChoice(best.time_seconds, best.quality_score))
 
     selected.sort(key=lambda item: item.time_seconds)
     if max_gap_seconds is not None:

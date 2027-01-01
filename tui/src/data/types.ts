@@ -12,6 +12,7 @@ export interface ProcessingJob {
   elapsed_seconds?: number | null;
   error_message: string | null;
   claimed_by: string | null;
+  lease_active?: 0 | 1;
   created_at: string;
   updated_at: string;
   title: string | null;
@@ -112,6 +113,7 @@ export interface TelemetryMetrics {
   step?: string;
   elapsed_seconds?: number;
   eta_seconds?: number;
+  eta_range?: [number, number] | null;
   overall_percent?: number;
 }
 

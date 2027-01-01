@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -101,9 +102,12 @@ def publish_asset(
     storage: LibraryStorage,
     asset: Asset,
     version: AssetVersion,
-    evidence: PublicationEvidence,
+    evidence: PublicationEvidence | None,
     manifest_url: str,
     quality_badges: dict[str, object],
+    *,
+    notify: Callable[[float, str], None] | None = None,
+    complete_job: bool = True,
 ) -> PublishedAsset:
     job = session.scalar(
         select(ProcessingJob)
@@ -111,7 +115,7 @@ def publish_asset(
         .order_by(ProcessingJob.created_at.desc())
         .limit(1)
     )
-    durable = build_publication_evidence(session, storage, asset, version, job)
+    durable = build_publication_evidence(session, storage, asset, version, job, notify)
     if not durable.evidence.can_publish():
         raise PublicationError(
             "asset does not satisfy publish prerequisites: "
@@ -122,6 +126,8 @@ def publish_asset(
     del evidence
     evidence = durable.evidence
 
+    if notify:
+        notify(75, "Saving recovery point and promoting approved files")
     storage.write_publication_intent(
         asset.id,
         version.version,
@@ -144,7 +150,7 @@ def publish_asset(
     if custom_poster is not None:
         asset.poster_url = custom_poster
     asset.updated_at = utc_now()
-    if job is not None:
+    if job is not None and complete_job:
         job.status = "COMPLETED"
         job.progress_percent = 100.0
         job.updated_at = utc_now()

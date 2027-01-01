@@ -1,0 +1,300 @@
+[
+  {
+    "codec": "hevc",
+    "height": 2160,
+    "target": 94.0,
+    "windows": [
+      {
+        "role": "holdout",
+        "timestamp": 6343.837,
+        "frames": 72,
+        "mean": 95.95543,
+        "weakest_second": 95.46692445833332,
+        "uhd_mean": 98.64315,
+        "uhd_weakest_second": 98.28752275,
+        "score": 95.95543,
+        "independent": true
+      },
+      {
+        "role": "holdout",
+        "timestamp": 490.49,
+        "frames": 72,
+        "mean": 99.615098,
+        "weakest_second": 99.00494316666669,
+        "uhd_mean": 99.982694,
+        "uhd_weakest_second": 99.967482,
+        "score": 99.615098,
+        "independent": true
+      },
+      {
+        "role": "holdout",
+        "timestamp": 6263.09,
+        "frames": 72,
+        "mean": 97.603167,
+        "weakest_second": 96.82642683333331,
+        "uhd_mean": 99.169297,
+        "uhd_weakest_second": 98.91947849999997,
+        "score": 97.603167,
+        "independent": true
+      }
+    ],
+    "recheck": {
+      "role": "search_recheck",
+      "timestamp": 2336.709,
+      "frames": 96,
+      "mean": 95.187375,
+      "weakest_second": 94.57008099999997,
+      "uhd_mean": 97.804985,
+      "uhd_weakest_second": 97.5251129583334,
+      "score": 95.187375,
+      "independent": false
+    },
+    "search_status": "met",
+    "chunk_status": "met",
+    "packaged_status": "met",
+    "recheck_status": "met",
+    "status": "met",
+    "score": 95.95543
+  },
+  {
+    "codec": "hevc",
+    "height": 1440,
+    "target": 92.0,
+    "windows": [
+      {
+        "role": "holdout",
+        "timestamp": 636.511,
+        "frames": 72,
+        "mean": 98.708748,
+        "weakest_second": 97.24138950000001,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 98.708748,
+        "independent": true
+      },
+      {
+        "role": "holdout",
+        "timestamp": 6308.511,
+        "frames": 72,
+        "mean": 94.88223,
+        "weakest_second": 94.86679916666667,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 94.88223,
+        "independent": true
+      }
+    ],
+    "recheck": {
+      "role": "search_recheck",
+      "timestamp": 2336.709,
+      "frames": 96,
+      "mean": 93.471735,
+      "weakest_second": 92.20053208333324,
+      "uhd_mean": null,
+      "uhd_weakest_second": null,
+      "score": 93.471735,
+      "independent": false
+    },
+    "search_status": "met",
+    "chunk_status": "unmeasured",
+    "packaged_status": "met",
+    "recheck_status": "met",
+    "status": "met",
+    "score": 94.88223
+  },
+  {
+    "codec": "h264",
+    "height": 1080,
+    "target": 94.0,
+    "windows": [
+      {
+        "role": "holdout",
+        "timestamp": 6081.575,
+        "frames": 72,
+        "mean": 96.520087,
+        "weakest_second": 92.9531634166667,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 94.9531634166667,
+        "independent": true
+      },
+      {
+        "role": "holdout",
+        "timestamp": 526.067,
+        "frames": 72,
+        "mean": 95.638154,
+        "weakest_second": 94.90004995833338,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 95.638154,
+        "independent": true
+      },
+      {
+        "role": "holdout",
+        "timestamp": 5995.823,
+        "frames": 72,
+        "mean": 96.696842,
+        "weakest_second": 94.27863816666668,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 96.27863816666668,
+        "independent": true
+      }
+    ],
+    "recheck": {
+      "role": "search_recheck",
+      "timestamp": 2336.709,
+      "frames": 96,
+      "mean": 94.558334,
+      "weakest_second": 93.5544201666666,
+      "uhd_mean": null,
+      "uhd_weakest_second": null,
+      "score": 94.558334,
+      "independent": false
+    },
+    "search_status": "met",
+    "chunk_status": "unmeasured",
+    "packaged_status": "met",
+    "recheck_status": "met",
+    "status": "met",
+    "score": 94.9531634166667
+  },
+  {
+    "codec": "hevc",
+    "height": 1080,
+    "target": 92.0,
+    "windows": [
+      {
+        "role": "holdout",
+        "timestamp": 820.57,
+        "frames": 72,
+        "mean": 94.770045,
+        "weakest_second": 93.41808120833338,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 94.770045,
+        "independent": true
+      },
+      {
+        "role": "holdout",
+        "timestamp": 3374.496,
+        "frames": 72,
+        "mean": 95.435897,
+        "weakest_second": 92.2470425,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 94.2470425,
+        "independent": true
+      }
+    ],
+    "recheck": {
+      "role": "search_recheck",
+      "timestamp": 2336.709,
+      "frames": 96,
+      "mean": 93.233721,
+      "weakest_second": 91.99324954166669,
+      "uhd_mean": null,
+      "uhd_weakest_second": null,
+      "score": 93.233721,
+      "independent": false
+    },
+    "search_status": "met",
+    "chunk_status": "unmeasured",
+    "packaged_status": "met",
+    "recheck_status": "met",
+    "status": "met",
+    "score": 94.2470425
+  },
+  {
+    "codec": "h264",
+    "height": 720,
+    "target": 92.0,
+    "windows": [
+      {
+        "role": "holdout",
+        "timestamp": 746.496,
+        "frames": 72,
+        "mean": 97.605751,
+        "weakest_second": 92.81725279166666,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 94.81725279166666,
+        "independent": true
+      },
+      {
+        "role": "holdout",
+        "timestamp": 5282.986,
+        "frames": 72,
+        "mean": 95.232022,
+        "weakest_second": 94.22773704166667,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 95.232022,
+        "independent": true
+      }
+    ],
+    "recheck": {
+      "role": "search_recheck",
+      "timestamp": 2336.709,
+      "frames": 96,
+      "mean": 93.497888,
+      "weakest_second": 92.61970733333338,
+      "uhd_mean": null,
+      "uhd_weakest_second": null,
+      "score": 93.497888,
+      "independent": false
+    },
+    "search_status": "met",
+    "chunk_status": "unmeasured",
+    "packaged_status": "met",
+    "recheck_status": "met",
+    "status": "met",
+    "score": 94.81725279166666
+  },
+  {
+    "codec": "hevc",
+    "height": 720,
+    "target": 92.0,
+    "windows": [
+      {
+        "role": "holdout",
+        "timestamp": 6303.506,
+        "frames": 72,
+        "mean": 94.328537,
+        "weakest_second": 94.28918758333332,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 94.328537,
+        "independent": true
+      },
+      {
+        "role": "holdout",
+        "timestamp": 5871.657,
+        "frames": 72,
+        "mean": 95.000523,
+        "weakest_second": 94.40293729166666,
+        "uhd_mean": null,
+        "uhd_weakest_second": null,
+        "score": 95.000523,
+        "independent": true
+      }
+    ],
+    "recheck": {
+      "role": "search_recheck",
+      "timestamp": 2336.709,
+      "frames": 96,
+      "mean": 92.980136,
+      "weakest_second": 91.81248783333335,
+      "uhd_mean": null,
+      "uhd_weakest_second": null,
+      "score": 92.980136,
+      "independent": false
+    },
+    "search_status": "met",
+    "chunk_status": "unmeasured",
+    "packaged_status": "met",
+    "recheck_status": "met",
+    "status": "met",
+    "score": 94.328537
+  }
+]

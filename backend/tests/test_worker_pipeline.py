@@ -179,6 +179,7 @@ def test_stale_code_baseline_aborts_before_any_stage(tmp_path: Path) -> None:
     session_factory = _session(tmp_path)
     with session_factory() as session:
         job = _seed_job(session)
+        job.claimed_by = "old-process"
         calls: list[str] = []
 
         def handler(context) -> tuple[str, ...]:
@@ -190,6 +191,82 @@ def test_stale_code_baseline_aborts_before_any_stage(tmp_path: Path) -> None:
             OfflinePipeline(handlers).run_job(
                 session, job, code_baseline=code_fingerprint() + 10_000.0
             )
-        # Nothing executed, job untouched (still RUNNING, not failed).
+        # The new process must be able to reclaim this job immediately.
         assert calls == []
-        assert job.status == "RUNNING"
+        session.refresh(job)
+        assert job.status == "QUEUED"
+        assert job.claimed_by is None and job.lease_expires_at is None
+
+
+def test_progress_costs_and_time_based_eta():
+    from types import SimpleNamespace
+    from app.worker.progress import Remaining, progress, weights_for
+    stages = [SimpleNamespace(stage=name.value, status="PENDING", progress_percent=0)
+              for name in OFFLINE_STAGE_ORDER]
+    weights = weights_for(stages, {}, 5400)
+    for row in stages:
+        if row.stage == "VIDEO":
+            row.status = "RUNNING"
+            break
+        row.status = "COMPLETED"
+    before = progress(stages, weights)
+    row.progress_percent = 50
+    assert before < 35 and progress(stages, weights) - before > 25
+    estimate = Remaining(10)
+    assert estimate.update(1, 0, float("nan")) is None
+    assert estimate.update(20, 25, 60) == 70
+    assert estimate.update(20, 25, 1000) == 70
+    assert estimate.update(30, 30, 50) == 60
+
+
+def test_corrupt_package_only_rewinds_dependent_stages(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "library_root", tmp_path)
+    storage = LibraryStorage(settings.library_root)
+    receipt = storage.version_dir("a", 1) / "package" / ".inputs"
+    receipt.parent.mkdir()
+    receipt.write_text("corrupt")
+    with _session(tmp_path)() as session:
+        job = _seed_job(session)
+        job.attempt_count = 1
+        job.max_attempts = 2
+        handlers = _handlers()
+        def broken(_):
+            raise ValueError("Truncated CMAF header")
+        handlers[ProcessingStage.QC] = broken
+        pipeline = OfflinePipeline(handlers)
+        pipeline.run_job(session, job)
+        rows = {r.stage: r.status for r in pipeline.scheduler.ensure_stage_records(session, job.id)}
+        assert job.status == "QUEUED" and not receipt.exists()
+        assert rows["VIDEO"] == rows["AUDIO_DELIVERY"] == "COMPLETED"
+        assert rows["PACKAGE"] == rows["QC"] == "PENDING"
+        assert pipeline.scheduler.claim_next(session, "test")
+        session.refresh(job)
+        pipeline.run_job(session, job)
+        assert job.status == "FAILED" and job.eta_seconds is None
+
+
+def test_first_ingest_learns_duration_after_probe_and_does_not_rewind(tmp_path):
+    with _session(tmp_path)() as session:
+        job = _seed_job(session)
+        job.attempt_count = 1
+        observations = []
+        handlers = _handlers()
+
+        def probe(context):
+            session.get(Asset, job.asset_id).duration_seconds = 4.0
+            session.commit()
+            return ()
+
+        def quality(context):
+            for percent in (30, 10, 50):
+                context.update_progress(percent, {"eta_seconds": 40})
+                observations.append((job.progress_percent, job.eta_seconds))
+            raise RuntimeError("End of test")
+
+        handlers[ProcessingStage.PROBE] = probe
+        handlers[ProcessingStage.QUALITY_SEARCH] = quality
+        OfflinePipeline(handlers).run_job(session, job)
+        assert len(observations) == 3
+        assert observations[0][0] == observations[1][0] < observations[2][0]
+        assert all(40 < eta < 180 for _, eta in observations)
+        assert job.eta_seconds is None

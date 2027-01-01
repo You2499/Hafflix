@@ -12,6 +12,7 @@ import type { QualityLevel } from "./QualityMenu";
 interface StatsForNerdsProps {
   video: HTMLVideoElement | null;
   modeLabel: string;
+  qualityStatus?: "met" | "review" | null;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -47,7 +48,7 @@ function Section({ t, children }: { t: string; children: React.ReactNode }) {
 
 export { Section as StatsTableSection };
 
-export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNerdsProps) {
+export function StatsForNerds({ video, modeLabel, qualityStatus, isOpen, onClose }: StatsForNerdsProps) {
   const [, setTick] = useState(0);
   const [copied, setCopied] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -102,6 +103,8 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
 
   if (!isOpen || !video) return null;
 
+  const sampleStatus = qualityStatus === "met" ? "Sample targets met"
+    : qualityStatus === "review" ? "Below target in a sample" : "No sample report";
   const handle = getPlaybackHandle(video);
   const snap = handle?.getSnapshot() ?? null;
 
@@ -238,6 +241,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       `Video Codec: ${snap?.videoCodec || "—"}`,
       `Audio: ${snap?.audioTrack || snap?.audioCodec || "—"}`,
       "",
+      `Encode QC: ${sampleStatus}`,
       "--- Adaptive Bitrate (ABR) ---",
       `Current Bitrate: ${bps(bitrate)}`,
       `Throughput (Goodput): ${bps(measured)}`,
@@ -248,12 +252,12 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       `Data Rate: ${activeIdx >= 0 ? rungCost(levels[activeIdx]) : "—"}`,
       `Next Rung: ${nextIdx >= 0 && levels[nextIdx] ? `${rungLabel(levels[nextIdx])} · ${bps(levels[nextIdx]?.bitrate ?? null)}` : "—"}`,
       `Throughput Jitter: ${snap?.throughputJitter != null ? `${(snap.throughputJitter * 100).toFixed(1)}% (${snap.throughputJitter < 0.12 ? "stable" : snap.throughputJitter <= 0.25 ? "normal" : "volatile"})` : "—"}`,
-      `Dynamic Headroom: ${snap?.dynamicHeadroom != null ? `${snap.dynamicHeadroom.toFixed(2)}x` : "—"} (telemetry — gates nothing)`,
+      `Dynamic Headroom: ${snap?.dynamicHeadroom != null ? `${snap.dynamicHeadroom.toFixed(2)}x` : "—"}`,
       `Auto Level Capping: ${snap?.autoLevelCapping != null && snap.autoLevelCapping >= 0 ? `${snap.autoLevelCapping + 1} of ${levels.length}` : "uncapped"}`,
       `Max Auto Level: ${snap?.maxAutoLevel != null ? `${snap.maxAutoLevel + 1} of ${levels.length}` : "—"}`,
       `Peak Cap (webkitPreferredPeakBitRate): ${peakCapLabel}`,
       `Fragment Age: ${snap?.lastFragAgeMs != null ? `${(snap.lastFragAgeMs / 1000).toFixed(1)}s` : "—"}`,
-      `FPS Drops Noted: ${snap?.fpsDropNoted ? "yes (telemetry — never steers the rung)" : "no"}`,
+      `FPS Drops Noted: ${snap?.fpsDropNoted ? "yes (upgrades paused)" : "no"}`,
       "",
       "--- Buffer ---",
       `Forward Buffer: ${fwd.toFixed(2)}s (${segCount} segments)`,
@@ -264,7 +268,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
       "--- Decoder Health ---",
       `Decoded Frames: ${decoded}`,
       `Dropped Frames: ${dropped} (${dropPct})`,
-      `FPS Drops Noted: ${snap?.fpsDropNoted ? "yes (telemetry — never steers the rung)" : "no"}`,
+      `FPS Drops Noted: ${snap?.fpsDropNoted ? "yes (upgrades paused)" : "no"}`,
       "",
       "--- Engine & Media Family ---",
       `Engine: ${snap?.engineLabel || modeLabel}`,
@@ -384,11 +388,13 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
           k="Rung"
           v={levels.length > 0 && activeIdx >= 0 ? `${activeIdx + 1} of ${levels.length} · ${rungLabel(levels[activeIdx])}` : levels.length > 0 ? `auto · ${levels.length} rungs` : "—"}
         />
+        <Row k="Encode QC" v={sampleStatus} warn={qualityStatus === "review"} />
         <Row k="Data rate" v={activeIdx >= 0 ? rungCost(levels[activeIdx]) : "—"} />
         {nextIdx >= 0 && levels[nextIdx] ? (
           <Row k="Next" v={`${rungLabel(levels[nextIdx])} · ${bps(levels[nextIdx]?.bitrate ?? null)}${nextIdx === activeIdx && snap?.autoEnabled ? " (held)" : ""}`} />
         ) : null}
         {/* ABR truth: EWMA estimate ABR uses vs panel goodput, cap state, frag age */}
+        {snap?.decisionReason && <Row k="Quality decision" v={snap.decisionReason} />}
         {snap?.bandwidthEstimate != null ? (
           <Row k="ABR est" v={bps(snap.bandwidthEstimate)} />
         ) : null}
@@ -399,7 +405,7 @@ export function StatsForNerds({ video, modeLabel, isOpen, onClose }: StatsForNer
           />
         ) : null}
         {snap?.dynamicHeadroom != null ? (
-          <Row             k="Headroom" v={`${snap.dynamicHeadroom.toFixed(2)}× (telemetry)`} />
+          <Row k={snap.engine === "native" ? "Est. reserve" : "Headroom"} v={`${snap.dynamicHeadroom.toFixed(2)}×`} />
         ) : null}
         {snap?.autoLevelCapping != null && snap.autoLevelCapping >= 0 ? (
           <Row k="Cap" v={`${snap.autoLevelCapping + 1} of ${levels.length}`} warn />

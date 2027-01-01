@@ -291,12 +291,7 @@ def test_playback_qualification_requires_all_runtime_signals() -> None:
 
 
 def _real_init(path: Path, transfer: str) -> None:
-    """One-frame H264 file carrying an explicit transfer tag.
-
-    NOTE: the generic ffmpeg `-color_trc` CLI flag silently drops transfer
-    and primaries for libx264 (only `-colorspace` lands) — color MUST ride
-    `-x264-params`, which is what the pipeline itself does.
-    """
+    """One-frame hardware H.264 file carrying an explicit transfer tag."""
     import subprocess
 
     primaries = "bt2020" if transfer == "smpte2084" else "bt709"
@@ -305,12 +300,14 @@ def _real_init(path: Path, transfer: str) -> None:
     result = subprocess.run(
         [
             "ffmpeg", "-hide_banner", "-nostdin", "-y",
-            "-f", "lavfi", "-i", "testsrc2=duration=0.2:size=160x90:rate=10",
+            "-f", "lavfi", "-i", "testsrc2=duration=0.2:size=640x360:rate=10",
             "-frames:v", "1",
-            "-c:v", "libx264", "-preset", "ultrafast",
-            "-x264-params",
-            f"colorprim={primaries}:transfer={transfer}:colormatrix={matrix}:range=tv",
-            "-pix_fmt", "yuv420p",
+            "-c:v", "h264_videotoolbox", "-allow_sw", "0",
+            "-color_trc", transfer, "-color_primaries", primaries,
+            "-colorspace", matrix, "-pix_fmt", "nv12",
+            # Specify the fixture's SPS directly. VideoToolbox may replace
+            # the input transfer tag with BT.709 on 8-bit AVC output.
+            "-bsf:v", "h264_metadata=transfer_characteristics=" + ("16" if transfer == "smpte2084" else "1"),
             "-f", "mp4", str(path),
         ],
         capture_output=True,

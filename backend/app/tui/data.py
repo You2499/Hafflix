@@ -9,14 +9,13 @@ against a throwaway fixture database.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
-import subprocess
+import os
 import time
 import urllib.parse
 import urllib.request
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -218,20 +217,12 @@ def resolve_engine(
     tonemap: bool = False,
     use_videotoolbox: bool = False,
 ) -> str:
-    """Mirror app/encode Encoder policy so the box names the real encoder:
-    DV is always software libx265 (RPU demands it), AV1 has no Apple Silicon
-    HW encoder ever, otherwise the platform VideoToolbox preference decides —
-    including tonemapped SDR (tonemap+setparams stamps bt709 before VT)."""
-    name = (codec or "").lower()
-    if dv_profile is not None:
-        return "x265 CPU"
-    if name == "av1":
-        return "SVT CPU"
-    if name == "h264":
-        return "VT HW" if use_videotoolbox else "x264 CPU"
-    if name == "hevc":
-        return "VT HW" if use_videotoolbox else "x265 CPU"
-    return "—"
+    """Mirror the hardware-only encoder policy, including SDR tone mapping."""
+    if not codec:
+        return "—"
+    if dv_profile is not None or codec.lower() not in ("h264", "hevc"):
+        return "Unsupported"
+    return "VT HW" if use_videotoolbox else "Disabled"
 
 
 def format_eta(eta_seconds: object) -> str:
@@ -432,31 +423,17 @@ def detect_serve_access(log_dir: Path | None = None) -> dict:
         "node_online": False,
     }
 
-    # 1. Check if cloudflared is running
-    is_running = False
+    state_path = Path(os.getenv("HAFFLIX_STATE") or (Path(__file__).resolve().parents[2] / "cinema/run/status.json"))
     try:
-        res = subprocess.run(
-            ["pgrep", "-f", "cloudflared"],
-            capture_output=True,
-            text=True,
-            timeout=2.0,
-        )
-        is_running = res.returncode == 0 and bool(res.stdout.strip())
-    except Exception:
-        pass
-
-    # 2. Extract active URL from cloudflare.log
-    cf_url = None
-    if log_dir is not None:
-        cf_log = log_dir / "cloudflare.log"
-        if cf_log.is_file():
-            try:
-                content = cf_log.read_text(errors="ignore")
-                matches = re.findall(r"https://[A-Za-z0-9-]+\.trycloudflare\.com", content)
-                if matches:
-                    cf_url = matches[-1]
-            except Exception:
-                pass
+        state = json.loads(state_path.read_text())
+        fresh = (_time.time() - state.get("updated", 0) < 30 and
+                 state.get("phase") in ("ready", "degraded"))
+        is_running = fresh and bool(state.get("services", {}).get("cloudflare", {}).get("ready"))
+        cf_url = state.get("tunnel") if is_running else None
+    except (ValueError, OSError, AttributeError, TypeError):
+        state, is_running, cf_url = {}, False, None
+    if not (cf_url and state.get("gateway_synced")):
+        info["gateway_url"] = info["funnel_url"] = None
 
     if cf_url:
         info["tunnel_url"] = cf_url

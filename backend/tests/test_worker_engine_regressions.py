@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import sys
 
+import pytest
+from app.media.videotoolbox import VT_INPUT
+
 from app.worker.executor import ExecutionCancelled, ExecutionError, ProcessExecutor
 from app.worker.resources import ResourceProfile, detect_profile
 
@@ -67,12 +70,18 @@ def test_resource_profile_is_conservative_and_platform_aware() -> None:
     assert 1 <= profile.process_slots <= 2
     if profile.platform == "darwin":
         assert profile.prefers_videotoolbox is True
-        assert profile.ffmpeg_input_options == ("-hwaccel", "videotoolbox")
+        assert profile.ffmpeg_input_options == VT_INPUT
     else:
         assert profile.prefers_videotoolbox is False
-        assert profile.ffmpeg_input_options == ()
+        with pytest.raises(RuntimeError, match="VideoToolbox"):
+            _ = profile.ffmpeg_input_options
 
 
 def test_resource_profile_contract() -> None:
     profile = ResourceProfile("darwin", 10, 1, True)
-    assert profile.ffmpeg_input_options == ("-hwaccel", "videotoolbox")
+    assert profile.ffmpeg_input_options == VT_INPUT
+
+
+def test_disabled_hardware_cannot_supply_software_options():
+    with pytest.raises(RuntimeError, match="VideoToolbox"):
+        _ = ResourceProfile("darwin", 8, 1, False).ffmpeg_input_options

@@ -12,11 +12,12 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 
 from app.config import settings
-from app.db import Asset, AssetVersion, JobStage, ProcessingJob, _engine, serialize_json, utc_now
+from app.db import job_elapsed_seconds, Asset, AssetVersion, JobStage, ProcessingJob, _engine, serialize_json, utc_now
 from app.domain.models import JobStatus, ProcessingStage
 from app.domain.stages import OFFLINE_STAGE_ORDER
 from app.storage.filesystem import LibraryStorage
 from app.worker.broker import log_broker
+from app.worker.progress import SCALED, Remaining, weights_for, progress
 from app.worker.recovery import RecoveryDecision, classify_failure
 from app.worker.scheduler import JobScheduler
 
@@ -90,7 +91,7 @@ class StageResult:
     outputs: tuple[str, ...] = ()
 
 
-def historical_stage_medians(session: Session) -> dict[str, float]:
+def historical_stage_medians(session: Session, seconds: float | None = None) -> dict[str, float]:
     """Median completed duration per stage across history (seconds).
 
     Feeds the ETA's "rest of pipeline" allowance: stages that already ran
@@ -103,16 +104,20 @@ def historical_stage_medians(session: Session) -> dict[str, float]:
 
     try:
         rows = session.execute(
-            select(JobStage.stage, JobStage.started_at, JobStage.finished_at).where(
+            select(JobStage.stage, JobStage.started_at, JobStage.finished_at, Asset.duration_seconds)
+            .join(ProcessingJob, ProcessingJob.id == JobStage.job_id)
+            .join(Asset, Asset.id == ProcessingJob.asset_id)
+            .where(
                 JobStage.status == "COMPLETED",
                 JobStage.started_at.is_not(None),
                 JobStage.finished_at.is_not(None),
             )
+            .order_by(JobStage.finished_at.desc()).limit(1000)
         ).all()
     except Exception:
         return {}
     buckets: dict[str, list[float]] = defaultdict(list)
-    for stage_name, started, finished in rows:
+    for stage_name, started, finished, length in rows:
         try:
             start = started if started.tzinfo else started.replace(tzinfo=UTC)
             end = finished if finished.tzinfo else finished.replace(tzinfo=UTC)
@@ -120,6 +125,10 @@ def historical_stage_medians(session: Session) -> dict[str, float]:
         except Exception:
             continue
         if 0 < duration < 86400:
+            if seconds and length and stage_name in SCALED:
+                if min(seconds, length) < 30 and max(seconds, length) >= 30:
+                    continue
+                duration *= seconds / length
             buckets[str(stage_name)].append(duration)
     return {name: statistics.median(durations) for name, durations in buckets.items() if durations}
 
@@ -145,15 +154,6 @@ class OfflinePipeline:
         except ValueError as exc:
             raise ValueError(f"unknown processing stage: {current}") from exc
         return OFFLINE_STAGE_ORDER[index + 1] if index + 1 < len(OFFLINE_STAGE_ORDER) else None
-
-    @staticmethod
-    def _progress(stages: Sequence[JobStage]) -> float:
-        if not stages:
-            return 0.0
-        return round(
-            sum(stage.progress_percent for stage in stages) / len(stages),
-            2,
-        )
 
     @staticmethod
     def _stage_outputs(
@@ -240,9 +240,24 @@ class OfflinePipeline:
         job.error_message = message[:4000]
         job.status = decision.status.value
         self.scheduler.release_claim(job)
+        if decision.retryable:
+            if decision.delay_seconds:
+                job.lease_expires_at = utc_now() + timedelta(seconds=decision.delay_seconds)
+            version = session.get(AssetVersion, job.asset_version_id) if job.asset_version_id else None
+            if decision.repair_from and version and version.status != "PUBLISHED":
+                if decision.repair_from == "PACKAGE":
+                    root = LibraryStorage(settings.library_root).staged_version_dir(job.asset_id, version.version)
+                    (root / "package" / ".inputs").unlink(missing_ok=True)
+                rewind = False
+                for row in self.scheduler.ensure_stage_records(session, job.id):
+                    rewind |= row.stage == decision.repair_from
+                    if rewind:
+                        row.status, row.progress_percent = "PENDING", 0
+                        row.started_at = row.finished_at = None
+                        row.checkpoint_json = "{}"
         if not decision.retryable:
             asset = session.get(Asset, job.asset_id)
-            if asset is not None:
+            if asset is not None and not asset.master_manifest_url and asset.state != "READY":
                 asset.state = "FAILED"
                 asset.updated_at = utc_now()
         for attempt in range(5):
@@ -271,10 +286,67 @@ class OfflinePipeline:
 
         storage = LibraryStorage(settings.library_root)
         stages = self.scheduler.ensure_stage_records(session, job.id)
+        # Only the production media handlers use these receipts. Old jobs
+        # must never skip a changed plan or carry a browser pass into a new build.
+        version = session.get(AssetVersion, job.asset_version_id) if job.asset_version_id else None
+        identities = {}
+        from app.worker.dv_handlers import DolbyVisionProductionHandlers
+        owner = getattr(self.handlers.get(ProcessingStage.VIDEO), "__self__", None)
+        if isinstance(owner, DolbyVisionProductionHandlers) and version and version.status != "PUBLISHED":
+            from app.qc.identity import digest, encode_identity, player_identity, stamp, APP
+            from pathlib import Path
+            source = Path(version.source_path)
+            origin = digest(version.source_sha256, stamp(source) if source.is_file() else None)
+            identities["INTEGRITY"] = origin
+            from app.db import VideoRendition, AudioRendition
+            from app.package.incremental import PLAYLIST, packaged_track
+            root = storage.staged_version_dir(job.asset_id, version.version)
+            broken = set()
+            for model, label in ((VideoRendition, "VIDEO"), (AudioRendition, "AUDIO_DELIVERY")):
+                if any(row.stage == label and row.status == "COMPLETED" for row in stages):
+                    records = list(session.scalars(select(model).where(model.asset_version_id == version.id)))
+                    if not records or any(
+                        not r.ready or not Path(r.path).is_file() or not Path(r.path).stat().st_size
+                        or (Path(r.path).name == PLAYLIST and not packaged_track(root, r, version.source_sha256))
+                        for r in records
+                    ):
+                        broken.add(label)
+            from app.qc.identity import package_intact
+            if not package_intact(root / "package"):
+                broken.add("PACKAGE")
+            identities["SCENES"] = digest(origin, encode_identity())
+            identities["PACKAGE"] = digest(settings.segment_duration_seconds, *(
+                path.read_bytes() for path in sorted([*(APP / "package").glob("*.py"),
+                *(APP / "qc").glob("*.py"), APP / "worker/dv_handlers.py", APP / "worker/handlers.py"])
+            ))
+            identities["BROWSER_QUALIFICATION"] = player_identity()
+            if not (root / "thumbnails" / "thumbs.vtt").is_file() or not any(
+                (root / "thumbnails").glob("thumb-atlas*.webp")
+            ):
+                broken.add("THUMBNAILS")
+            stale = False
+            for checkpoint in stages:
+                if checkpoint.status == "COMPLETED":
+                    stale |= checkpoint.stage in broken
+                    try:
+                        saved = json.loads(checkpoint.checkpoint_json or "{}")
+                        stale |= not isinstance(saved, dict) or not isinstance(saved.get("outputs"), list)
+                        if checkpoint.stage in identities and not stale:
+                            stale |= saved.get("identity") != identities[checkpoint.stage]
+                    except (ValueError, TypeError):
+                        stale = True
+                if stale:
+                    checkpoint.status = "PENDING"
+                    checkpoint.progress_percent = 0
+                    checkpoint.finished_at = checkpoint.started_at = None
+                    checkpoint.checkpoint_json = "{}"
         session.commit()
-        history = historical_stage_medians(session)
-        # Allowance for stages after the current one, refreshed per stage.
-        eta_state: dict[str, float] = {"future": 0.0}
+        asset = session.get(Asset, job.asset_id)
+        seconds = asset.duration_seconds if asset else None
+        history = historical_stage_medians(session, seconds)
+        weights = weights_for(stages, history, seconds)
+        job.eta_seconds = None
+        job.progress_percent = progress(stages, weights)
 
         for stage_record in stages:
             if stage_record.status == "COMPLETED":
@@ -313,15 +385,13 @@ class OfflinePipeline:
             job.current_stage = stage.value
             job.error_message = None
             job.updated_at = utc_now()
-            # Refresh the downstream allowance: median history of every
-            # stage after this one. Unknown stages contribute zero rather
-            # than a guess.
-            try:
-                position = OFFLINE_STAGE_ORDER.index(stage)
-                later = OFFLINE_STAGE_ORDER[position + 1 :]
-            except ValueError:
-                later = []
-            eta_state["future"] = sum(history.get(item.value, 0.0) for item in later)
+            future = sum(weights[row.stage] for row in stages
+                         if row.status != "COMPLETED" and row is not stage_record)
+            clock = Remaining(future)
+            job.progress_percent = max(job.progress_percent, progress(stages, weights))
+            stage_start = time.monotonic()
+            if seconds and (stage.value in history or job.eta_seconds is not None):
+                job.eta_seconds = max(1, round(future + weights[stage.value]))
             session.commit()
 
             def _stage_logger(msg: str, lvl: str = "INFO", payload: dict | None = None) -> None:
@@ -335,47 +405,15 @@ class OfflinePipeline:
 
             _stage_logger(f"Stage {stage.value} initiated", "INFO")
 
-            total_stages = len(stages)
-
             def _stage_progress_updater(percent: float, metrics: dict[str, Any] | None = None) -> None:
-                clamped = min(100.0, max(0.0, float(percent)))
-                stage_record.progress_percent = round(clamped, 1)
-
-                completed_count = sum(1 for s in stages if s.status == "COMPLETED")
-                overall = round((completed_count + (clamped / 100.0)) / total_stages * 100.0, 2)
-                job.progress_percent = min(99.9, max(0.0, overall))
-
-                # ETA = measured remainder of THIS stage + historical
-                # allowance for the stages after it. Worker-computed stage
-                # ETAs (VIDEO remaining from live speeds, complexity from
-                # scene rate, ...) win when present; otherwise derive from
-                # this stage's own elapsed/progress. Heavily damped so the
-                # readout glides instead of jumping poll to poll.
-                worker_eta: float | None = None
-                if metrics:
-                    try:
-                        candidate = float(metrics.get("eta_seconds") or 0)
-                    except (TypeError, ValueError):
-                        candidate = 0.0
-                    if candidate > 0:
-                        worker_eta = candidate
-                if worker_eta is not None:
-                    stage_eta: float | None = worker_eta
-                elif clamped > 0.5 and stage_record.started_at is not None:
-                    started = stage_record.started_at
-                    aware_start = started if started.tzinfo else started.replace(tzinfo=UTC)
-                    stage_elapsed = max(1.0, (utc_now() - aware_start).total_seconds())
-                    stage_eta = stage_elapsed / clamped * (100.0 - clamped)
-                else:
-                    stage_eta = None
-                if stage_eta is not None:
-                    fresh_eta = max(0, int(stage_eta + eta_state["future"]))
-                    previous_eta = job.eta_seconds
-                    if previous_eta and previous_eta > 0:
-                        job.eta_seconds = max(0, int(previous_eta * 0.8 + fresh_eta * 0.2))
-                    else:
-                        job.eta_seconds = fresh_eta
-
+                clamped = min(99.9, max(stage_record.progress_percent, round(float(percent), 1)))
+                stage_record.progress_percent = clamped
+                overall = max(job.progress_percent, progress(stages, weights))
+                job.progress_percent = overall
+                eta = clock.update(time.monotonic() - stage_start, 100 if percent >= 100 else clamped,
+                                   (metrics or {}).get("eta_seconds"))
+                if eta is not None and seconds:
+                    job.eta_seconds = eta
                 job.updated_at = utc_now()
                 self.scheduler.renew_lease(session, job, self.lease_seconds)
                 for attempt in range(3):
@@ -387,7 +425,9 @@ class OfflinePipeline:
                         if "locked" in str(exc).lower() and attempt < 2:
                             time.sleep(0.5 * (attempt + 1))
                             stage_record.progress_percent = round(clamped, 1)
-                            job.progress_percent = min(99.9, max(0.0, overall))
+                            job.progress_percent = overall
+                            job.eta_seconds = eta
+                            self.scheduler.renew_lease(session, job, self.lease_seconds)
                             continue
                         break
                     except Exception:
@@ -396,11 +436,18 @@ class OfflinePipeline:
 
                 payload = dict(metrics or {})
                 payload["stage_percent"] = clamped
+                if stage == ProcessingStage.VIDEO:
+                    # Explicit rough warm-up range, not a statistical confidence interval.
+                    warming = time.monotonic() - stage_start < 120 and clamped < 99
+                    remaining = max(0, (job.eta_seconds or 0) - future)
+                    payload["eta_range"] = (
+                        [round(future + 0.75 * remaining), round(future + 1.25 * remaining)]
+                        if warming and remaining >= 60 else None
+                    )
                 payload["overall_percent"] = job.progress_percent
                 payload["eta_seconds"] = job.eta_seconds
-                if job.created_at:
-                    c = job.created_at if job.created_at.tzinfo else job.created_at.replace(tzinfo=UTC)
-                    payload["elapsed_seconds"] = max(0, int((utc_now() - c).total_seconds()))
+                job.stages = stages
+                payload["elapsed_seconds"] = job_elapsed_seconds(job)
 
                 log_broker.record_and_publish(
                     job_id=job.id,
@@ -455,8 +502,10 @@ class OfflinePipeline:
                 decision = classify_failure(
                     message,
                     job.attempt_count,
-                    job.max_attempts,
+                    job.max_attempts, stage.value,
                 )
+                _stage_logger(f"Recovery: {decision.reason} (attempt {job.attempt_count}/{job.max_attempts}, "
+                              f"delay {decision.delay_seconds}s)", "WARNING")
                 self._fail_job(session, job, message, decision, stage_record)
                 return
 
@@ -467,17 +516,14 @@ class OfflinePipeline:
                 return
 
             self.scheduler.mark_stage_complete(stage_record)
-            stage_record.checkpoint_json = serialize_json({"outputs": outputs})
-            job.progress_percent = self._progress(stages)
-            if job.progress_percent > 5.0 and job.created_at:
-                created = (
-                    job.created_at
-                    if job.created_at.tzinfo
-                    else job.created_at.replace(tzinfo=UTC)
-                )
-                elapsed = max(1.0, (utc_now() - created).total_seconds())
-                rem = 100.0 - job.progress_percent
-                job.eta_seconds = max(0, int((elapsed / job.progress_percent) * rem))
+            stage_record.checkpoint_json = serialize_json({"outputs": outputs, "identity": identities.get(stage_record.stage)})
+            if stage == ProcessingStage.PROBE and asset and asset.duration_seconds != seconds:
+                seconds = asset.duration_seconds
+                history = historical_stage_medians(session, seconds)
+                weights = weights_for(stages, history, seconds)
+                future = sum(weights[r.stage] for r in stages if r.status != "COMPLETED")
+            job.progress_percent = max(job.progress_percent, progress(stages, weights))
+            job.eta_seconds = max(1, round(future)) if job.eta_seconds is not None else None
             job.updated_at = utc_now()
             self.scheduler.renew_lease(session, job, self.lease_seconds)
             for attempt in range(5):

@@ -27,6 +27,10 @@ async function runSmokeTests() {
   const jobs = fetchJobs(DB_PATH);
   assert(Array.isArray(jobs), 'fetchJobs must return array');
   assert(jobs.length > 0, 'Database should contain jobs');
+  for (const job of jobs) {
+    assert(job.lease_active === 0 || job.lease_active === 1);
+    if (job.status !== 'RUNNING' || !job.claimed_by) assert.strictEqual(job.lease_active, 0);
+  }
   console.log(`  ✔ Found ${jobs.length} jobs in database`);
 
   // Verify completed jobs have frozen stage elapsed time and never tick indefinitely
